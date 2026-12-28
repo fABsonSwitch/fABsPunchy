@@ -1,0 +1,48 @@
+"""Package the native Windows client from the xmake output."""
+from hashlib import sha256
+from io import BytesIO
+import json
+from pathlib import Path
+import re
+from struct import unpack_from
+from zipfile import ZipFile, ZIP_DEFLATED
+
+NAME = "fABsPunchy"
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def package(root):
+    source = root / "bin" / NAME
+    dll = NAME + ".dll"
+    files = {name: (source / name).read_bytes() for name in ("manifest.json", dll)}
+    manifest = json.loads(files["manifest.json"])
+    version = re.search(r'local version = "([0-9a-z.-]+)"', (root / "xmake.lua").read_text())[1]
+    required = dict(name=NAME, entry=dll, version=version, type="native", platform="client")
+    if not required.items() <= manifest.items():
+        raise ValueError("Manifest does not match this client")
+    raw = files[dll]
+    if len(raw) < 64 or not raw.startswith(b"MZ"):
+        raise ValueError("Invalid DLL")
+    pe = unpack_from("<I", raw, 60)[0]
+    if (raw[pe:pe+6] != b"PE\0\0\x64\x86" or b"ll_mod_load\0" not in raw
+            or (NAME + " " + version + " |").encode() not in raw
+            or b"Motion samples views" in raw):
+        raise ValueError("Expected a matching x64 client without diagnostic counters")
+    archive = BytesIO()
+    with ZipFile(archive, "w", compression=ZIP_DEFLATED) as out:
+        for name, data in files.items():
+            out.writestr(f"{NAME}/{name}", data)
+    with ZipFile(archive) as check:
+        if len(check.infolist()) != len(files) or any(
+                check.read(f"{NAME}/{name}") != data for name, data in files.items()):
+            raise ValueError("Invalid package")
+    target = root / "build" / "dist" / f"{NAME}-{version}-client.zip"
+    target.parent.mkdir(exist_ok=True, parents=True)
+    target.write_bytes(archive.getvalue())
+    digest = sha256(target.read_bytes()).hexdigest()
+    target.with_suffix(".zip.sha256").write_text(f"{digest}  {target.name}\n", encoding="ascii")
+    return target
+
+
+if __name__ == "__main__":
+    print(package(ROOT))
