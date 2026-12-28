@@ -140,6 +140,33 @@ void switchingAndRecharge(clips::Bank const& bank) {
           "shovel recharge boundary");
     check(!swing(player,"minecraft:diamond_hoe",114) && swing(player,"minecraft:diamond_hoe",118),
           "diamond hoe recharge boundary");
+    auto ready = [&](Name id, int elapsed) {
+        StrikeRecharge charge;
+        charge.accept(player,id,0,{});
+        return charge.accept(player,id,elapsed,{0,1});
+    };
+    struct Boundary { Name id; int first; };
+    constexpr Boundary limits[]{
+        {"minecraft:copper_sword",11}, {"minecraft:copper_pickaxe",14}, {"minecraft:copper_axe",22},
+        {"minecraft:copper_hoe",8}, {"minecraft:copper_shovel",17}, {"minecraft:mace",30},
+        {"minecraft:trident",16}, {"minecraft:wooden_spear",11}, {"minecraft:stone_spear",13},
+        {"minecraft:copper_spear",15}, {"minecraft:iron_spear",17}, {"minecraft:golden_spear",17},
+        {"minecraft:diamond_spear",18}, {"minecraft:netherite_spear",20}
+    };
+    for (auto const& b : limits)
+        check(!ready(b.id,b.first-1) && ready(b.id,b.first),b.id.data());
+    StrikeRecharge switched;
+    switched.observe(player,0);
+    constexpr Selection sameType{42,0,2,player.item};
+    switched.observe(sameType,50);
+    check(switched.accept(sameType,sword,51,{0,1}),"same item in a different slot remains ready");
+    switched.observe(other,100);
+    switched.observe(player,101);
+    switched.observe(player,110);
+    check(!switched.accept(player,sword,111,{0,1}),"idle item changes reset recharge");
+    switched.observe(other,150);
+    switched.observe(player,151);
+    check(switched.accept(player,sword,162,{0,1}),"same-item renders allow recharge");
     s = {};
     energy = {};
     auto play = [&](int tick) {

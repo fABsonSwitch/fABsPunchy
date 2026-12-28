@@ -393,6 +393,8 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             state = {};
         animate = state.enter(view.owner, key, tick);
         state.syncSpeed(cfg->animationSpeed);
+        auto carried = selection(*actor,actor->getCarriedItem());
+        state.recharge.observe(carried,tick);
         inspect = state.inspection.update(view.owner, key, other.isNull() ? -1 : int(other.getId()), tick,
             blockMain ? Grip::Fist : grip, blockOff ? Grip::Fist : secondary,
             down(cfg->inspectKey, 1), down(cfg->inspectOldKey, 2),
@@ -527,7 +529,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
                 {miningEvent ? swing.tick : -1,strikeTick,held,digging,tile,swordMining});
             if (swordMining) {
                 state.mining = {};
-                if (events.strike >= 0) {
+                if (events.strike >= 0 && key == carried) {
                     strikeTick = events.strike;
                     StrikeSelection::Conditions conditions{};
                     if (!grounded && fall > 0) {
@@ -552,7 +554,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         if (((attacking && !digging) || swordMining) && animate && !blockMain && !remaining && !inspect.actor &&
             !mine.active && cfg->showArms && !item.isNull() && item.mItem &&
             secondary != Grip::Reserved && strikeItem(item.getTypeName()) &&
-            key == selection(*actor,actor->getCarriedItem())) {
+            key == carried) {
             bool cube = item.mBlock && item.mBlock->mDirectData->mIsFullBlock;
             hit = state.strike.update(bankForEquip.get(),key,item.getTypeName(),tick,ctx.mFrameAlpha,
                 motion_detail::tuning(*cfg,false).rate,{strikeTick,strikeCritical,cube,false,grounded});

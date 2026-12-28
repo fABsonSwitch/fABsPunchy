@@ -16,17 +16,28 @@ inline constexpr bool strikeItem(std::string_view id) {
 // recharge per player and per accepted attack, independent of visual playback.
 class StrikeRecharge {
     Selection owner{};
-    int previous{-1};
+    int previous{-1}, observed{-1};
     float sampled{1};
-    static constexpr float rate(std::string_view id) {
-        if (id == "minecraft:mace") return .6f;
-        if (id.ends_with("_sword")) return 1.6f;
-        if (id.ends_with("_pickaxe")) return 1.2f;
+    static constexpr double rate(std::string_view id) {
+        // Stock 26.4 adds each float modifier to a double base of 4.
+        // Rounding the resulting speed first makes the mace ready a tick early.
+        if (id == "minecraft:mace") return 4.0 - 3.4f;
+        if (id == "minecraft:trident") return 4.0 - 2.9f;
+        if (id.ends_with("_spear")) {
+            if (id == "minecraft:wooden_spear") return 1.f/.65f;
+            if (id == "minecraft:stone_spear") return 1.f/.75f;
+            if (id == "minecraft:copper_spear") return 1.f/.85f;
+            if (id == "minecraft:iron_spear" || id == "minecraft:golden_spear") return 1.f/.95f;
+            if (id == "minecraft:diamond_spear") return 1.f/1.05f;
+            if (id == "minecraft:netherite_spear") return 1.f/1.15f;
+        }
+        if (id.ends_with("_sword")) return 4.0 - 2.4f;
+        if (id.ends_with("_pickaxe")) return 4.0 - 2.8f;
         if (id.ends_with("_shovel")) return 1.f;
         if (id.ends_with("_axe")) {
-            if (id == "minecraft:iron_axe") return .9f;
+            if (id == "minecraft:iron_axe") return 4.0 - 3.1f;
             if (id == "minecraft:stone_axe" || id == "minecraft:wooden_axe" ||
-                id == "minecraft:copper_axe") return .8f;
+                id == "minecraft:copper_axe") return 4.0 - 3.2f;
             return 1.f;
         }
         if (id.ends_with("_hoe")) {
@@ -37,13 +48,26 @@ class StrikeRecharge {
         return 4.f;
     }
 public:
-    bool accept(Selection key, std::string_view id, int tick, StrikeSelection::Conditions conditions) {
-        if (previous < 0 || tick < previous || key.actor != owner.actor || key.dimension != owner.dimension)
+    // Player.tick resets the attack ticker on item type changes, even
+    // without an attack. Observe the actual carried item, not a lowering model.
+    void observe(Selection key, int tick) {
+        if (observed < 0 || tick < observed || key.actor != owner.actor || key.dimension != owner.dimension) {
+            previous = -1;
             sampled = 1.f;
-        else if (tick != previous || key != owner)
-            sampled = std::min(1.f,(float(tick-previous)+1.f)*rate(id)/20.f);
-        previous = tick;
+        } else if (key.item != owner.item) {
+            previous = tick;
+            sampled = 0.f;
+        }
+        observed = tick;
         owner = key;
+    }
+    bool accept(Selection key, std::string_view id, int tick, StrikeSelection::Conditions conditions) {
+        observe(key,tick);
+        if (previous >= 0 && tick != previous) {
+            float delay = float((1.0/rate(id))*20.0);
+            sampled = std::min(1.f,(float(tick-previous)+1.f)/delay);
+        }
+        previous = tick;
         conditions.attackStrength = sampled;
         return StrikeSelection::isCritical(id,conditions);
     }
