@@ -13,9 +13,15 @@ struct Channels {
     std::vector<curve::Key> position, rotation, scale;
     glm::mat4 local(float time, glm::vec3 pivot, glm::vec3 rest = glm::vec3(0)) const;
 };
+struct Cue {
+    float time{};
+    enum Kind { Timeline, Sound } kind{};
+    std::string value;
+};
 struct Clip {
     float length{}, speed{1};
-    bool loop{}, v2{}, renderable{true};
+    bool loop{}, v2{}, renderable{true}, holdLast{}, offscreenGrip{};
+    std::vector<Cue> cues;
     std::array<Channels, Count> tracks;
     float time(float elapsed) const noexcept;
 };
@@ -28,10 +34,12 @@ struct Rig {
 };
 struct Hand {
     glm::mat4 arm{1}, item{1};
+    bool itemVisible{true};
 };
 struct Bank {
     Rig rig;
     std::map<std::string, Clip, std::less<>> clips;
+    std::map<std::string, Clip, std::less<>> eventsOnly;
     std::size_t keys{};
     static Bank read(std::filesystem::path const& root);
     // Delta from the bind pose in model pixels. No live matrix is inverted.

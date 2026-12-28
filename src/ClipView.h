@@ -18,7 +18,7 @@ inline glm::mat4 toView(Side const& side, bool left) {
 inline Hand rebase(Hand const& pose, Side const& side, bool left) {
     auto view = toView(side, left);
     auto inverse = glm::inverse(view);
-    return {view * pose.arm * inverse, view * pose.item * inverse};
+    return {view * pose.arm * inverse, view * pose.item * inverse, pose.itemVisible};
 }
 // The Bedrock arm is a single rigid sleeve. Its visible end must remain
 // attached to the same wrist even when the grip rolls through a full turn.
@@ -47,7 +47,7 @@ inline Hand frameInspection(Hand pose) {
         reach(delta.z, delta.z > 0 ? .31f : .12f)
     };
     auto shift = glm::translate(glm::mat4(1), target - source);
-    return {anchorSleeve(shift * pose.arm), shift * pose.item};
+    return {anchorSleeve(shift * pose.arm), shift * pose.item, pose.itemVisible};
 }
 // Player sprites are children of rightitem. Resolve the grip rotation
 // relative to the arm in the first-person render controller's bone space.
@@ -74,7 +74,7 @@ inline Hand frameSupport(Hand const& raw, Hand const& framed, Hand const& off) {
     constexpr glm::vec4 wrist{-.675f,-.55f,.96f,1.f};
     auto delta = glm::vec3(framed.arm * wrist - raw.arm * wrist);
     auto shift = glm::translate(glm::mat4{1}, delta);
-    return {shift * off.arm, shift * off.item};
+    return {shift * off.arm, shift * off.item, off.itemVisible};
 }
 
 inline glm::mat4 alignSupport(glm::mat4 const& off, glm::mat3 player = firstPersonFrame(),

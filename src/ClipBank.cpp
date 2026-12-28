@@ -81,14 +81,41 @@ Bank Bank::read(std::filesystem::path const& root) {
         dst.rest = vectorOf(arm.at("rotation"));
     }
     for (auto const& [id, meta] : idx.at("clips").items()) {
-        if (meta.contains("events_only")) continue;
-        auto& source = animations.at(id);
+        auto const eventsOnly = meta.contains("events_only");
+        auto const& source = eventsOnly ? meta.at("events_only") : animations.at(id);
+        auto const nameKey = meta.at("name").get<std::string>();
         Clip clip;
         clip.length = source.at("animation_length").get<float>();
         clip.speed = meta.at("initial_speed").get<float>();
         clip.loop = source.contains("loop") && source.at("loop") == true;
+        clip.holdLast = source.contains("loop") && source.at("loop") == "hold_on_last_frame";
         clip.v2 = meta.at("v2").get<bool>();
         require(clip.length > 0 && clip.length <= 3600 && clip.speed > 0 && clip.speed <= 100);
+        for (auto kind : {Cue::Timeline, Cue::Sound}) {
+            const char* field = kind == Cue::Timeline ? "timeline" : "sound_effects";
+            if (!meta.contains(field)) continue;
+            require(meta.at(field).is_object());
+            for (auto const& [stamp, value] : meta.at(field).items()) {
+                float time{};
+                auto end = stamp.data() + stamp.size();
+                auto parsed = std::from_chars(stamp.data(), end, time);
+                require(parsed.ec == std::errc{} && parsed.ptr == end && time >= 0 && time <= clip.length);
+                if (kind == Cue::Timeline && value.is_array()) {
+                    for (auto const& command : value)
+                        clip.cues.push_back({time, kind, command.get<std::string>()});
+                } else {
+                    auto const& text = kind == Cue::Timeline ? value : value.at("effect");
+                    clip.cues.push_back({time, kind, text.get<std::string>()});
+                }
+            }
+        }
+        std::stable_sort(clip.cues.begin(), clip.cues.end(), [](auto& a, auto& b){ return a.time < b.time; });
+        if (eventsOnly) {
+            require(!animations.contains(id) && !clip.cues.empty());
+            clip.renderable = false;
+            require(result.eventsOnly.emplace(nameKey, std::move(clip)).second);
+            continue;
+        }
         auto& bones = source.at("bones");
         for (auto const& [name, tracks] : bones.items()) {
             auto it = std::find(std::begin(names), std::end(names), name);
@@ -101,6 +128,16 @@ Bank Bank::read(std::filesystem::path const& root) {
                              meta.at("eased").at(name).contains(kind);
                 destination = channel(eased ? meta.at("eased").at(name).at(kind) : track, kind == "scale");
                 for (auto const& key : destination) {
+                    // The supplied pet clip hides its prop by moving it outside
+                    // the view. Keep the original track for interpolation, but
+                    // never send these extreme coordinates to the renderer.
+                    if (nameKey == "hamster_pet" && it - names == LeftGrip && kind == "position" &&
+                        (key.time == 11.0833f || key.time == 11.375f) &&
+                        key.pre == glm::vec3{7777777777.02f, 0.f, .5f} && key.pre == key.post &&
+                        key.mode == curve::Mode::Linear) {
+                        clip.offscreenGrip = true;
+                        continue;
+                    }
                     float limit = kind == "scale" ? 64.f : kind == "position" ? 4096.f : 1.e6f;
                     if (glm::any(glm::greaterThan(glm::max(glm::abs(key.pre), glm::abs(key.post)), glm::vec3(limit))))
                         clip.renderable = false;
@@ -108,7 +145,7 @@ Bank Bank::read(std::filesystem::path const& root) {
                 result.keys += destination.size();
             }
         }
-        require(result.clips.emplace(meta.at("name").get<std::string>(), std::move(clip)).second);
+        require(result.clips.emplace(nameKey, std::move(clip)).second);
     }
     require(!result.clips.empty() && result.clips.size() == animations.size() &&
             result.keys == idx.at("counts").at("keys").get<std::size_t>());
@@ -139,8 +176,14 @@ Hand Bank::sample(Clip const& clip, float t, bool left) const {
     auto camera = tracks[Camera].local(t, rig.camera);
     auto rest = Channels{}.local(0, s.shoulder, s.rest);
     auto arm = camera * tracks[left ? LeftArm : RightArm].local(t, s.shoulder, s.rest);
-    auto item = arm * tracks[left ? LeftGrip : RightGrip].local(t, s.wrist);
     auto inverseBind = glm::inverse(rest);
+    auto const& grip = tracks[left ? LeftGrip : RightGrip];
+    if (left && clip.offscreenGrip) {
+        auto p = curve::sampleValidated(grip.position, t, glm::vec3{0});
+        if (glm::any(glm::greaterThan(glm::abs(p), glm::vec3(4096.f))))
+            return {arm * inverseBind, arm * inverseBind, false};
+    }
+    auto item = arm * grip.local(t, s.wrist);
     return {arm * inverseBind, item * inverseBind};
 }
 } // namespace punchy::clips

@@ -334,7 +334,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
                     auto support = clips::frameSupport(raw, pass.matrices, off);
                     pass.supportArm = support.arm;
                     pass.sleeve = clips::supportBonePose(pass.matrices.arm, clips::alignSupport(support.arm));
-                    if (auto id = inspect.prop(time); !id.empty()) {
+                    if (auto id = inspect.prop(time); support.itemVisible && !id.empty()) {
                         propScope.visible = true;
                         pass.prop = propScope.cache.get(*actor, id);
                         pass.context = &ctx;

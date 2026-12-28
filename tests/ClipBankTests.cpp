@@ -52,6 +52,36 @@ int main(int argc, char** argv) try {
     if (argc != 2) return 1;
     auto bank = Bank::read(argv[1]);
     if (bank.clips.size() != 224 || bank.keys != 38029) return 2;
+    if (bank.eventsOnly.size() != 1 || bank.eventsOnly.at("new_inspect_spear").renderable ||
+        bank.eventsOnly.at("new_inspect_spear").cues.size() != 1)
+        throw std::runtime_error("Missing event-only spear entry");
+    int sounds = 0, commands = 0, loops = 0, holds = 0;
+    for (auto const* collection : {&bank.clips, &bank.eventsOnly}) {
+        for (auto const& [name, entry] : *collection) {
+            loops += entry.loop;
+            holds += entry.holdLast;
+            float last = -1;
+            for (auto const& cue : entry.cues) {
+                if (cue.time < last || cue.time > entry.length)
+                    throw std::runtime_error("Cue ordering: " + name);
+                last = cue.time;
+                if (cue.kind == Cue::Sound) ++sounds;
+                else ++commands;
+            }
+        }
+    }
+    if (sounds != 60 || commands != 296 || loops != 46 || holds != 35)
+        throw std::runtime_error("Incomplete timeline or loop metadata");
+    auto const& pet = bank.clips.at("hamster_pet");
+    for (float t : {11.0417f, 11.05f, 11.0833f, 11.25f, 11.375f, 11.45f, 11.5f}) {
+        auto left = bank.sample(pet,t,true);
+        auto right = bank.sample(pet,t,false);
+        auto visible = t <= 11.0417f || t >= 11.5f;
+        if (left.itemVisible != visible || !right.itemVisible || glm::length(left.item[3]) > 1000.f ||
+            rebase(left,bank.rig.sides[1],true).itemVisible != visible)
+            throw std::runtime_error("Unsafe off-screen item transform");
+    }
+    std::puts("PASS 1 event-only entry, 296 timeline and 60 sound cues, hold/loop modes and hidden prop");
     checkActions(bank);
     for (bool pick : {false, true}) {
         auto const& inspect = bank.clips.at(pick ? "new_inspect_pickaxe_right" : "new_inspect_right");
@@ -85,7 +115,7 @@ int main(int argc, char** argv) try {
     check << std::setprecision(9);
     unsigned samples = 0;
     for (auto const& [name, clip] : bank.clips) {
-        if (!clip.renderable) std::printf("QUARANTINE %s\n",name.c_str());
+        if (!clip.renderable) throw std::runtime_error("Quarantined " + name);
         for (bool left : {false, true}) {
             auto side = bank.rig.sides[left];
             Channels bind;
@@ -97,8 +127,9 @@ int main(int argc, char** argv) try {
                     for (int i = 0; i < 4; ++i)
                         for (int j = 0; j < 4; ++j)
                             if (!std::isfinite(matrix[i][j])) throw std::runtime_error(name);
-                if (k % 10 == 0) {
+                {
                     check << name << '\t' << left << '\t' << t;
+                    if (!hand.itemVisible) check << "\thidden";
                     for (auto endpoint : {side.wrist, side.wrist + glm::vec3{1.5f,-.4f,-9.5f}}) {
                         auto p = hand.item * rest * glm::vec4(endpoint, 1);
                         check << '\t' << p.x << '\t' << p.y << '\t' << p.z;

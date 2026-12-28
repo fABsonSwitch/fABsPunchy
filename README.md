@@ -33,7 +33,7 @@ Run `python tools/package.py` to package the compiled client and bundled resourc
 
 The client can load an optional first-person track library at startup. To test your own compatible animation data, run `python tools/export_animations.py <source-archive> local` and copy the resulting `build/animation-cache/local/first` folder to `mods/fABsPunchy/config/first` before launching. Keep the index and animations together. Use a new output name for each export.
 
-Only the right-hand sword inspection with a free offhand currently uses imported motion. Other supported actions use the built-in hand motions. The importer preserves additional tracks for development. Exporting them does not enable those actions in game.
+With a free offhand, the client can use imported tracks for sword, pickaxe, goat horn and golden dandelion inspections, bare-hand punches and mining with supported tools. Other actions still use built-in motion or the game's original poses. The library keeps timing and sound cues for comparison. Importing a cue does not trigger it in game.
 
 ## Development checks
 

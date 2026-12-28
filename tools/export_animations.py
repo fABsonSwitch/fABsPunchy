@@ -14,6 +14,7 @@ from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 FIRST = "resourcepacks/punchy/assets/minecraft/punchy/animations/player.animation.json"
+TUNING = "resourcepacks/punchy/assets/minecraft/punchy/compat/tuning_template.json"
 THIRD = "assets/punchy/animations/player_3_p.animation.json"
 RIGS = {"first": "assets/punchy/geo/player.geo.json", "third": "assets/punchy/geo/player_3_per.geo.json"}
 BONES = {"right_arm", "left_arm", "itemgrip_right", "itemgrip_left", "camera"}
@@ -177,6 +178,8 @@ def compile_group(sources, group, rig=None):
 
 def verify(folder):
     index = decode((folder / "index.json").read_bytes())
+    if "tuning_sha256" in index and sha256(encode(index["tuning"])).hexdigest() != index["tuning_sha256"]:
+        raise ValueError("Item tuning mismatch")
     animation_data = (folder / "animations" / "player.animation.json").read_bytes()
     if sha256(animation_data).hexdigest() != index["animation_sha256"]:
         raise ValueError("Animation/index mismatch")
@@ -220,7 +223,11 @@ def read_groups(archive):
         for group, files in groups.items():
             sources = [(x, read(x)["animations"]) for x in files]
             rig = read(RIGS[group]) if group in RIGS else None
-            yield group, compile_group(sources, group, rig)
+            data, index = compile_group(sources, group, rig)
+            if group == "first" and TUNING in names:
+                index["tuning"] = read(TUNING)
+                index["tuning_sha256"] = sha256(encode(index["tuning"])).hexdigest()
+            yield group, (data, index)
 
 
 def export(archive, destination):

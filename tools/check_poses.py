@@ -78,6 +78,11 @@ with args.samples.open() as f:
     for name, left, stamp, *coords in csv.reader(f, delimiter="\t"):
         t = float(stamp)
         joint = "itemgrip_left" if int(left) else "itemgrip_right"
+        if coords[0] == "hidden":
+            raw = curve(clips[name]["bones"][joint]["position"], t, [0]*3)
+            if max(map(abs, raw)) <= 4096:
+                raise ValueError(f"Visible grip hidden in {name} at {t}")
+            continue
         for end in (0,1):
             ref = point(name,t,joint,end)
             error = math.dist(ref, list(map(float, coords[3*end:3*end+3])))
