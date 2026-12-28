@@ -1,0 +1,197 @@
+#pragma once
+#include "ActionClips.h"
+#include "Ownership.h"
+#include "Traversal.h"
+
+namespace punchy {
+// One main-hand track per local player. Mining changes only the rendered
+// pose. The game owns block damage, targeting, input and tool durability.
+class Mining {
+public:
+    enum Phase { None, Start, Loop, End };
+    struct Input {
+        int triggerTick{-1}; // Most recent block attack start, not a render timestamp.
+        bool attackDown{}, destroyingBlock{}, aimingAtBlock{}, fullBlock{};
+    };
+    struct Pose {
+        clips::Hand hand{};
+        Phase phase{};
+        float time{};
+        bool active{};
+    };
+    static constexpr clips::Stroke stroke(std::string_view id, bool fullBlock) {
+        // Supplied tuning_template.json, mining_v2 entries and default_animations.
+        if (id == "minecraft:trident" || id == "minecraft:stick" || id.ends_with("_sword"))
+            return {"new_mining_st_start","new_mining_st_loop","new_mining_st_end"};
+        if (fullBlock)
+            return {"full_block_mining_start","full_block_mining_loop","full_block_mining_end"};
+        auto names = clips::miningStroke(id);
+        return names.start.empty() ? clips::miningStroke({}) : names;
+    }
+
+private:
+    struct Bone {
+        glm::vec3 position{};
+        glm::quat rotation{1,0,0,0};
+    };
+    struct Local { Bone arm, grip; };
+    struct Tracks { clips::Clip const *start, *loop, *end; };
+
+    Selection selected{};
+    Phase phase{None};
+    int last{-1}, trigger{-1}, began{-1}, grace{};
+    bool mining{}, held{};
+    double time{};
+    float speed{1}, boost{1};
+    Local source{};
+
+    static Bone bone(clips::Channels const& track, float t, bool grip) {
+        auto p = curve::sampleValidated(track.position,t,glm::vec3{0});
+        auto r = glm::radians(curve::sampleValidated(track.rotation,t,glm::vec3{0}));
+        return {grip ? glm::vec3{-p.x,-p.z,p.y} : glm::vec3{p.x,-p.z,-p.y},
+                glm::quat(glm::vec3{r.x,-r.z,r.y})};
+    }
+    static Local sample(clips::Clip const& clip, float t) {
+        return {bone(clip.tracks[clips::RightArm],t,false),bone(clip.tracks[clips::RightGrip],t,true)};
+    }
+    static clips::Hand travel(Local const& p) {
+        static auto const armInverse = glm::inverse(armFrame());
+        static auto const gripInverse = glm::inverse(Traversal::gripFrame(false));
+        auto arm = glm::translate(armFrame(),p.arm.position) * glm::mat4_cast(p.arm.rotation) * armInverse;
+        auto grip = glm::translate(Traversal::gripFrame(false),p.grip.position);
+        return {arm,arm * grip * glm::mat4_cast(glm::conjugate(p.grip.rotation)) * gripInverse};
+    }
+    static Bone rebase(Bone const& from, Bone const& first, Bone const& now, float u) {
+        // PoseHandler.rebaseSample then blend back onto the authored path.
+        auto q = from.rotation * glm::inverse(first.rotation) * now.rotation;
+        return {now.position + (from.position - first.position) * (1-u),
+                glm::normalize(glm::slerp(q,now.rotation,u))};
+    }
+    Pose render(Tracks const& tracks, float partial) const {
+        if (phase == None) return {};
+        auto part = phase;
+        double t = time + .05 * partial * speed;
+        if (part == Start && t >= tracks.start->length) {
+            t -= tracks.start->length;
+            part = Loop;
+        }
+        if (part == Loop) t = std::fmod(t,tracks.loop->length);
+        if (part == End && t >= tracks.end->length) return {};
+        auto clip = part == Start ? tracks.start : part == Loop ? tracks.loop : tracks.end;
+        auto local = sample(*clip,float(t));
+        if (part == End) {
+            float remain = std::max(0.f,1.f - 4.5f * float(t) / clip->length);
+            if (remain > 0) {
+                float u = 1 - remain*remain*remain;
+                auto first = sample(*clip,0);
+                local.arm = rebase(source.arm,first.arm,local.arm,u);
+                local.grip = rebase(source.grip,first.grip,local.grip,u);
+            }
+        }
+        return {travel(local),part,float(t),true};
+    }
+    void advance(Tracks const& tracks, int ticks, float rate) {
+        // Recover an early tap correctly even if no frame was rendered on
+        // the first tick inside the last quarter-second of the windup.
+        if (phase == Start && (!held || !mining) && ticks > 1) {
+            double until = std::max(1.,std::ceil((tracks.start->length-.25-time) / (.05*speed)));
+            if (until < ticks) {
+                time = std::min(double(tracks.start->length),time + until * .05 * speed);
+                release(tracks,rate);
+                ticks -= int(until);
+            }
+        }
+        if (phase == Start) {
+            // handoffToLoopAtCurrentTick carries excess in clip seconds.
+            // Only the crossing tick uses the old rate when frames are skipped.
+            double crossing = std::ceil((tracks.start->length-time) / (.05*speed));
+            if (crossing <= ticks) {
+                time = std::max(0.,time + .05 * crossing * speed - tracks.start->length);
+                phase = Loop;
+                speed = tracks.loop->speed * rate;
+                ticks -= int(crossing);
+            }
+        }
+        time += .05 * ticks * speed;
+        if (phase == Loop) time = std::fmod(time,tracks.loop->length);
+        if (phase == End && time >= tracks.end->length) {
+            phase = None;
+            boost = 1.f;
+        }
+    }
+    void release(Tracks const& tracks, float rate) {
+        source = sample(phase == Start ? *tracks.start : *tracks.loop,float(time));
+        phase = End;
+        time = 0;
+        speed = tracks.end->speed * rate;
+    }
+
+public:
+    // Call with the live input snapshot through release. Pass a null bank
+    // on interruption (item use, inspect, provider change or another action).
+    Pose update(clips::Bank const* bank, Selection key, std::string_view id, int tick,
+                float partial, float rate, Input input) {
+        if (!bank || !key.actor || tick < 0 || !(partial >= 0 && partial <= 1) ||
+            !(rate > 0 && std::isfinite(rate))) {
+            *this = {};
+            return {};
+        }
+        if (key != selected || tick < last) {
+            *this = {};
+            selected = key;
+        }
+        bool pressed = input.triggerTick > trigger && input.triggerTick <= tick &&
+                       input.triggerTick >= (last < 0 ? tick-1 : last);
+        bool active = input.destroyingBlock && input.attackDown;
+        if (phase == None && !pressed && !active) {
+            last = tick;
+            return {};
+        }
+        auto names = stroke(id,input.fullBlock);
+        auto find = [&](std::string_view name) -> clips::Clip const* {
+            auto it = bank->clips.find(name);
+            if (it == bank->clips.end()) return nullptr;
+            auto const& c = it->second;
+            if (c.v2 || !c.renderable || !(c.length > 0 && c.speed > 0)) return nullptr;
+            return &c;
+        };
+        Tracks tracks{find(names.start),find(names.loop),find(names.end)};
+        if (!tracks.start || !tracks.loop || !tracks.end) {
+            *this = {};
+            return {};
+        }
+        if (tick == last && !pressed && phase != None) return render(tracks,partial);
+        if (phase != None && tick > last) advance(tracks,tick-last,rate);
+        if (pressed) {
+            // Only a new start speeds up the windup. Holding never accelerates the loop.
+            float u = trigger < 0 || phase == None ? 0 :
+                std::clamp((6.f-float(input.triggerTick-trigger)) / 5.f,0.f,1.f);
+            boost = std::lerp(boost,1.f + 1.35f*u*u,.45f);
+            trigger = input.triggerTick;
+        }
+        held = input.attackDown;
+        if (active || pressed) {
+            mining = true;
+            grace = 0;
+        } else if (mining && held && tick-began >= 2) {
+            // Aimed block or recent mining chain, bridging up to two lost ticks.
+            grace += std::max(1,tick-last);
+            mining = grace <= 2 && (input.aimingAtBlock || tick-last <= 3);
+        } else if (!held) mining = false;
+        last = tick;
+        if ((phase == None || phase == End) && (pressed || active)) {
+            phase = Start;
+            began = pressed ? trigger : tick;
+            time = 0;
+            speed = tracks.start->speed * rate * boost;
+            if (began < tick) advance(tracks,tick-began,rate);
+        } else if (phase == Start) {
+            speed = tracks.start->speed * rate * boost;
+            if ((!held || !mining) && time >= tracks.start->length - .25f) release(tracks,rate);
+        } else if (phase == Loop && (!held || !mining)) {
+            release(tracks,rate);
+        }
+        return phase == None ? Pose{} : render(tracks,partial);
+    }
+};
+} // namespace punchy

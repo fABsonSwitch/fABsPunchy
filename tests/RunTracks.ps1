@@ -12,7 +12,7 @@ try {
     $common = '/nologo','/std:c++20','/EHsc','/W4','/WX','/Isrc',"/external:I$glm","/external:I$json",'/external:W0',"/Fo:$out/"
     & cl.exe @common /c src/ClipBank.cpp src/HandProfiles.cpp
     if ($LASTEXITCODE) { throw 'Could not compile the shared test sources' }
-    foreach ($name in 'HandProfilesTests','BarePunchTests','CrawlTests','ClipBankTests') {
+    foreach ($name in 'HandProfilesTests','BarePunchTests','MiningTests','CrawlTests','ClipBankTests') {
         $inputs = if ($name -eq 'HandProfilesTests') { 'HandProfiles' } else { 'ClipBank' }
         & cl.exe @common "/Fe:$out/$name.exe" "tests/$name.cpp" "$out/$inputs.obj"
         if ($LASTEXITCODE) { throw "Could not compile $name" }

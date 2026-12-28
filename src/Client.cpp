@@ -15,6 +15,8 @@
 #include "Traversal.h"
 #include "Crawl.h"
 #include "BarePunch.h"
+#include "Mining.h"
+#include "mc/world/phys/HitResult.h"
 #include "LookMotion.h"
 #include "InspectProp.h"
 #include "ll/api/event/EventBus.h"
@@ -58,6 +60,7 @@ struct PlayerSlot : HandState {
     Traversal traversal{};
     Crawl crawl{};
     BarePunch punch{};
+    Mining mining{};
     std::chrono::steady_clock::time_point lastFrame{};
     bool slime{};
     Equip equip{};
@@ -308,6 +311,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         return key && ((pressed & bit) || (focused && (GetAsyncKeyState(key) & 0x8000)));
     };
     BarePunch::Pose punch;
+    Mining::Pose mine;
     Swing swing;
     Inspection inspect;
     MotionInput input{};
@@ -446,6 +450,22 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         bool bare = animate && !blockMain && !remaining && item.isNull() && !inspect.actor;
         punch = state.punch.update(bankForEquip.get(),bare ? swing : Swing{},key.actor,tick,
                                    ctx.mFrameAlpha,motion_detail::tuning(*cfg,false).rate);
+        // Bedrock reports the destruction state for all control schemes.
+        // A held mouse can bridge the short gap when the next block is targeted.
+        bool digging = focused && actor->mDestroyingBlock;
+        bool miningEvent = swing.actor == key.actor && swing.action == Action::Mine;
+        bool canMine = animate && focused && !blockMain && !remaining && !inspect.actor &&
+                       (item.isNull() || cfg->showArms) && grip != Grip::Reserved &&
+                       secondary != Grip::Reserved && (miningEvent || digging);
+        if (canMine) {
+            bool held = digging || (GetAsyncKeyState(VK_LBUTTON) & 0x8000);
+            bool tile = ctx.mClientInstance.getLatestHitResult().mType == HitResultType::Tile;
+            bool cube = !item.isNull() && item.mBlock && item.mBlock->mDirectData->mIsFullBlock;
+            mine = state.mining.update(bankForEquip.get(),key,item.isNull() ? "" : item.getTypeName(),
+                tick,ctx.mFrameAlpha,motion_detail::tuning(*cfg,false).rate,
+                {miningEvent ? swing.tick : -1,held,digging,tile,cube});
+            if (mine.active) state.punch = {};
+        } else state.mining = {};
         if (out && in) {
             auto const& selected = actor->getCarriedItem();
             bool allowed = animate && !blockMain && cfg->showArms && !remaining && !inspect.actor &&
@@ -555,20 +575,6 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             }
         }
     }
-    if (!remaining && !inspect.actor && other.isNull() && swing.actor == key.actor &&
-        swing.action == Action::Mine) {
-        if (auto bank = library.load()) {
-            auto action = clips::actionPose(*bank, frame, swing, key.actor,
-                item.isNull() ? std::string_view{} : std::string_view(item.getTypeName()),
-                motion_detail::tuning(*cfg, false).rate);
-            if (action.clip) {
-                auto raw = bank->sample(*action.clip, action.time, false);
-                pass.matrices = clips::frameInspection(clips::rebase(raw, bank->rig.sides[0], false));
-                pass.authored = true;
-                if (pass.show) pass.gripPose = clips::mountedPose(pass.matrices, pass.sprite);
-            }
-        }
-    }
     pass.view = &*screen.camera.viewMatrixStack;
     pass.itemTravel = pass.travel = travel;
     pass.offTravel = offTravel;
@@ -580,11 +586,15 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         pass.itemTravel = travel * outgoing.item;
     }
     if (pass.useArmFrame && !remaining && !inspect.actor) {
-        if (punch.active) {
+        if (mine.active) {
+            pass.motion = right;
+            pass.travel = travel * mine.hand.arm;
+            pass.itemTravel = travel * mine.hand.item;
+        } else if (punch.active) {
             pass.motion = right;
             pass.travel = travel * punch.travel;
         }
-        bool free = !punch.active && !playing && !frame.swing && !frame.previousSwing;
+        bool free = !mine.active && !punch.active && !playing && !frame.swing && !frame.previousSwing;
         if (free && low[0].active && stroke[0].weight == 0) {
             pass.travel = pass.itemTravel = armFrame() * low[0].arm * glm::inverse(armFrame());
         } else if (free && stroke[0].weight > 0) {
@@ -628,6 +638,9 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         pass.offTravel = editor::delta(tunedOff.arm,glm::vec3{armFrame(true)[3]}) *
                          pass.offTravel * editor::delta(tunedOff.item,{});
     }
+    // The first-person controller can hide even an empty slot. Request
+    // the skin and sleeve explicitly after held-item transforms are set.
+    if (item.isNull() && !blockMain) pass.show = true;
     ArmVisibility playerVisible(*actor->mMolangVariables, pass.show, brace, pass.sleeve, pass.gripPose);
     struct Reset {
         ~Reset() { current = nullptr; }
