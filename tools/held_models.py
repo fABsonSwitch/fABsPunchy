@@ -123,6 +123,43 @@ def string(value):
     return struct.pack("<H",len(data))+data
 
 
+def rod_parts_display(model, patch, ref):
+    """Place the two J3DS rods in the matching Punched model-parts space."""
+    files = "assets/minecraft/punchy/model_parts_items/"
+    definition = files+"definitions/canas/fishing_rod.json"
+    if ref not in ("minecraft:item/fishing_rod_3d", "minecraft:item/fishing_rod_cast_3d"):
+        return model
+    if definition not in patch.namelist():
+        return model
+    parts = json.loads(patch.read(definition))
+    if "minecraft:fishing_rod" not in parts.get("items", []):
+        return model
+    if ref.endswith("_cast_3d"):
+        parts = parts.get("state_models", {}).get("fishing_rod_cast", {})
+    geo = files+"geo/canas/"+ref.rsplit("/",1)[-1].removesuffix("_3d")+".geo.json"
+    if parts.get("geo") != "minecraft:"+geo.removeprefix("assets/minecraft/") or geo not in patch.namelist():
+        return model
+    fixed = model.get("display", {}).get("fixed", {})
+    shift = fixed.get("translation", [])
+    if len(shift) != 3 or set(fixed) != {"translation"}:
+        return model
+    # Bedrock model parts mirror X. Verify the same grip-end cuboid in
+    # both sources before bypassing the vanilla third-person transform.
+    geometry = json.loads(patch.read(geo)).get("minecraft:geometry", [])
+    bones = geometry[0].get("bones", []) if geometry else []
+    cubes = next((b.get("cubes", []) for b in bones if b.get("name")=="rod"), [])
+    if not cubes or any(len(cubes[0].get(k, [])) != 3 for k in ("origin", "size")):
+        return model
+    cube = cubes[0]
+    x,y,z = cube["origin"]
+    low = [-x-cube["size"][0], y, z]
+    if not any(math.dist(move(e["from"],shift),low) < .0001 and
+               math.dist(move(e["to"],e["from"],-1),cube["size"]) < .0001 for e in model["elements"]):
+        return model
+    # transform() subtracts (8,8,8) for regular item displays.
+    return dict(model, display={"thirdperson_righthand":{"translation":move(shift,(8,8,8))}})
+
+
 def build(base,patch,root):
     from j3ds_rules import inspect_items
     from j3ds_animation import bake_texture, _rgba_rows, _size
@@ -150,6 +187,8 @@ def build(base,patch,root):
             continue
         model = json.loads(base.read(path))
         profile = transforms.get(java_id,{})
+        if java_id == "minecraft:fishing_rod":
+            model = rod_parts_display(model,patch,ref)
         chunks = mesh(model,profile)
         if not chunks:
             missing[item] = "no cuboids: "+ref

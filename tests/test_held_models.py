@@ -27,6 +27,27 @@ class HeldGeometry(unittest.TestCase):
         with self.assertRaises(ValueError):
             uv({"uv":[0,0,16,16],"rotation":23})
 
+    def test_rod_parts_origin(self):
+        import io, json, zipfile
+        from held_models import rod_parts_display, transform
+        root = "punchy/model_parts_items/"
+        path = root+"geo/canas/fishing_rod"
+        model = {"display":{"fixed":{"translation":[2,3,0]}},
+                 "elements":[{"from":[1,2,7],"to":[3,3,9]}]}
+        cube = {"origin":[-5,5,7],"size":[2,1,2]}
+        data = {"minecraft:geometry":[{"bones":[{"name":"rod","cubes":[cube]}]}]}
+        ref = "minecraft:item/fishing_rod_3d"
+        with zipfile.ZipFile(io.BytesIO(),"w") as z:
+            self.assertIs(rod_parts_display(model,z,ref),model)
+            z.writestr("assets/minecraft/"+root+"definitions/canas/fishing_rod.json",
+                       json.dumps({"items":["minecraft:fishing_rod"],"geo":"minecraft:"+path+".geo.json"}))
+            z.writestr("assets/minecraft/"+path+".geo.json",json.dumps(data))
+            adjusted = rod_parts_display(model,z,ref)
+            self.assertEqual(transform(adjusted,{})([1,2,7]),transform({},{})([11,13,15]))
+            self.assertIs(rod_parts_display(model,z,"minecraft:item/fishing_rod_cast_3d"),model)
+            model["elements"][0]["from"][0] += 1
+            self.assertIs(rod_parts_display(model,z,ref),model)
+
     def test_alias_cycle(self):
         item={"textures":{"0":"#1","1":"#0"},"elements":[{"from":[0]*3,"to":[1]*3,
               "faces":{"north":{"texture":"#0","uv":[0,0,16,16]}}}]}
