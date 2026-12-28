@@ -5,6 +5,7 @@
 #include "Timeline.h"
 #include "Settings.h"
 #include "Gesture.h"
+#include "InspectProp.h"
 #include "ll/api/event/EventBus.h"
 #include "ll/api/event/input/KeyInputEvent.h"
 
@@ -41,6 +42,7 @@ struct PlayerSlot : HandState {
     int angleTick{-1};
 };
 std::array<PlayerSlot, 4> slots{};
+std::array<InspectProp, 4> props{};
 std::atomic_bool listening{};
 std::atomic_uint taps{};
 ll::event::ListenerPtr keyboard;
@@ -185,6 +187,10 @@ struct Pass {
     clips::Hand matrices{};
     clips::ItemBonePose gripPose{};
     glm::mat4 supportArm{1};
+    ItemInHandRenderer* renderer{};
+    BaseActorRenderContext* context{};
+    ItemStack const* prop{};
+    glm::mat4 propPose{1};
 };
 thread_local Pass* current{};
 
@@ -197,6 +203,11 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         (unsigned(flags) & unsigned(ItemContextFlags::UIPass))) return draw();
     auto slot = unsigned(screen.subClientId);
     if (slot >= slots.size()) return draw();
+    struct PropScope {
+        InspectProp& cache;
+        bool visible{};
+        ~PropScope() { if (!visible) cache.clear(); }
+    } propScope{props[slot]};
     auto* actor = ctx.mClientInstance.getLocalPlayer();
     if (!actor || !actor->hasRuntimeID() || !actor->isAlive() || actor->isSleeping() ||
         actor->isSpectator() || actor->isBlocking() || *actor->mSwingingHand == HandSlot::Offhand) {
@@ -242,7 +253,9 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         animate = state.enter(view.owner, key, tick);
         inspect = state.inspection.update(view.owner, key, other.isNull() ? -1 : int(other.getId()), tick,
             grip, secondary, down(cfg->inspectKey, 1), down(cfg->inspectOldKey, 2),
-            !remaining && focused && !actor->mAttackAnim && !actor->mOAttackAnim, down(cfg->inspectReworkKey, 4));
+            !remaining && focused && !actor->mAttackAnim && !actor->mOAttackAnim, down(cfg->inspectReworkKey, 4),
+            grip == Grip::General ? item.getTypeName() : "",
+            secondary == Grip::General ? other.getTypeName() : "");
         if (state.angleTick != tick) {
             auto const& rot = actor->getRotation();
             bool adjacent = state.angleTick >= 0 && state.angleTick == tick - 1;
@@ -291,7 +304,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             support.height = off.mHeight;
             support.swing = support.previousSwing = 0;
             offMotion = sampleHand(support, {}, key.actor, *cfg, input, inspect, true, true);
-            if (other.isNull()) {
+            if (other.isNull() && swordInspection(inspect.style)) {
                 float u = inspect.progress(frame, motion_detail::tuning(*cfg, false).rate);
                 if (u < 1.f)
                     brace = smooth(-motion_detail::inspectPose(inspect.style, u, true).x / .12f);
@@ -303,25 +316,33 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         grip == Grip::Blade || grip == Grip::Pick || grip == Grip::Hammer || grip == Grip::Shovel};
     // Only after the owning provider has released both hands. Inspections
     // stop immediately on a swing, slot change, item use or ownership change.
-    if (inspect.actor == key.actor && !inspect.offhand && other.isNull() &&
-        !remaining && grip == Grip::Blade && !frame.previousSwing && !frame.swing) {
+    if (inspect.actor && inspect.actor == key.actor && !inspect.offhand && other.isNull() &&
+        !remaining && !frame.previousSwing && !frame.swing) {
         auto bank = library.load();
         auto u = inspect.progress(frame, motion_detail::tuning(*cfg, false).rate);
-        bool const general = inspect.style == InspectStyle::General;
-        if (bank && u < 1.f && (general || inspect.style == InspectStyle::Rework)) {
-            auto clip = bank->clips.find(general ? "new_inspect_right" : "sword_inspect_rework_right");
-            if (clip != bank->clips.end() && clip->second.renderable && clip->second.v2) {
+        if (bank && u < 1.f) {
+            auto clip = bank->clips.find(inspect.clipName());
+            if (clip != bank->clips.end() && clip->second.renderable) {
                 auto const time = u * clip->second.length;
-                auto mainPose = bank->sample(clip->second, time, false);
-                pass.matrices = clips::frameInspection(clips::rebase(mainPose, bank->rig.sides[0], false));
+                auto raw = clips::rebase(bank->sample(clip->second, time, false), bank->rig.sides[0], false);
+                pass.matrices = clips::frameInspection(raw);
                 pass.authored = true;
-                if (pass.show) pass.gripPose = clips::itemBonePose(pass.matrices);
-                // Only the general clip brings the free arm into view. Resolve
-                // its shoulder relative to the already moving main-arm pass.
-                if (general && pass.show && time >= 3.7917f && time < 9.0417f) {
+                if (pass.show) pass.gripPose = clips::mountedPose(pass.matrices,pass.sprite);
+                if (pass.show && inspect.usesSupport(time)) {
                     auto off = clips::rebase(bank->sample(clip->second, time, true), bank->rig.sides[1], true);
-                    pass.supportArm = off.arm;
-                    pass.sleeve = clips::supportBonePose(pass.matrices.arm, pass.supportArm);
+                    auto support = clips::frameSupport(raw, pass.matrices, off);
+                    pass.supportArm = support.arm;
+                    pass.sleeve = clips::supportBonePose(pass.matrices.arm, clips::alignSupport(support.arm));
+                    if (auto id = inspect.prop(time); !id.empty()) {
+                        propScope.visible = true;
+                        pass.prop = propScope.cache.get(*actor, id);
+                        pass.context = &ctx;
+                        pass.renderer = this;
+                        pass.propPose = glm::translate(support.item, {.675f,-.55f,.96f});
+                        // Native block meshes use block units, extruded sprites use pixels.
+                        float size = id == "minecraft:diamond_ore" ? .31f : .24f / 16.f;
+                        pass.propPose = glm::scale(pass.propPose, {-size,-size,size});
+                    }
                     pass.brace = brace = 1.f;
                 } else pass.brace = brace = 0.f;
             }
@@ -355,16 +376,31 @@ LL_TYPE_INSTANCE_HOOK(ArmModel, ll::memory::HookPriority::Normal, DataDrivenMode
         auto model = glm::mat3(frame);
         if (glm::determinant(model) > 1.e-7f) {
             for (int axis = 0; axis != 3; ++axis) model[axis] = glm::normalize(model[axis]);
-            itemPose = clips::itemBonePose(current->matrices, model);
-            if (current->brace > 0)
-                sleeve = clips::supportBonePose(current->matrices.arm, current->supportArm, model, glm::vec3(frame[3]));
+            itemPose = clips::mountedPose(current->matrices,current->sprite,model);
+            if (current->brace > 0) {
+                auto off = clips::alignSupport(current->supportArm, model, glm::vec3(frame[3]));
+                sleeve = clips::supportBonePose(current->matrices.arm, off, model, glm::vec3(frame[3]));
+            }
         }
     }
     ArmVisibility visible(data.mVariables, separate && current->show, separate ? current->brace : 0.f,
                           sleeve, itemPose);
-    if (current->authored)
-        return drawWithMatrix(current->stack, isItem ? current->matrices.item : current->matrices.arm,
-                              current->applied, draw);
+    if (current->authored) {
+        drawWithMatrix(current->stack, isItem ? current->matrices.item : current->matrices.arm,
+                       current->applied, draw);
+        // Keep the first-person projection active and draw at most once.
+        // No writes to the actor, either hand slot or the hotbar.
+        if (!isItem && current->prop && !current->stack.stack->empty()) {
+            auto const* prop = std::exchange(current->prop, nullptr);
+            auto scope = current->stack.push(false);
+            *current->stack.getTop()._m = current->propPose;
+            current->applied = true;
+            current->renderer->renderItem(*current->context, *current->player, *prop, true,
+                ItemContextFlags::FirstPersonPass, true, false);
+            current->applied = false;
+        }
+        return;
+    }
     drawWithMotion(current->stack, current->motion, current->applied, draw);
 }
 
@@ -372,7 +408,7 @@ LL_TYPE_INSTANCE_HOOK(HeldItem, ll::memory::HookPriority::Normal, ItemInHandRend
     &ItemInHandRenderer::renderItem, void, ::BaseActorRenderContext& ctx, ::Actor& actor,
     ::ItemStack const& item, bool json, ::ItemContextFlags flags, bool asIs, bool main) {
     auto draw = [&] { origin(ctx, actor, item, json, flags, asIs, main); };
-    if (!current || &actor != current->player ||
+    if (!current || current->applied || &actor != current->player ||
         (unsigned(flags) & unsigned(ItemContextFlags::UIPass)) ||
         &*ctx.mScreenContext.camera.worldMatrixStack != &current->stack) return draw();
     if (main && current->authored && !item.isNull() && item.getId() == current->mainId) {
@@ -446,6 +482,7 @@ public:
         if (swing && ObserveSwing::unhook()) swing = false;
         std::lock_guard lock(swingMutex);
         slots = {};
+        for (auto& prop : props) prop.clear();
         return settings::stop() && !keyboard && !first && !held && !arm && !swing;
     }
 };

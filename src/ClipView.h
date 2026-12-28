@@ -68,6 +68,25 @@ inline glm::mat3 firstPersonFrame() {
     return glm::mat3(glm::scale(pitch, {-1, -1, 1}));
 }
 
+// Frame the two hands together. The second wrist must receive the same
+// camera correction as the first, even when the sword crosses the screen.
+inline Hand frameSupport(Hand const& raw, Hand const& framed, Hand const& off) {
+    constexpr glm::vec4 wrist{-.675f,-.55f,.96f,1.f};
+    auto delta = glm::vec3(framed.arm * wrist - raw.arm * wrist);
+    auto shift = glm::translate(glm::mat4{1}, delta);
+    return {shift * off.arm, shift * off.item};
+}
+
+inline glm::mat4 alignSupport(glm::mat4 const& off, glm::mat3 player = firstPersonFrame(),
+                              glm::vec3 origin = {0.f, -.206f, -.018f}) {
+    // Rest position of the centre of the palm, in player-model pixels.
+    // Reflect Y on both sides of the authored rotation for model axes.
+    static auto const palm = glm::vec3{-8.5f,12,12} +
+        glm::vec3{1,-1,1} * (boneBasis({95,48,-115}) * glm::vec3{1,-8,0});
+    auto actual = origin + player * palm * .05859375f;
+    return glm::translate(off, glm::vec3{.675f,-.55f,.96f} - actual);
+}
+
 inline glm::vec3 boneAngles(glm::mat3 const& r) {
     float horizontal = std::hypot(r[0][0], r[0][1]);
     bool locked = horizontal < 1.e-6f;
@@ -102,7 +121,11 @@ inline ItemBonePose itemBonePose(Hand const& pose, glm::mat3 player = firstPerso
     constexpr float unit = .05859375f;
     static auto const joint = glm::mat3(glm::scale(glm::mat4{1}, {1,-1,1})) * boneBasis({95,-45,115});
     auto const basis = player * joint;
-    auto const armInverse = glm::transpose(glm::mat3(pose.arm) * basis);
+    // Classic inspections stretch the arm briefly. Its transpose is only
+    // the inverse when all three axes have unit scale.
+    auto const parent = glm::mat3(pose.arm) * basis;
+    if (std::abs(glm::determinant(parent)) < 1.e-6f) return {};
+    auto const armInverse = glm::inverse(parent);
     auto const r = armInverse * glm::mat3(pose.item) * basis;
     constexpr glm::vec4 wrist{-.675f, -.55f, .96f, 1.f};
     auto const delta = glm::vec3(pose.item * wrist - pose.arm * wrist);
@@ -112,5 +135,16 @@ inline ItemBonePose itemBonePose(Hand const& pose, glm::mat3 player = firstPerso
 
 inline glm::vec3 itemBoneRotation(Hand const& pose) {
     return itemBonePose(pose).turn;
+}
+
+// The empty-hand animation offsets the sprite socket in front of the
+// wrist. Keep the hilt centred on the palm when the socket rotates.
+inline ItemBonePose mountedPose(Hand const& pose, bool tool, glm::mat3 player = firstPersonFrame()) {
+    auto result = itemBonePose(pose, player);
+    if (tool) {
+        constexpr glm::vec3 palmFromSocket{-.35f,-1.75f,1.45f};
+        result.shift += palmFromSocket - boneBasis(result.turn) * palmFromSocket;
+    }
+    return result;
 }
 } // namespace punchy::clips

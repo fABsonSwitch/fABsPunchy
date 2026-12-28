@@ -10,16 +10,28 @@ int main(int argc, char** argv) try {
     if (argc != 2) return 1;
     auto bank = Bank::read(argv[1]);
     if (bank.clips.size() != 224 || bank.keys != 38029) return 2;
-    auto const& inspect = bank.clips.at("new_inspect_right");
-    if (inspect.tracks[LeftArm].rotation.empty()) throw std::runtime_error("Missing left-arm inspection track");
-    for (int i = 0; i < 2049; ++i) {
-        float t = 3.7917f + (9.0417f - 3.7917f) * float(i) / 2049.f;
-        auto main = frameInspection(rebase(bank.sample(inspect, t, false), bank.rig.sides[0], false));
-        auto off = rebase(bank.sample(inspect, t, true), bank.rig.sides[1], true);
-        if (!support_test::follows(main.arm, off.arm))
-            throw std::runtime_error("Supporting sleeve left its track at " + std::to_string(t));
+    for (bool pick : {false, true}) {
+        auto const& inspect = bank.clips.at(pick ? "new_inspect_pickaxe_right" : "new_inspect_right");
+        if (inspect.tracks[LeftArm].rotation.empty()) throw std::runtime_error("Missing left-arm inspection track");
+        auto player = firstPersonFrame();
+        auto palm = glm::vec3{0,-.206f,-.018f} + .05859375f * (player *
+            (glm::vec3{-8.5f,12,12} + support_test::playerBone({95,48,-115}) * glm::vec3{1,8,0}));
+        for (int i = 0; i < 2049; ++i) {
+            float t = std::lerp(pick ? .7083f : 3.7917f, pick ? 12.f : 9.0417f, float(i)/2049.f);
+            auto raw = rebase(bank.sample(inspect, t, false), bank.rig.sides[0], false);
+            auto main = frameInspection(raw);
+            auto left = rebase(bank.sample(inspect, t, true), bank.rig.sides[1], true);
+            auto off = frameSupport(raw, main, left);
+            auto arm = alignSupport(off.arm);
+            constexpr glm::vec4 l{.675f,-.55f,.96f,1}, r{-.675f,-.55f,.96f,1};
+            auto actual = arm * glm::vec4(palm,1);
+            if (!support_test::follows(main.arm, arm) ||
+                glm::length((actual - main.arm*r) - (left.arm*l - raw.arm*r)) > 1.e-5f ||
+                glm::length((off.item*l - actual) - (left.item*l - left.arm*l)) > 1.e-5f)
+                throw std::runtime_error("Supporting sleeve left its track at " + std::to_string(t));
+        }
     }
-    std::puts("PASS 2049 visible support poses from the general inspection track");
+    std::puts("PASS 4098 sword and pickaxe support poses, relative wrist and prop offsets");
     std::ofstream check("build/pose-check.tsv");
     check << std::setprecision(9);
     unsigned samples = 0;

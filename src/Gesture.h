@@ -3,21 +3,60 @@
 #include "Ownership.h"
 #include "Settings.h"
 #include "Timeline.h"
+#include <string_view>
 
 namespace punchy {
-enum class InspectStyle { None, General, Rework, Classic };
+enum class InspectStyle { None, General, Rework, Classic, Pickaxe, Horn, GoldenDandelion };
+
+// General inspection uses the item's own action. The two extra sword
+// bindings are independent and cannot trigger a non-sword action.
+constexpr InspectStyle inspectAction(Grip grip, std::string_view id) {
+    if (grip == Grip::Blade) return InspectStyle::General;
+    if (grip == Grip::Pick) return InspectStyle::Pickaxe;
+    if (grip == Grip::General) {
+        if (id == "minecraft:goat_horn") return InspectStyle::Horn;
+        if (id == "minecraft:golden_dandelion") return InspectStyle::GoldenDandelion;
+    }
+    return InspectStyle::None;
+}
+
+constexpr bool swordInspection(InspectStyle style) {
+    return style == InspectStyle::General || style == InspectStyle::Rework || style == InspectStyle::Classic;
+}
 
 struct Inspection {
     std::uint64_t actor{};
     int start{};
     InspectStyle style{};
     bool offhand{};
+    constexpr bool usesSupport(float time) const {
+        return (style == InspectStyle::General && time >= 3.7917f && time < 9.0417f) ||
+               (style == InspectStyle::Pickaxe && time >= .7083f && time < 12.f);
+    }
+    constexpr std::string_view prop(float time) const {
+        if (style != InspectStyle::Pickaxe || !usesSupport(time)) return {};
+        return time < 7.4167f ? "minecraft:diamond_ore" : "minecraft:diamond";
+    }
+    constexpr std::string_view clipName() const {
+        switch (style) {
+        case InspectStyle::General: return offhand ? "new_inspect_left" : "new_inspect_right";
+        case InspectStyle::Rework: return offhand ? "sword_inspect_rework_left" : "sword_inspect_rework_right";
+        case InspectStyle::Classic: return "sword_inspect_old";
+        case InspectStyle::Pickaxe: return offhand ? "new_inspect_pickaxe_left" : "new_inspect_pickaxe_right";
+        case InspectStyle::Horn: return "use_horn";
+        case InspectStyle::GoldenDandelion: return "golden_dandelion_inspect";
+        default: return {};
+        }
+    }
     constexpr float seconds() const {
         // Clip length divided by the speed selected at the start of its timeline.
         switch (style) {
         case InspectStyle::General: return 11.25f / 1.1f;
         case InspectStyle::Rework: return 19.125f / 1.1f;
         case InspectStyle::Classic: return 19.9167f / 2.f;
+        case InspectStyle::Pickaxe: return 13.9167f / 1.1f;
+        case InspectStyle::Horn: return 4.f / 1.5f;
+        case InspectStyle::GoldenDandelion: return 6.5f;
         default: return 0.f;
         }
     }
@@ -41,7 +80,8 @@ class Gesture {
 public:
     void cancel() { current = {}; }
     Inspection update(Owner next, Selection key, int offId, int tick, Grip primary, Grip secondary,
-                      bool general, bool classic, bool allowed, bool rework = false) {
+                      bool general, bool classic, bool allowed, bool rework = false,
+                      std::string_view mainId = {}, std::string_view offhandId = {}) {
         bool startGeneral = general && !generalDown;
         bool startClassic = classic && !oldDown;
         bool startRework = rework && !reworkDown;
@@ -49,18 +89,26 @@ public:
         oldDown = classic;
         reworkDown = rework;
         bool owns = next == Owner::Standalone || next == Owner::Build || next == Owner::Idle;
-        bool blade = primary == Grip::Blade && key.item >= 0;
-        bool offBlade = secondary == Grip::Blade && offId >= 0;
-        bool eligible = allowed && owns && key.actor && tick >= 0 && (blade || offBlade) &&
+        // Bedrock assigns negative runtime item IDs to some blocks, including
+        // plants. The caller reports an empty stack as Grip::Fist.
+        auto first = inspectAction(primary, mainId);
+        auto second = inspectAction(secondary, offhandId);
+        bool eligible = allowed && owns && key.actor && tick >= 0 &&
                         primary != Grip::Reserved && secondary != Grip::Reserved;
-        if (!eligible || main != key || other != offId || owner != next || tick < last) cancel();
+        auto target = current.offhand ? second : first;
+        auto required = swordInspection(current.style) ? InspectStyle::General : current.style;
+        if (!eligible || main != key || other != offId || owner != next || tick < last || target != required) cancel();
         last = tick;
         main = key;
         other = offId;
         owner = next;
-        if (eligible && (startGeneral || startClassic || startRework)) {
-            auto style = startGeneral ? InspectStyle::General : startClassic ? InspectStyle::Classic : InspectStyle::Rework;
-            current = {key.actor, tick, style, !blade};
+        if (eligible && startGeneral && (first != InspectStyle::None || second != InspectStyle::None)) {
+            bool offhand = first == InspectStyle::None;
+            current = {key.actor, tick, offhand ? second : first, offhand};
+        } else if (eligible && (startClassic || startRework) &&
+                   (first == InspectStyle::General || second == InspectStyle::General)) {
+            current = {key.actor, tick, startClassic ? InspectStyle::Classic : InspectStyle::Rework,
+                       first != InspectStyle::General};
         }
         return current;
     }
@@ -132,13 +180,13 @@ inline Pose inertia(MotionInput const& input) {
 // turns each flat toward the camera and sights along the edge. The empty
 // support hand follows the guard instead of repeating the blade's rotation.
 inline Pose inspectPose(InspectStyle style, float u, bool supporting) {
+    if (!swordInspection(style)) return {};
     auto band = [u](float a, float b, float c, float d) {
         return smooth((u - a) / (b - a)) * smooth((d - u) / (d - c));
     };
     constexpr float tau = 2.f * std::numbers::pi_v<float>;
     float breath = std::sin(tau * 5.5f * u);
     float twist = std::sin(tau * 3.f * u);
-    if (style == InspectStyle::None) return {};
     if (style == InspectStyle::General) {
         if (supporting) {
             float support = band(3.7917f / 11.25f, .40f, .74f, 9.0417f / 11.25f);
@@ -196,7 +244,7 @@ inline Pose sampleHand(Frame const& f, Swing const& event, std::uint64_t actor, 
     auto extra = motion_detail::traverse(f, input, tune, cfg);
     if (extra != Pose{}) tune.walk = tune.sprint = tune.idle = false;
     Pose pose = sampleAction(f, event, actor, tune) + extra;
-    if (inspect.actor == actor && inspect.start <= f.tick && inspect.seconds() > 0 &&
+    if (inspect.actor == actor && inspect.start <= f.tick && swordInspection(inspect.style) &&
         !f.swing && !f.previousSwing && (inspect.offhand == offhand ? f.grip == Grip::Blade : f.grip == Grip::Fist)) {
         float u = inspect.progress(f, tune.rate);
         if (u < 1.f) {

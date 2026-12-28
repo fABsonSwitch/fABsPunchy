@@ -57,8 +57,8 @@ int main() {
     press(42, true, false);
     check(!gesture.update(Owner::Build, key, 5, 43, Grip::Blade, Grip::General, false, false, true).actor,
           "second hand change clears inspection");
-    check(!gesture.update(Owner::Build, key, 5, 44, Grip::Pick, Grip::General, true, false, true).actor,
-          "no sword stays native");
+    check(!gesture.update(Owner::Build, key, 5, 44, Grip::Hammer, Grip::General, true, false, true).actor,
+          "unsupported tool stays native");
     gesture = {};
     auto off = gesture.update(Owner::Idle, {12,0,0,-1}, 4, 10, Grip::Fist, Grip::Blade, true, false, true);
     check(off.actor && off.offhand && off.style == InspectStyle::General, "offhand blade receives inspection");
@@ -69,6 +69,61 @@ int main() {
     gesture = {};
     check(!gesture.update(Owner::Idle, key, 5, 12, Grip::Blade, Grip::Blade, true, false, true).offhand,
           "main blade takes priority with two swords");
+    check(modern.clipName() == "new_inspect_right" && off.clipName() == "new_inspect_left" &&
+          rework.clipName() == "sword_inspect_rework_right" && offRework.clipName() == "sword_inspect_rework_left" &&
+          classic.clipName() == "sword_inspect_old" && Inspection{}.clipName().empty(),
+          "sword and trigger actions resolve their distinct clip names");
+
+    auto dispatch = [](std::string_view main, std::string_view other = {}, bool general = true,
+                       bool old = false, bool alternate = false, Owner owner = Owner::Build) {
+        return Gesture{}.update(owner, {12,0,1,main.empty() ? -1 : 4}, other.empty() ? -1 : 5, 10,
+            gripFor(main), gripFor(other), general, old, true, alternate, main, other);
+    };
+    constexpr auto pickaxe = "minecraft:diamond_pickaxe";
+    constexpr auto horn = "minecraft:goat_horn";
+    constexpr auto flower = "minecraft:golden_dandelion";
+    check(Gesture{}.update(Owner::Build, {12,0,1,-832}, -1, 10, Grip::General, Grip::Fist,
+        true, false, true, false, flower).style == InspectStyle::GoldenDandelion,
+        "a negative block item ID still selects the flower inspection");
+    constexpr auto sword = "minecraft:iron_sword";
+    auto pick = dispatch(pickaxe);
+    auto leftPick = dispatch("minecraft:stick", pickaxe);
+    check(pick.style == InspectStyle::Pickaxe && !pick.offhand && near(pick.seconds(), 12.651545f) &&
+          pick.clipName() == "new_inspect_pickaxe_right" && leftPick.offhand &&
+          leftPick.clipName() == "new_inspect_pickaxe_left", "general inspection selects the pickaxe by hand");
+    auto sounding = dispatch(horn);
+    auto golden = dispatch(flower);
+    check(sounding.style == InspectStyle::Horn && sounding.clipName() == "use_horn" &&
+          near(sounding.seconds(), 2.6666667f) && dispatch("", horn).offhand,
+          "goat horn uses its unsuffixed inspection clip");
+    check(golden.style == InspectStyle::GoldenDandelion && golden.clipName() == "golden_dandelion_inspect" &&
+          near(golden.seconds(), 6.5f), "golden dandelion uses its explicit item action");
+    check(!dispatch("minecraft:dandelion").actor && !dispatch("minecraft:horn").actor &&
+          !dispatch("minecraft:diamond").actor && !dispatch("minecraft:iron_spear").actor &&
+          !dispatch("epicfight:iron_spear").actor && !dispatch("custom:goat_horn").actor,
+          "unmapped items never acquire inspection by substring or unused clip name");
+    for (auto item : {pickaxe, horn, flower}) {
+        check(!dispatch(item, "", false, true).actor && !dispatch("", item, false, false, true).actor,
+              "sword-only keys cannot activate this non-sword");
+    }
+    auto pair = dispatch(pickaxe, sword);
+    auto pairedOld = dispatch(pickaxe, sword, false, true);
+    auto pairedRework = dispatch(pickaxe, sword, false, false, true);
+    check(pair.style == InspectStyle::Pickaxe && !pair.offhand && pairedOld.offhand &&
+          pairedOld.style == InspectStyle::Classic && pairedRework.offhand &&
+          pairedRework.style == InspectStyle::Rework, "each key chooses an eligible hand in mixed equipment");
+    check(!dispatch(pickaxe, "minecraft:shield").actor && !dispatch("minecraft:bow", horn).actor &&
+          !dispatch(pickaxe, "", true, false, false, Owner::Combat).actor &&
+          !dispatch(horn, "", true, false, false, Owner::Moves).actor &&
+          !dispatch(flower, "", true, false, false, Owner::Legacy).actor,
+          "new actions respect reserved hands and provider ownership");
+    gesture = {};
+    auto direct = [&](int tick, std::string_view item, bool i, bool j) {
+        return gesture.update(Owner::Idle, key, -1, tick, Grip::General, Grip::Fist, i, j, true, false, item);
+    };
+    check(direct(10, horn, true, false).style == InspectStyle::Horn &&
+          direct(11, horn, false, true).start == 10 && !direct(12, flower, false, false).actor,
+          "irrelevant key leaves an active gesture intact and changed action cancels it");
 
     settings::Config cfg;
     Frame frame;
@@ -80,6 +135,18 @@ int main() {
         return sampleHand(frame, {}, 12, cfg, input, inspect, other, left);
     };
     auto held = pose(modern);
+    frame.grip = Grip::Pick;
+    check(pose(pick) == pose() && motion_detail::inspectPose(pick.style, .3f, true) == Pose{},
+          "missing non-sword animation data never falls through to the classic sword");
+    frame.grip = Grip::Blade;
+    for (auto action : {pick, sounding, golden}) {
+        frame.tick = action.start + int(action.seconds() * 20.f);
+        check(action.progress(frame, 1.f) <= 1.f && near(action.progress(frame, .5f), action.progress(frame, 1.f) / 2),
+              "non-sword inspection follows the configured animation rate");
+        ++frame.tick;
+        check(action.progress(frame, 1.f) == 1.f, "non-sword inspection ends on its own timeline");
+    }
+    frame.tick = 36;
     check(held.x < -.1f && held.y > .05f && held != pose(classic) && held != pose(rework) &&
           pose(classic) != pose(rework), "three distinct sword gestures");
     check(pose(off, true, true) == forSide(held, true) && pose(off) == Pose{}, "left sword mirrors the right grip");
@@ -182,4 +249,10 @@ int main() {
         }
     }
     check(safe, "27,000 inspection poses bounded during movement");
+    Inspection tool{1, 1, InspectStyle::Pickaxe};
+    check(tool.prop(.7082f).empty() && tool.prop(.7083f) == "minecraft:diamond_ore" &&
+          tool.prop(7.4166f) == "minecraft:diamond_ore" && tool.prop(7.4167f) == "minecraft:diamond" &&
+          tool.prop(12.f).empty(), "pickaxe prop switch points");
+    check(!modern.usesSupport(3.7916f) && modern.usesSupport(3.7917f) &&
+          modern.prop(4.f).empty() && !modern.usesSupport(9.0417f), "sword uses a bare support hand");
 }

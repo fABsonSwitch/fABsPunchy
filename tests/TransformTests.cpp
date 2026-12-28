@@ -63,6 +63,10 @@ int main() {
         framed &= glm::length(support.shift - glm::vec3{-13.5f,-10.f,12.f}) < .0001f;
         framed &= glm::length(support.turn) < .0001f;
         auto local = clips::itemBoneRotation(fit);
+        auto tool = clips::mountedPose(fit, true);
+        constexpr glm::vec3 palm{-.35f,-1.75f,1.45f};
+        framed &= glm::length(tool.shift + clips::boneBasis(tool.turn)*palm - offset - palm) < .00001f;
+        framed &= clips::mountedPose(fit, false).shift == offset;
         auto nested = glm::mat3(fit.arm) * baseBone * clips::boneBasis(local);
         auto desired = glm::mat3(fit.item) * baseBone;
         for (int i = 0; i < 3; ++i)
