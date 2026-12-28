@@ -1,0 +1,140 @@
+#pragma once
+#include "ClipView.h"
+#include "Equip.h"
+
+namespace punchy {
+// The source has a single overlay channel shared by ladders and water.
+// Keep time in cycles so switching between surface and submerged strokes
+// does not restart the animation or jump when clip lengths differ.
+struct Traversal {
+    enum Mode { None, Ladder, Down, Surface, Dive };
+    struct Input {
+        float forward{}, side{}, vertical{};
+        bool grounded{}, jump{}, ladder{}, wet{}, immersed{}, support{}, swimming{}, sprint{};
+        bool mainBusy{}, offBusy{};
+    };
+    struct Layer {
+        clips::Hand hand{};
+        float weight{};
+    };
+    struct State {
+        Mode mode{};
+        double phase{};
+        float weight[2]{};
+    } previous{}, current{};
+
+    static bool water(Mode mode) { return mode == Surface || mode == Dive; }
+    static Mode select(Input const& q) {
+        if (q.ladder) {
+            if (q.vertical > .02f || q.forward > 0 || q.jump) return Ladder;
+            if (!q.grounded && q.vertical < -.02f) return Down;
+        }
+        if (!(q.forward > 0 || q.side != 0)) return None;
+        if (q.immersed && (q.swimming || !q.support)) return Dive;
+        if (q.wet && !q.support) return Surface;
+        return None;
+    }
+    static clips::Clip const* find(clips::Bank const& bank, Mode mode) {
+        if (mode == None) return nullptr;
+        auto it = bank.clips.find(mode == Ladder ? "climb" : mode == Down ? "climb_down" :
+                                  mode == Surface ? "swiming_above" : "swiming");
+        if (it == bank.clips.end() || !it->second.renderable || it->second.length <= 0) return nullptr;
+        return &it->second;
+    }
+    void step(clips::Bank const& bank, Input const& q, float rate) {
+        previous = current;
+        Mode mode = select(q);
+        auto clip = find(bank,mode);
+        bool reverse = mode == Down && !clip;
+        if (reverse) clip = find(bank,mode = Ladder);
+        bool active = clip && !(q.mainBusy && q.offBusy);
+        if (active) {
+            if (current.mode != mode && !(water(current.mode) && water(mode))) {
+                previous.phase = current.phase = 0;
+                previous.mode = mode;
+            }
+            current.mode = mode;
+            float speed = water(mode) ? (q.sprint ? 1.f : .6f) : clip->speed * rate;
+            current.phase += (reverse ? -.05 : .05) * speed / clip->length;
+            double integral = std::floor(current.phase);
+            previous.phase -= integral;
+            current.phase -= integral;
+        }
+        bool lateral = water(mode) && q.forward <= 0 && !q.mainBusy && !q.offBusy;
+        for (int i=0; i!=2; ++i) {
+            bool blocked = i ? q.offBusy : q.mainBusy;
+            bool wanted = active && !blocked && (!lateral || (i ? q.side < 0 : q.side > 0));
+            // Five ticks for the quarter-second entrance and return.
+            current.weight[i] = blocked ? 0.f : std::clamp(current.weight[i]+(wanted ? .2f : -.2f),0.f,1.f);
+            if (blocked) previous.weight[i] = 0;
+        }
+        if (!current.weight[0] && !current.weight[1]) current.mode = None;
+    }
+    static glm::mat4 const& gripFrame(bool left) {
+        static auto const bind = [](bool off) {
+            float side = off ? -1.f : 1.f;
+            auto m = glm::translate(armFrame(off),{-side,10,-2});
+            m = glm::rotate(m,glm::radians(-90.f),{1,0,0});
+            m = glm::rotate(m,glm::radians(180.f),{0,1,0});
+            return glm::translate(m,glm::vec3{-.04f*side,-.14f,.11f}*16.f);
+        };
+        static auto const right = bind(false), other = bind(true);
+        return left ? other : right;
+    }
+
+    // Legacy traversal keys are in the local axes of the bound shoulder.
+    // The held model receives the inverse of the grip rotation.
+    static clips::Hand at(clips::Clip const& clip,float t,bool left) {
+        auto const& track = clip.tracks[left ? clips::LeftArm : clips::RightArm];
+        auto p = curve::sampleValidated(track.position,t,glm::vec3{0});
+        auto turn = [&](clips::Channels const& c) {
+            auto r = glm::radians(curve::sampleValidated(c.rotation,t,glm::vec3{0}));
+            auto m = glm::rotate(glm::mat4{1},r.y,{0,0,1});
+            m = glm::rotate(m,-r.z,{0,1,0});
+            return glm::rotate(m,r.x,{1,0,0});
+        };
+        auto const& frame = armFrame(left);
+        auto arm = glm::translate(frame,{p.x,-p.z,-p.y}) * turn(track) * glm::inverse(frame);
+        auto const& grip = clip.tracks[left ? clips::LeftGrip : clips::RightGrip];
+        if (grip.rotation.empty() && grip.position.empty()) return {arm,arm};
+        auto const& bind = gripFrame(left);
+        auto g = curve::sampleValidated(grip.position,t,glm::vec3{0});
+        return {arm,arm * glm::translate(bind,{-g.x,-g.z,g.y}) * glm::transpose(turn(grip)) * glm::inverse(bind)};
+    }
+    Layer sample(clips::Bank const& bank, float alpha, bool left) const {
+        float weight = smooth(std::lerp(previous.weight[left],current.weight[left],alpha));
+        if (!(weight > 0)) return {};
+        auto mode = current.mode == None ? previous.mode : current.mode;
+        auto clip = find(bank,mode);
+        if (!clip) return {};
+        double phase = std::lerp(previous.phase,current.phase,double(alpha));
+        float t = float(phase-std::floor(phase));
+        auto pose = at(*clip,t*clip->length,left);
+        if (previous.mode != mode && water(previous.mode)) {
+            if (auto old = find(bank,previous.mode)) {
+                auto before = at(*old,t*old->length,left);
+                pose.arm = blend(before.arm,pose.arm,alpha);
+                pose.item = blend(before.item,pose.item,alpha);
+            }
+        }
+        return {pose,weight};
+    }
+    static glm::mat4 blend(glm::mat4 const& a, glm::mat4 const& b, float t) {
+        if (t <= 0) return a;
+        if (t >= 1) return b;
+        auto rotation = glm::slerp(glm::quat_cast(a),glm::quat_cast(b),t);
+        auto result = glm::mat4_cast(glm::normalize(rotation));
+        result[3] = glm::mix(a[3],b[3],t);
+        return result;
+    }
+};
+
+// Both sleeves share one Bedrock player draw. Express the left shoulder
+// relative to the moving right arm, then undo the pack's rest rotation.
+inline clips::ItemBonePose travelSleeve(glm::mat4 const& main, glm::mat4 const& support) {
+    auto local = glm::inverse(main * armModelFrame()) * support * armFrame(true);
+    auto angles = clips::boneAngles(glm::mat3(local)) * glm::vec3{-1,1,-1};
+    auto shift = (glm::vec3(local[3])-glm::vec3{5,2,0}) * glm::vec3{1,-1,1};
+    return {angles-glm::vec3{95,48,-115},shift};
+}
+} // namespace punchy

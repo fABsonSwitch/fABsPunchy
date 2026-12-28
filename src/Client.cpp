@@ -12,6 +12,8 @@
 #include "mc/world/level/BlockSource.h"
 #include "mc/world/level/block/Block.h"
 #include "Equip.h"
+#include "Traversal.h"
+#include "Crawl.h"
 #include "LookMotion.h"
 #include "InspectProp.h"
 #include "ll/api/event/EventBus.h"
@@ -50,6 +52,8 @@ struct PlayerSlot : HandState {
     GroundMotion gait{};
     StrideDistance stride{};
     AirMotion air{};
+    Traversal traversal{};
+    Crawl crawl{};
     std::chrono::steady_clock::time_point lastFrame{};
     bool slime{};
     Equip equip{};
@@ -224,6 +228,20 @@ struct Pass {
 };
 thread_local Pass* current{};
 
+bool supportedInWater(LocalPlayer& player) {
+    auto const& box = player.getAABB();
+    float dx = std::min(.2f,(box.max.x-box.min.x)*.25f);
+    float dz = std::min(.2f,(box.max.z-box.min.z)*.25f);
+    int y = int(std::floor(box.min.y-.05f));
+    auto& source = player.getDimensionBlockSource();
+    for (float x : {box.min.x+dx,box.max.x-dx,(box.min.x+box.max.x)*.5f})
+        for (float z : {box.min.z+dz,box.max.z-dz,(box.min.z+box.max.z)*.5f}) {
+            ::BlockPos below{int(std::floor(x)),y,int(std::floor(z))};
+            if (source.getBlock(below).mCachedComponentData->mIsSolid) return true;
+        }
+    return false;
+}
+
 LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandRenderer,
     &ItemInHandRenderer::renderFirstPerson, void, ::BaseActorRenderContext& ctx,
     ::Matrix const& projection, ::ItemContextFlags flags) {
@@ -294,6 +312,8 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     bool riding = actor->getVehicle() != nullptr;
     Pose right{}, left{};
     glm::mat4 travel{1}, offTravel{1};
+    Traversal::Layer stroke[2]{};
+    CrawlPose low[2]{};
     auto bankForEquip = library.load();
     auto findEquip = [&](char const* name) -> clips::Clip const* {
         if (!bankForEquip) return nullptr;
@@ -317,7 +337,9 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             !remaining && focused && !actor->mAttackAnim && !actor->mOAttackAnim, down(cfg->inspectReworkKey, 4),
             grip == Grip::General ? item.getTypeName() : "",
             secondary == Grip::General ? other.getTypeName() : "");
+        float dx = position.x-state.stride.x, dz = position.z-state.stride.z;
         distance = state.stride.sample(tick,position.x,position.z);
+        if (distance == 0) dx = dz = 0;
         using Clock = std::chrono::steady_clock;
         auto now = Clock::now();
         auto dt = std::chrono::duration<float>(now-state.lastFrame).count();
@@ -325,8 +347,15 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         auto movement = actor->getEntityContext().tryGetComponent<::MoveInputComponent>();
         bool jump = movement && movement->mInputState->mFlagValues->test(unsigned(::MoveInputState::Flag::JumpDown));
         float fall = actor->getFallDistance();
+        bool immersed = actor->isImmersedInWater();
+        bool overlay = animate && bankForEquip && cfg->showArms && !riding && !actor->isGliding() &&
+                       !inspect.actor && grip != Grip::Reserved && secondary != Grip::Reserved;
+        if (!overlay) {
+            state.traversal = {};
+            state.crawl = {};
+        }
         bool airAllowed = view.sway && animate && !riding && !actor->isGliding() &&
-                          !input.climbing && !input.crawling && !input.swimming && !actor->isImmersedInWater();
+                          !input.climbing && !input.crawling && !input.swimming && !immersed;
         if (!airAllowed || state.motionTick < 0 || tick - state.motionTick > 4) state.air = {};
         if (airAllowed) {
             if (state.motionTick != tick && (!grounded || !state.air.grounded)) {
@@ -349,10 +378,20 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             if (state.motionTick < 0 || count > 4 || count <= 0) {
                 state.look = {};
                 state.gait = {};
+                state.traversal = {};
+                state.crawl = {};
                 count = 1;
             }
             bool allowed = !input.swimming && !input.crawling && !input.climbing && !riding &&
                            !actor->isSneaking() && !actor->isGliding() && !actor->isInWater() && !remaining;
+            bool wet = overlay && cfg->enableSwimAnimation && actor->isInWater();
+            bool support = wet && supportedInWater(*actor);
+            Traversal::Input motionInput{
+                forward,side,delta.y,grounded,jump,input.climbing && cfg->enableClimbAnimation,
+                wet,immersed && cfg->enableSwimAnimation,support,input.swimming,sprint,
+                blockMain || remaining > 0 || bool(actor->mAttackAnim) || bool(actor->mOAttackAnim),
+                blockOff
+            };
             auto tune = motion_detail::tuning(*cfg, false);
             auto tilt = [](ItemStack const& stack, Grip kind) {
                 return stack.isNull() || (!stack.mBlock && kind != Grip::Blade &&
@@ -360,12 +399,23 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             };
             std::array<bool,2> lateral{tilt(item,grip),tilt(other,secondary)};
             for (int n=0; n<count; ++n) {
+                if (overlay) {
+                    state.traversal.step(*bankForEquip,motionInput,tune.rate);
+                    state.crawl.step(bankForEquip.get(),input.crawling && cfg->enableCrawlAnimation,
+                                     grounded,forward,side,dx/count,dz/count,rot.y,item.isNull(),other.isNull());
+                }
                 state.look.step(rot.y, rot.x, std::hypot(1.5f*side,1.6f*forward));
                 state.gait.step(side, forward, distance, sprint, grounded || (airAllowed && state.air.retainStride()),
                                 allowed, tune, lateral);
                 state.air.step(airAllowed && !grounded && cfg->enableFallArmAnimation, delta.y, fall);
             }
             state.motionTick = tick;
+        }
+        if (overlay) {
+            for (int i=0; i!=2; ++i) {
+                stroke[i] = state.traversal.sample(*bankForEquip,ctx.mFrameAlpha,i!=0);
+                low[i] = state.crawl.sample(ctx.mFrameAlpha,i!=0);
+            }
         }
         if (view.sway && !riding && !remaining && animate) {
             auto pose = [&](bool off) {
@@ -377,7 +427,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
                 return p;
             };
             if (!blockMain) right = pose(false);
-            if (!blockOff && !other.isNull()) left = pose(true);
+            if (!blockOff && (!other.isNull() || stroke[1].weight > 0 || low[1].active)) left = pose(true);
         }
         if (remaining > 0 || blockMain) state.swing = {};
         swing = slots[slot].swing;
@@ -395,6 +445,9 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     }
     if (!animate) return draw();
     if (secondary == Grip::Reserved || grip == Grip::Reserved) return draw();
+    if (bankForEquip && cfg->showArms) {
+        input.climbing = input.swimming = input.crawling = false;
+    }
     Frame frame{
         tick, ctx.mFrameAlpha, distance, sprint,
         grip, swing.forFrame(key.actor, tick),
@@ -493,6 +546,36 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         auto outgoing = equipFrame(bankForEquip->sample(*playing,clipTime,false),palmPosition(armModelFrame()));
         pass.travel = travel * outgoing.arm;
         pass.itemTravel = travel * outgoing.item;
+    }
+    if (pass.useArmFrame && !remaining && !inspect.actor) {
+        bool free = !playing && !frame.swing && !frame.previousSwing;
+        if (free && low[0].active && stroke[0].weight == 0) {
+            pass.travel = pass.itemTravel = armFrame() * low[0].arm * glm::inverse(armFrame());
+        } else if (free && stroke[0].weight > 0) {
+            auto const& gripFrame = stroke[0].hand;
+            pass.travel = Traversal::blend(travel,gripFrame.arm,stroke[0].weight);
+            pass.itemTravel = Traversal::blend(travel,gripFrame.item,stroke[0].weight);
+            // Rotation blending changes the translation needed to keep the wrist fixed.
+            auto contact = glm::vec4(palmPosition(armModelFrame()),1.f);
+            pass.itemTravel[3] += pass.travel*contact - pass.itemTravel*contact;
+        }
+        if (low[1].active && stroke[1].weight == 0 && !blockOff) {
+            pass.offTravel = armFrame(true) * low[1].arm * glm::inverse(armFrame(true));
+            if (other.isNull()) {
+                pass.offTravel[3].y -= low[1].drop/16.f;
+                pass.sleeve = travelSleeve(wristMatrix(pass.motion)*pass.travel,wristMatrix(left,true)*pass.offTravel);
+                pass.brace = brace = 1.f;
+            }
+        } else if (stroke[1].weight > 0 && !blockOff) {
+            auto const& gripFrame = stroke[1].hand;
+            auto support = Traversal::blend(offTravel,gripFrame.arm,stroke[1].weight);
+            pass.offTravel = Traversal::blend(offTravel,gripFrame.item,stroke[1].weight);
+            if (other.isNull()) {
+                support[3].y -= 1.f-stroke[1].weight;
+                pass.sleeve = travelSleeve(wristMatrix(pass.motion)*pass.travel,wristMatrix(left,true)*support);
+                pass.brace = brace = 1.f;
+            }
+        }
     }
     ArmVisibility playerVisible(*actor->mMolangVariables, pass.show, brace, pass.sleeve, pass.gripPose);
     struct Reset {

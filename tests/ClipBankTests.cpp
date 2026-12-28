@@ -3,10 +3,78 @@
 #include "Transform.h"
 #include "ActionClips.h"
 #include "SupportCheck.h"
+#include "Traversal.h"
 #include <cstdio>
 #include <stdexcept>
 #include <fstream>
 #include <iomanip>
+
+static void checkTraversal(punchy::clips::Bank const& bank) {
+    using namespace punchy;
+    using T = Traversal;
+    auto require = [](bool ok,char const* msg) { if (!ok) throw std::runtime_error(msg); };
+    T::Input q{};
+    q.ladder = true;
+    require(T::select(q)==T::None,"standing against a ladder");
+    q.vertical=-.08f;
+    require(T::select(q)==T::Down,"descending");
+    q.forward=1;
+    require(T::select(q)==T::Ladder,"forward takes priority on ladder");
+    T overlay;
+    for (int i=0; i<5; ++i) overlay.step(bank,q,1);
+    require(std::abs(overlay.current.phase-.20)<.0001,"climb speed");
+    q.forward=0;
+    overlay.step(bank,q,1);
+    require(std::abs(overlay.current.phase-.16)<.0001,"reverse climb direction");
+    q={};
+    q.wet=q.support=true;
+    q.side=1;
+    require(T::select(q)==T::None,"no swimming while wading");
+    q.support=false;
+    for (int i=0; i<6; ++i) overlay.step(bank,q,1);
+    require(overlay.sample(bank,1,false).weight==1 && overlay.sample(bank,1,true).weight==0,
+            "left strafe strokes with right arm only");
+    q.immersed=true;
+    q.forward=1;
+    auto last = overlay.current.phase;
+    overlay.step(bank,q,1);
+    require(overlay.current.mode==T::Dive &&
+        std::abs(overlay.current.phase-last-.03/1.5417)<.0001,"submerging preserves the swim phase");
+    q.sprint=true;
+    last = overlay.current.phase;
+    overlay.step(bank,q,1);
+    require(std::abs(overlay.current.phase-last-.05/1.5417)<.0001,"sprint stroke speed");
+    q.mainBusy=true;
+    overlay.step(bank,q,1);
+    require(overlay.sample(bank,1,false).weight==0 && overlay.sample(bank,1,true).weight>0,
+            "busy main hand suppresses only its stroke");
+    for (int i=0; i<7; ++i) overlay.step(bank,{},1);
+    require(overlay.current.mode==T::None,"stopping releases hands");
+    for (auto mode : {T::Ladder,T::Dive,T::Surface}) {
+        auto clip = T::find(bank,mode);
+        require(clip,"missing traversal clip");
+        for (int i=0; i<=512; ++i) {
+            float t = float(i)*clip->length/512.f;
+            auto right = T::at(*clip,t,false);
+            auto left = T::at(*clip,t,true);
+            auto sleeve = travelSleeve(right.arm,left.arm);
+            auto pos = glm::vec3{5,2,0}+sleeve.shift*glm::vec3{1,-1,1};
+            auto model = right.arm * armModelFrame() * glm::translate(glm::mat4{1},pos) *
+                glm::mat4(support_test::playerBone(sleeve.turn+glm::vec3{95,48,-115}));
+            for (int c=0;c<4;++c)
+                require(glm::length(model[c]-(left.arm*armFrame(true))[c])<1.e-5f,"supporting sleeve drift");
+            auto palm = T::gripFrame(false)[3];
+            require(glm::length(right.arm*palm-right.item*palm)<1.e-5f,"traversal grip drift");
+            if (!i) {
+                auto origin = glm::inverse(armFrame())*right.arm*armFrame();
+                glm::vec3 start = mode==T::Ladder ? glm::vec3{5,6,-7} :
+                    glm::vec3{-3,-1,mode==T::Dive ? -3.f : -2.5f};
+                require(glm::length(glm::vec3(origin[3])-start)<1.e-5f,"legacy shoulder axes");
+            }
+        }
+    }
+    std::puts("PASS reverse climbing, water depth, strafe, sprint and 1539 supporting arm and grip poses");
+}
 
 static void checkActions(punchy::clips::Bank const& bank) {
     using namespace punchy;
@@ -84,6 +152,7 @@ int main(int argc, char** argv) try {
             throw std::runtime_error("Unsafe off-screen item transform");
     }
     std::puts("PASS 1 event-only entry, 296 timeline and 60 sound cues, hold/loop modes and hidden prop");
+    checkTraversal(bank);
     checkActions(bank);
     {
         using namespace punchy;
