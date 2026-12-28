@@ -3,7 +3,8 @@
 param(
     [Parameter(Mandatory)][string]$Archive,
     [string]$InstalledMod,
-    [string]$LocalClips
+    [string]$LocalClips,
+    [string]$LocalModels
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -24,6 +25,11 @@ $files = @(
 if ($LocalClips) {
     $files += @('config/first/index.json','config/first/animations/player.animation.json')
 }
+if ($LocalModels) {
+    $files += "config/held.bin"
+    $files += @(Get-ChildItem -LiteralPath "$LocalModels/$pack/textures/punchy/items" -File -Filter '*.png' |
+        ForEach-Object { "$pack/textures/punchy/items/$($_.Name)" })
+}
 $expected = $files | ForEach-Object { "$mod/$_" }
 $archiveFile = [IO.Compression.ZipFile]::OpenRead($zip.FullName)
 try {
@@ -41,6 +47,9 @@ try {
         $source = if ($file.StartsWith("$pack/")) { "$root/$file" } else { "$root/bin/$mod/$file" }
         if ($LocalClips -and $file.StartsWith("config/first/")) {
             $source = Join-Path $LocalClips $file.Substring("config/first/".Length)
+        }
+        if ($LocalModels -and ($file -eq 'config/held.bin' -or $file.StartsWith("$pack/textures/punchy/items/"))) {
+            $source = Join-Path $LocalModels $file
         }
         $stream = $archiveFile.GetEntry("$mod/$file").Open()
         try { $digest = (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash }

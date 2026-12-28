@@ -1,4 +1,5 @@
 #include "Mining.h"
+#include "StrikePlayback.h"
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
@@ -33,7 +34,7 @@ int main(int argc,char** argv) {
     struct Example { char const *item,*start; bool full{}; };
     constexpr Example cases[]{
         {"","new_punch_start"}, {"minecraft:diamond","new_punch_start"},
-        {"minecraft:iron_sword","new_mining_st_start"}, {"minecraft:stick","new_mining_st_start"},
+        {"minecraft:stick","new_mining_st_start"},
         {"minecraft:trident","new_mining_st_start"}, {"minecraft:cobblestone","full_block_mining_start",true},
         {pick,"new_mining_forward_start"}, {"minecraft:mace","new_mining_forward_start"},
         {"minecraft:wooden_hoe","new_mining_forward_start"}, {"minecraft:iron_axe","new_mining_sideways_start"},
@@ -67,6 +68,62 @@ int main(int argc,char** argv) {
               !sample(145).active,q.item[0] ? q.item : "empty hand");
     }
     Mining m;
+    constexpr auto sword = "minecraft:iron_sword";
+    check(Mining::stroke(sword,false).start.empty() &&
+          !m.update(&bank,player,sword,100,0,1,held).active &&
+          !MiningInput::disabled("other:iron_sword"),"only stock swords bypass mining");
+    MiningInput controller;
+    using namespace std::chrono_literals;
+    auto epoch = std::chrono::steady_clock::time_point{};
+    auto observe = [&](int tick, MiningInput::Input in) {
+        return controller.update(player,tick,epoch+50ms*(tick-100),in);
+    };
+    check(observe(100,{100,-1,true,true,true}).start == 100 &&
+          observe(100,{100,-1,true,true,true}).start < 0 &&
+          observe(101,{101,-1,true,true,true}).start < 0,
+          "accepted swings during continuous destruction do not retrigger");
+    check(controller.update(player,102,epoch+140ms,{}).recentTarget &&
+          !controller.update(player,103,epoch+141ms,{}).recentTarget &&
+          controller.update(player,104,epoch+230ms,{}).recentChain &&
+          !controller.update(player,105,epoch+231ms,{}).recentChain,
+          "90 ms target and 180 ms chain expire independently of redraws");
+    check(observe(106,{-1,-1,true,true,true}).start == 106 &&
+          observe(107,{}).start < 0 && observe(108,{108}).start == 108,
+          "destruction edge without swing and an accepted tap both start");
+    check(observe(109,{109,-1,true,false,true}).start == 109 &&
+          observe(110,{110,-1,true,true,true}).start < 0 &&
+          observe(111,{110,-1,true,false,true}).start < 0 &&
+          observe(112,{112,-1,true,true,true}).start == 112,
+          "delayed destruction flag counts once and a new block starts again");
+    controller = {};
+    StrikePlayback combat;
+    auto strike = [&](int tick,bool target=true) {
+        auto events = observe(tick,{tick,-1,true,true,target,true});
+        return combat.update(&bank,player,sword,tick,0,1,{events.strike});
+    };
+    check(strike(100).name == "attack_1" && strike(100).name == "attack_1" &&
+          strike(105).name == "attack_1" && strike(106).name == "attack_2" &&
+          strike(112,false).name == "attack_2" && strike(113).name == "attack_3",
+          "sword gesture uses stock attack combo and six-tick live target cadence");
+    check(observe(114,{114,-1,true,false,true,true}).strike < 0 &&
+          observe(115,{115,-1,true,true,true,true}).strike < 0 &&
+          observe(116,{}).strike < 0 &&
+          observe(117,{117,-1,false,false,false,true}).strike == 117,
+          "held target change keeps cadence and released tap starts another gesture");
+    controller = {};
+    check(observe(100,{-1,100,true,false,true,true}).strike < 0 &&
+          observe(100,{100,-1,true,true,true,true}).strike < 0 &&
+          observe(101,{101,-1,true,true,true,true}).strike < 0 &&
+          observe(106,{106,-1,true,true,true,true}).strike == 106,
+          "native attack and mining in one gesture never queue two hits");
+    check(controller.update({42,0,2,17},110,epoch,{106,-1,true,false,true,true}).strike < 0 &&
+          observe(90,{106,-1,true,false,true,true}).strike < 0,
+          "slot change and rewind ignore stale mining swings");
+    controller = {};
+    check(observe(100,{-1,-1,true,true,false,true}).strike < 0 &&
+          observe(101,{-1,100,true,true,true,true}).strike < 0 &&
+          observe(106,{-1,100,true,true,true,true}).strike == 106,
+          "a missing target cannot start a held combo and delayed native attacks own their gesture");
     auto sample = [&](int tick,Mining::Input input,float alpha=0,float rate=1.f) {
         return m.update(&bank,player,pick,tick,alpha,rate,input);
     };
@@ -94,6 +151,24 @@ int main(int argc,char** argv) {
     check(sample(112,{100,true,false,true}).phase == Mining::Loop &&
           sample(113,{100,true,false,true}).phase == Mining::Loop &&
           sample(114,{100,true,false,true}).phase == Mining::End,"two tick target grace");
+    m = {};
+    sample(100,held);
+    sample(110,held);
+    check(sample(111,{-1,true,false,false}).phase == Mining::End,
+          "a fresh render tick alone cannot extend mining");
+    m = {};
+    sample(100,held);
+    sample(110,held);
+    check(sample(111,{-1,true,false,false,false,true}).phase == Mining::Loop &&
+          sample(112,{-1,true,false,false,false,true}).phase == Mining::End,
+          "recent target alone allows one tick");
+    m = {};
+    sample(100,held);
+    sample(110,held);
+    check(sample(111,{-1,true,false,false,false,false,true}).phase == Mining::Loop &&
+          sample(112,{-1,true,false,false,false,false,true}).phase == Mining::Loop &&
+          sample(113,{-1,true,false,false,false,false,true}).phase == Mining::End,
+          "recent mining chain allows two ticks");
     m = {};
     auto tap = sample(100,released,1);
     auto early = sample(101,released);

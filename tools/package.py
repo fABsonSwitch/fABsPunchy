@@ -12,7 +12,7 @@ NAME = "fABsPunchy"
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def package(root, local_clips=None):
+def package(root, local_clips=None, local_models=None):
     source = root / "bin" / NAME
     dll = NAME + ".dll"
     files = {name: (source / name).read_bytes() for name in ("manifest.json", dll)}
@@ -48,6 +48,19 @@ def package(root, local_clips=None):
                 raise ValueError("Missing hotbar animation or incompatible timeline")
         files["config/first/index.json"] = index
         files["config/first/animations/player.animation.json"] = data
+    if local_models is not None:
+        folder = Path(local_models)
+        data = (folder / "config/held.bin").read_bytes()
+        if data[:4] not in (b"PHM1", b"PHM2", b"PHM3") or not unpack_from("<I",data,4)[0]:
+            raise ValueError("Invalid held item cache")
+        files["config/held.bin"] = data
+        for path in sorted((folder/"resource_packs/Punchy/textures/punchy/items").glob("*.png")):
+            raw = path.read_bytes()
+            if path.stem != sha256(raw).hexdigest()[:24] or not raw.startswith(b"\x89PNG"):
+                raise ValueError("Invalid packed texture")
+            files[path.relative_to(folder).as_posix()] = raw
+        if not any(name.endswith(".png") for name in files):
+            raise ValueError("Missing held item textures")
     archive = BytesIO()
     with ZipFile(archive, "w", compression=ZIP_DEFLATED) as out:
         for name, data in files.items():
@@ -57,7 +70,9 @@ def package(root, local_clips=None):
                 check.read(f"{NAME}/{name}") != data for name, data in files.items()):
             raise ValueError("Invalid package")
     target = root / "build" / "dist" / f"{NAME}-{version}-client.zip"
-    if local_clips is not None:
+    if local_models is not None:
+        target = root / "build" / "local-models" / target.name
+    elif local_clips is not None:
         target = root / "build" / "local" / target.name
     target.parent.mkdir(exist_ok=True, parents=True)
     target.write_bytes(archive.getvalue())
@@ -69,4 +84,6 @@ def package(root, local_clips=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--local-clips", type=Path, help="Include a local first-person export in build/local only")
-    print(package(ROOT, parser.parse_args().local_clips))
+    parser.add_argument("--local-models", type=Path, help="Include privately converted held items in build/local-models only")
+    args = parser.parse_args()
+    print(package(ROOT, args.local_clips, args.local_models))

@@ -1,5 +1,6 @@
 #pragma once
 #include "ActionClips.h"
+#include "MiningInput.h"
 #include "Ownership.h"
 #include "Traversal.h"
 
@@ -12,6 +13,7 @@ public:
     struct Input {
         int triggerTick{-1}; // Most recent block attack start, not a render timestamp.
         bool attackDown{}, destroyingBlock{}, aimingAtBlock{}, fullBlock{};
+        bool recentTarget{}, recentChain{};
     };
     struct Pose {
         clips::Hand hand{};
@@ -21,7 +23,8 @@ public:
     };
     static constexpr clips::Stroke stroke(std::string_view id, bool fullBlock) {
         // Supplied tuning_template.json, mining_v2 entries and default_animations.
-        if (id == "minecraft:trident" || id == "minecraft:stick" || id.ends_with("_sword"))
+        if (MiningInput::disabled(id)) return {};
+        if (id == "minecraft:trident" || id == "minecraft:stick")
             return {"new_mining_st_start","new_mining_st_loop","new_mining_st_end"};
         if (fullBlock)
             return {"full_block_mining_start","full_block_mining_loop","full_block_mining_end"};
@@ -132,7 +135,7 @@ public:
     // on interruption (item use, inspect, provider change or another action).
     Pose update(clips::Bank const* bank, Selection key, std::string_view id, int tick,
                 float partial, float rate, Input input) {
-        if (!bank || !key.actor || tick < 0 || !(partial >= 0 && partial <= 1) ||
+        if (!bank || !key.actor || tick < 0 || MiningInput::disabled(id) || !(partial >= 0 && partial <= 1) ||
             !(rate > 0 && std::isfinite(rate))) {
             *this = {};
             return {};
@@ -175,9 +178,11 @@ public:
             mining = true;
             grace = 0;
         } else if (mining && held && tick-began >= 2) {
-            // Aimed block or recent mining chain, bridging up to two lost ticks.
-            grace += std::max(1,tick-last);
-            mining = grace <= 2 && (input.aimingAtBlock || tick-last <= 3);
+            // Java allows two ticks while aiming or chaining, one for a
+            // cached target alone. Recency comes from mining, not redraws.
+            grace += tick-std::max(last,began+1);
+            mining = grace <= 2 && (input.aimingAtBlock || input.recentChain ||
+                                    (input.recentTarget && grace <= 1));
         } else if (!held) mining = false;
         last = tick;
         if ((phase == None || phase == End) && (pressed || active)) {

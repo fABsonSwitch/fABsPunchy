@@ -1,0 +1,78 @@
+#pragma once
+#include "ItemTextureFrames.h"
+#include <array>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+class BaseActorRenderContext;
+
+namespace punchy::models {
+struct Vertex {
+    float x,y,z,u,v;
+};
+using Quad = std::array<Vertex,4>;
+static_assert(sizeof(Quad) == 80);
+struct Batch {
+    std::string texture;
+    ItemTextureFrames frames;
+    enum : uint8_t { Blend=1, Emissive=2, PotionTint=4 };
+    uint8_t flags{};
+    std::vector<Quad> quads;
+};
+using Model = std::vector<Batch>;
+using Library = std::map<std::string,Model,std::less<>>;
+
+// Only parse baked local data on enable. Don't permit external texture paths,
+// truncated or unbounded geometry, or invalid floating-point coordinates.
+inline Library read(std::filesystem::path const& source) {
+    if (std::filesystem::file_size(source) > 64*1024*1024) throw std::runtime_error("Oversized mesh cache");
+    std::ifstream f(source,std::ios::binary);
+    f.exceptions(std::ios::badbit | std::ios::failbit);
+    auto number = [&]<class T>(T value) {
+        f.read(reinterpret_cast<char*>(&value),sizeof(value));
+        return value;
+    };
+    auto name = [&] {
+        auto length = number(uint16_t{});
+        if (!length || length>256) throw std::runtime_error("Invalid mesh identifier");
+        std::string s(length,' ');
+        f.read(s.data(),length);
+        return s;
+    };
+    auto version=number(uint32_t{});
+    if (version<0x314d4850u || version>0x334d4850u || (version&0xffffffu)!=0x4d4850u) throw std::runtime_error("Unknown mesh format");
+    auto count = number(uint32_t{});
+    if (count > 8192) throw std::runtime_error("Too many items");
+    Library out;
+    for (unsigned i=0; i<count; ++i) {
+        auto [entry,unique] = out.try_emplace(name());
+        auto n = number(uint16_t{});
+        if (!unique || !n || n>16) throw std::runtime_error("Invalid mesh batches");
+        for (unsigned j=0; j<n; ++j) {
+            auto id = name();
+            auto& batch = entry->second.emplace_back();
+            if (version>=0x324d4850u) batch.frames=ItemTextureFrames::read(f);
+            if (version>=0x334d4850u) batch.flags=number(uint8_t{});
+            if (batch.flags>7) throw std::runtime_error("Unsupported mesh material");
+            auto size = number(uint32_t{});
+            if (id.size()!=24 || id.find_first_not_of("0123456789abcdef")!=id.npos || !size || size>16384)
+                throw std::runtime_error("Invalid mesh texture or size");
+            batch.texture = "textures/punchy/items/" + id;
+            batch.quads.resize(size);
+            f.read(reinterpret_cast<char*>(batch.quads.data()),size*sizeof(Quad));
+            for (auto const& q : batch.quads) for (auto const& v : q) {
+                if (!(std::abs(v.x)<4096 && std::abs(v.y)<4096 && std::abs(v.z)<4096 &&
+                      std::abs(v.u)<4096 && std::abs(v.v)<4096)) throw std::runtime_error("Invalid vertex");
+            }
+        }
+    }
+    if (f.peek()!=std::char_traits<char>::eof()) throw std::runtime_error("Unexpected mesh data");
+    return out;
+}
+bool draw(BaseActorRenderContext& ctx, Model const& model, int tick, uint32_t tint=0x385dc6);
+} // namespace punchy::models

@@ -17,6 +17,10 @@
 #include "BarePunch.h"
 #include "Mining.h"
 #include "ItemBridge.h"
+#include "HeldModels.h"
+#include "ItemVariants.h"
+#include "ItemAppearance.h"
+#include "mc/world/item/enchanting/EnchantUtils.h"
 #include "StrikePlayback.h"
 #include "mc/deps/shared_types/v1_26_20/block/MaterialType.h"
 #include "mc/world/phys/HitResult.h"
@@ -53,6 +57,7 @@ namespace punchy {
 namespace client {
 std::atomic_bool enabled{};
 std::atomic<std::shared_ptr<clips::Bank const>> library{};
+std::atomic<std::shared_ptr<models::Library const>> meshes{};
 std::mutex swingMutex;
 struct PlayerSlot : HandState {
     Gesture inspection{};
@@ -64,6 +69,7 @@ struct PlayerSlot : HandState {
     Crawl crawl{};
     BarePunch punch{};
     Mining mining{};
+    MiningInput miningInput{};
     StrikePlayback strike{};
     bool attackEvent{}, critical{};
     std::chrono::steady_clock::time_point lastFrame{};
@@ -261,6 +267,8 @@ struct Pass {
     MatrixStack* view{};
     glm::mat4 cameraFrame{1};
     items::Handle binding{};
+    bool modelsEnabled{};
+    int useTicks{-1};
     uint64_t actor{};
     uint32_t subclient{};
     int32_t tick{};
@@ -335,6 +343,14 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
                    (view.owner == Owner::Standalone || view.owner == Owner::Build || view.owner == Owner::Idle)
                        ? items::lookup(item.getTypeName()) : nullptr;
     if (binding) grip = binding->grip;
+    auto meshBank = cfg->items3D && !binding && !blockMain && cfg->showArms && !item.isNull() &&
+                    (view.owner == Owner::Standalone || view.owner == Owner::Build || view.owner == Owner::Idle)
+                    ? meshes.load() : nullptr;
+    bool customModel = meshBank && (meshBank->contains(item.getTypeName()) ||
+        (item.getTypeName()=="minecraft:lodestone_compass" && meshBank->contains("minecraft:compass")));
+    // Only replace idle special items where the local pack supplies a model.
+    // Zoom, charged attacks and all other special uses keep the native pass.
+    if (customModel && grip == Grip::Reserved && !remaining) grip = Grip::General;
     auto secondary = other.isNull() ? Grip::Fist : gripFor(other.getTypeName());
     auto down = [&](int key, unsigned bit) {
         return key && ((pressed & bit) || (focused && (GetAsyncKeyState(key) & 0x8000)));
@@ -485,31 +501,62 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         }
         punch = state.punch.update(bankForEquip.get(),bare ? swing : Swing{},key.actor,tick,
                                    ctx.mFrameAlpha,motion_detail::tuning(*cfg,false).rate);
-        // Bedrock reports the destruction state for all control schemes.
-        // A held mouse can bridge the short gap when the next block is targeted.
+        // Bedrock emits repeated Mine swings during one destruction gesture.
+        // Only the visual track is routed here. Native attacks keep priority.
         bool digging = focused && actor->mDestroyingBlock;
         bool miningEvent = swing.actor == key.actor && swing.action == Action::Mine;
+        bool attacking = state.attackEvent && swing.actor == key.actor && swing.action == Action::Swing;
         bool canMine = animate && focused && !blockMain && !remaining && !inspect.actor &&
                        (item.isNull() || cfg->showArms) && grip != Grip::Reserved &&
-                       secondary != Grip::Reserved && (miningEvent || digging ||
-                           (state.mining.playing() && !swing.actor));
+                       secondary != Grip::Reserved && (miningEvent || digging || (attacking && grip == Grip::Blade) ||
+                           ((state.mining.playing() || state.strike.playing()) && !swing.actor)) &&
+                       !actor->isSpectator();
+        int strikeTick = attacking ? swing.tick : -1;
+        bool strikeCritical = attacking && state.critical;
+        bool swordMining = false;
         if (canMine) {
-            bool held = digging || (GetAsyncKeyState(VK_LBUTTON) & 0x8000);
-            bool tile = ctx.mClientInstance.getLatestHitResult().mType == HitResultType::Tile;
-            bool cube = !item.isNull() && item.mBlock && item.mBlock->mDirectData->mIsFullBlock;
-            mine = state.mining.update(bankForEquip.get(),key,item.isNull() ? "" : item.getTypeName(),
-                tick,ctx.mFrameAlpha,motion_detail::tuning(*cfg,false).rate,
-                {miningEvent ? swing.tick : -1,held,digging,tile,cube});
-            if (mine.active) state.punch = {};
-        } else state.mining = {};
-        bool attacking = state.attackEvent && swing.actor == key.actor && swing.action == Action::Swing;
-        if (attacking && animate && !blockMain && !remaining && !inspect.actor && !digging &&
+            auto id = item.isNull() ? std::string{} : item.getTypeName();
+            swordMining = MiningInput::disabled(id);
+            // Destruction works across control schemes. A mouse hold bridges
+            // short gaps between blocks only for the keyboard/mouse scheme.
+            bool held = digging || (ctx.mClientInstance.currentInputModeIsMouseAndKeyboard() &&
+                                    (GetAsyncKeyState(VK_LBUTTON) & 0x8000));
+            auto const& target = ctx.mClientInstance.getLatestHitResult();
+            bool tile = target.mType == HitResultType::Tile &&
+                        !actor->getDimensionBlockSource().getBlock(target.mBlock).isAir();
+            auto events = state.miningInput.update(key,tick,now,
+                {miningEvent ? swing.tick : -1,strikeTick,held,digging,tile,swordMining});
+            if (swordMining) {
+                state.mining = {};
+                if (events.strike >= 0) {
+                    strikeTick = events.strike;
+                    strikeCritical = false;
+                    if (!grounded && fall > 0) {
+                        bool lava = Actor::isInLiquid(SharedTypes::v1_26_20::MaterialType::Lava,
+                                                      actor->getDimensionBlockSource(),actor->getAABB(),{});
+                        strikeCritical = StrikeSelection::isCritical(id,
+                            {1.f,fall,false,actor->isInWater(),lava,actor->onClimbableBlock(),
+                             riding,sprint,actor->getEffect(15u)!=nullptr,actor->isGliding()});
+                    }
+                }
+            } else {
+                bool cube = !item.isNull() && item.mBlock && item.mBlock->mDirectData->mIsFullBlock;
+                mine = state.mining.update(bankForEquip.get(),key,id,
+                    tick,ctx.mFrameAlpha,motion_detail::tuning(*cfg,false).rate,
+                    {events.start,held,digging,tile,cube,events.recentTarget,events.recentChain});
+                if (mine.active) state.punch = {};
+            }
+        } else {
+            state.miningInput = {};
+            state.mining = {};
+        }
+        if (((attacking && !digging) || swordMining) && animate && !blockMain && !remaining && !inspect.actor &&
             !mine.active && cfg->showArms && !item.isNull() && item.mItem &&
             grip != Grip::Reserved && secondary != Grip::Reserved &&
             item.getTypeName().starts_with("minecraft:")) {
             bool cube = item.mBlock && item.mBlock->mDirectData->mIsFullBlock;
             hit = state.strike.update(bankForEquip.get(),key,item.getTypeName(),tick,ctx.mFrameAlpha,
-                motion_detail::tuning(*cfg,false).rate,{swing.tick,state.critical,cube,false,grounded});
+                motion_detail::tuning(*cfg,false).rate,{strikeTick,strikeCritical,cube,false,grounded});
         } else state.strike.cancel();
         if (out && in) {
             auto const& selected = actor->getCarriedItem();
@@ -590,6 +637,8 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
                     item.mBlock ? Mount::Block : Mount::Flat;
     }
     pass.binding = std::move(binding);
+    pass.modelsEnabled = customModel && pass.show;
+    if (remaining > 0) pass.useTicks = remaining;
     pass.actor = key.actor;
     pass.subclient = slot;
     pass.tick = tick;
@@ -638,12 +687,12 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         if (mine.active) {
             pass.motion = right;
             pass.travel = travel * mine.hand.arm;
-            pass.itemTravel = travel * (item.isNull() ? mine.hand.item :
+            pass.itemTravel = travel * (item.isNull() || customModel ? mine.hand.item :
                 Traversal::toolGrip(mine.hand,item.getTypeName()));
         } else if (hit.active) {
             pass.motion = right;
             pass.travel = travel * hit.hand.arm;
-            pass.itemTravel = travel * Traversal::toolGrip(hit.hand,item.getTypeName());
+            pass.itemTravel = travel * (customModel ? hit.hand.item : Traversal::toolGrip(hit.hand,item.getTypeName()));
             if (hit.dual && other.isNull() && !blockOff) {
                 pass.sleeve = travelSleeve(wristMatrix(right)*pass.travel,
                                            wristMatrix(left,true)*offTravel*hit.support.arm);
@@ -785,6 +834,51 @@ LL_TYPE_INSTANCE_HOOK(HeldItem, ll::memory::HookPriority::Normal, ItemInHandRend
         if (current->hasPalm && !current->stack.stack->empty()) {
             auto scope = current->stack.push(false);
             auto& frame = *current->stack.getTop()._m;
+            if (current->useArmFrame && current->modelsEnabled && !current->view->stack->empty()) {
+                if (auto bank = meshes.load()) {
+                    std::string id(item.getTypeName());
+                    if (id=="minecraft:lodestone_compass") id="minecraft:compass";
+                    auto it = bank->find(id);
+                    if (it != bank->end()) {
+                        models::VariantState state;
+                        state.remaining=current->useTicks;
+                        if (id=="minecraft:axolotl_bucket") state.axolotlVariant=models::axolotlVariant(item);
+                        bool potion=id=="minecraft:potion" || id=="minecraft:splash_potion" ||
+                                    id=="minecraft:lingering_potion";
+                        if (potion || id=="minecraft:bed" || id=="minecraft:banner" || id=="minecraft:suspicious_stew")
+                            state.aux=item.getAuxValue();
+                        if (item.mItem && (id=="minecraft:compass" || id=="minecraft:recovery_compass"))
+                            state.compassFrame=item.mItem->getAnimationFrameFor(current->player,false,&item,true);
+                        if (item.mItem && id=="minecraft:fishing_rod")
+                            state.cast=item.mItem->getAnimationFrameFor(current->player,false,&item,true)==1;
+                        if (auto key=models::variantKey(id,state); !key.empty()) {
+                            auto variant=bank->find(key);
+                            if (variant!=bank->end()) it=variant;
+                        }
+                        // The local item display and profile are baked in model pixels.
+                        static auto const hand = glm::translate(
+                            Traversal::gripFrame(false),glm::vec3{.04f,.14f,-.11f}*16.f);
+                        frame = motion * hand;
+                        auto tint=potion ? models::potionRgb(state.aux) : 0xffffffu;
+                        if (models::draw(ctx,it->second,current->tick,tint)) {
+                            if (id=="minecraft:mace" && item.isEnchanted()) {
+                                auto layer=[&](char const* key) {
+                                    auto entry=bank->find(key);
+                                    if (entry!=bank->end()) models::draw(ctx,entry->second,current->tick);
+                                };
+                                layer("minecraft:mace#mace_other_enchanted_3d");
+                                if (EnchantUtils::hasEnchant(Enchant::Type::Density,item))
+                                    layer("minecraft:mace#mace_density_3d");
+                                if (EnchantUtils::hasEnchant(Enchant::Type::Breach,item))
+                                    layer("minecraft:mace#mace_breach_3d");
+                                if (EnchantUtils::hasEnchant(Enchant::Type::WindBurst,item))
+                                    layer("minecraft:mace#mace_wind_burst_3d");
+                            }
+                            return;
+                        }
+                    }
+                }
+            }
             if (current->useArmFrame && current->mount == Mount::Flat && !json && !asIs) {
                 frame = motion * legacySpriteFrame();
             } else {
@@ -839,6 +933,16 @@ public:
         } catch (std::exception const& e) {
             mod.getLogger().warn("Animation cache unavailable. Keeping built-in motion. {}", e.what());
         }
+        try {
+            auto path = mod.getConfigDir() / "held.bin";
+            if (std::filesystem::exists(path)) {
+                auto data = std::make_shared<models::Library>(models::read(path));
+                mod.getLogger().info("Loaded {} held item models", data->size());
+                meshes.store(std::move(data));
+            }
+        } catch (std::exception const& e) {
+            mod.getLogger().warn("Keeping native item models. {}",e.what());
+        }
         if (epicOwner() == Owner::Legacy) {
             ll::mod::NativeMod::current()->getLogger().info(
                 "First-person motion paused. This Epic Fight version does not report combat mode.");
@@ -859,6 +963,7 @@ public:
     bool disable() {
         enabled = false;
         library.store(nullptr);
+        meshes.store(nullptr);
         listening = false;
         taps = 0;
         if (keyboard && ll::event::EventBus::getInstance().removeListener(keyboard)) keyboard.reset();
