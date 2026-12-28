@@ -1,4 +1,4 @@
-#include "Motion.h"
+#include "Ownership.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -22,6 +22,18 @@ bool bounded(Pose const& p) {
 }
 
 int main() {
+    HandState hand;
+    check(hand.enter(resolve(false, nullptr)), "standalone owns motion");
+    hand.swing = {23, 100, Action::Mine};
+    check(!hand.enter(resolve(true, nullptr)), "legacy provider owns both modes");
+    check(hand.swing.actor == 0, "provider load clears mining hint");
+    check(hand.enter(resolve(true, [] { return 0; })), "build resumes motion");
+    hand.swing = {23, 100, Action::Place};
+    check(hand.enter(Owner::Build) && hand.swing.action == Action::Place, "stable owner preserves action");
+    check(!hand.enter(resolve(true, [] { return 1; })), "combat owns both hands");
+    check(!hand.enter(resolve(true, [] { return -1; })), "unknown mode conservatively yields");
+    check(hand.enter(Owner::Build) && hand.swing.action == Action::Swing, "build cannot replay old placement");
+    check(hand.enter(resolve(false, nullptr)), "unload resumes standalone");
     check(gripFor("") == Grip::Fist && gripFor("minecraft:air") == Grip::Fist, "empty hand");
     check(gripFor("minecraft:wooden_sword") == Grip::Blade &&
           gripFor("minecraft:iron_pickaxe") == Grip::Pick && gripFor("minecraft:mace") == Grip::Hammer &&

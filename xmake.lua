@@ -1,5 +1,5 @@
 set_project("fABsPunchy")
-local version = "0.1.0-dev.1"
+local version = "0.1.0-dev.2"
 set_version(version)
 add_rules("mode.debug", "mode.release")
 set_runtimes("MD")
@@ -47,6 +47,7 @@ target("fABsPunchy")
         set_toolchains("clang-cl")
     end
     set_kind("shared")
+    add_shflags("/PDBALTPATH:fABsPunchy.pdb", {force = true})
     set_languages("c++20")
     set_symbols("debug")
     add_headerfiles("src/**.h")

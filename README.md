@@ -6,7 +6,11 @@ First-person hand and item animations for Minecraft Bedrock on Windows, built fo
 
 The first build adds motion to bare-hand swings, swords, axes, pickaxes, shovels and held blocks. It uses the local player's swing and equip progress. Attack timing, damage and block breaking stay with the game.
 
-The client leaves active item use and specialised poses such as bows, maps and shields to Bedrock. In-game testing and integration with Epic Fight and Physics Pro are still in progress.
+The client leaves active item use and specialised poses such as bows, maps and shields to Bedrock. In-game testing is in progress.
+
+## Epic Fight
+
+Punchy! yields both hands to Epic Fight in combat and resumes in build mode when the Epic Fight client provides its combat mode through `EpicFight_InCombatV1`. The published Epic Fight 1.0.1 client lacks this signal. With that version installed, Punchy! pauses in both modes to prevent overlapping animations.
 
 ## Building the client
 
