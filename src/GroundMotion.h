@@ -3,6 +3,28 @@
 #include <array>
 
 namespace punchy {
+// The first-person pass may run after Bedrock has advanced mPosPrev.
+// Measure consecutive positions at the same point in each simulation tick.
+struct StrideDistance {
+    int tick{-1};
+    float x{}, z{}, distance{};
+    float sample(int now, float px, float pz) {
+        if (!std::isfinite(px) || !std::isfinite(pz)) {
+            *this = {};
+            return 0.f;
+        }
+        if (now == tick) return distance;
+        auto ticks = std::int64_t(now) - tick;
+        distance = tick >= 0 && ticks > 0 && ticks <= 4 ?
+            std::hypot(px - x, pz - z) / float(ticks) : 0.f;
+        if (distance > 1.f) distance = 0.f;
+        x = px;
+        z = pz;
+        tick = now;
+        return distance;
+    }
+};
+
 // Punchy 3.2d MovementStateMachine. Keep phase, target strength and the
 // filtered arm poses separate. The two gaits advance together during a run.
 struct GroundMotion {

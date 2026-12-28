@@ -44,6 +44,7 @@ struct PlayerSlot : HandState {
     Gesture inspection{};
     LookMotion look{};
     GroundMotion gait{};
+    StrideDistance stride{};
     Equip equip{};
     int motionTick{-1};
     float animationSpeed{};
@@ -280,11 +281,8 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     input.climbing = !input.swimming && actor->onClimbableBlock();
     bool grounded = actor->isOnGround();
     input.falling = delta.y < -.08f && !grounded;
-    // Stride follows the distance travelled this tick. Bedrock's motion
-    // vector can already contain the drag applied for the next tick.
     auto const& position = actor->getPosition();
-    auto const& previous = *actor->mBuiltInComponents->mStateVectorComponent->mPosPrev;
-    float distance = std::hypot(position.x - previous.x, position.z - previous.z);
+    float distance{};
     bool sprint = actor->isSprinting();
     bool riding = actor->getVehicle() != nullptr;
     Pose right{}, left{};
@@ -312,6 +310,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             !remaining && focused && !actor->mAttackAnim && !actor->mOAttackAnim, down(cfg->inspectReworkKey, 4),
             grip == Grip::General ? item.getTypeName() : "",
             secondary == Grip::General ? other.getTypeName() : "");
+        distance = state.stride.sample(tick,position.x,position.z);
         if (state.motionTick != tick) {
             auto const& rot = actor->getRotation();
             float side{}, forward{};

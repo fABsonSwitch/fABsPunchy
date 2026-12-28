@@ -9,6 +9,16 @@ void verify(bool test, char const* name) {
     if (!test) std::exit(1);
 }
 int main() {
+    StrideDistance stride;
+    verify(stride.sample(89,612.5f,-3507.3147f)==0.f &&
+           std::abs(stride.sample(90,612.5f,-3507.1255f)-.1892f)<.0003f &&
+           std::abs(stride.sample(90,612.5f,-3507.02f)-.1892f)<.0003f &&
+           std::abs(stride.sample(91,612.5f,-3506.9363f)-.1892f)<.0003f,
+           "stride uses complete tick positions and ignores repeated renders");
+    verify(std::abs(stride.sample(93,612.5f,-3506.5363f)-.2f)<.0003f &&
+           stride.sample(94,650,-3600)==0.f && stride.sample(101,650,-3601)==0.f &&
+           stride.sample(20,651,-3601)==0.f,
+           "stride averages skipped frames and resets on teleport, long gap or clock reset");
     // Fresh 50 ms step of the Java 3.2d arm solver, with blend, speed and
     // intensity set to one. Minecraft uses a 65536-entry trig table.
     Pose const reference[] = {
