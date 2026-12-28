@@ -1,4 +1,5 @@
 #include "Transform.h"
+#include "ClipView.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -31,6 +32,29 @@ void check(bool ok, char const* name) {
 
 int main() {
     using namespace punchy;
+    bool anchored = true;
+    for (int angle = -360; angle <= 360; angle += 5) {
+        glm::vec4 wrist{-.675f,-.55f,.96f,1.f};
+        glm::vec4 elbow{-.90f,-.99f,.42f,1.f};
+        auto arm = wristMatrix({-.25f,.17f,.05f,15.f,12.f,float(angle)});
+        auto corrected = clips::anchorSleeve(arm);
+        anchored &= glm::length(corrected * wrist - arm * wrist) < .00001f;
+        auto sleeve = glm::normalize(glm::vec3(corrected * (elbow - wrist)));
+        anchored &= glm::dot(sleeve, glm::normalize(glm::vec3(elbow - arm * wrist))) > .9999f;
+    }
+    check(anchored, "sleeve follows the shoulder without moving the grip through two turns");
+    bool framed = true;
+    for (float step : {-2.f, -.5f, 0.f, .5f, 2.f}) {
+        auto arm = wristMatrix({step,step,step,40.f,30.f,15.f});
+        auto grip = glm::translate(arm, {0,.02f,.03f});
+        auto fit = clips::frameInspection({arm,grip});
+        glm::vec4 w{-.675f,-.55f,.96f,1.f};
+        auto target = fit.arm * w;
+        framed &= target.x >= -.816f && target.x <= .066f && target.z >= .839f && target.z <= 1.271f;
+        framed &= glm::length((fit.item * w - target) - (grip * w - arm * w)) < .00001f;
+        framed &= glm::mat3(fit.item) == glm::mat3(grip);
+    }
+    check(framed, "projection preserves spin and hand contact across long reaches");
     TestStack stack;
     bool applied = false;
     int calls = 0;

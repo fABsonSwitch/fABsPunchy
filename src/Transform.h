@@ -29,16 +29,21 @@ inline glm::vec3 supportOffset(Pose const& p, float brace) {
 // Nested geometry already inherits the parent's matrix. The stack scope
 // restores the previous matrix even when a nested draw exits early.
 template <typename Stack, typename Draw>
-void drawWithMotion(Stack& stack, Pose const& p, bool& applied, Draw draw, bool left = false) {
-    if (applied || stack.stack->empty() || p == Pose{}) return draw();
+void drawWithMatrix(Stack& stack, glm::mat4 const& delta, bool& applied, Draw draw) {
+    if (applied || stack.stack->empty()) return draw();
     auto scope = stack.push(false);
     auto& matrix = *stack.getTop()._m;
-    matrix = wristMatrix(p, left) * matrix;
+    matrix = delta * matrix;
     struct Reset {
         bool& applied;
         ~Reset() { applied = false; }
     } reset{applied};
     applied = true;
     draw();
+}
+template <typename Stack, typename Draw>
+void drawWithMotion(Stack& stack, Pose const& p, bool& applied, Draw draw, bool left = false) {
+    if (p == Pose{}) return draw();
+    drawWithMatrix(stack, wristMatrix(p, left), applied, draw);
 }
 } // namespace punchy

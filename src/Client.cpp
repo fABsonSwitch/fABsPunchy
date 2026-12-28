@@ -1,4 +1,6 @@
 #include "Transform.h"
+#include "ClipView.h"
+#include <memory>
 #include "Providers.h"
 #include "Timeline.h"
 #include "Settings.h"
@@ -30,6 +32,7 @@
 namespace punchy {
 namespace client {
 std::atomic_bool enabled{};
+std::atomic<std::shared_ptr<clips::Bank const>> library{};
 std::mutex swingMutex;
 struct PlayerSlot : HandState {
     Gesture inspection{};
@@ -150,6 +153,8 @@ struct Pass {
     glm::vec3 offset;
     bool sprite;
     bool applied{};
+    bool authored{};
+    clips::Hand matrices{};
 };
 thread_local Pass* current{};
 
@@ -266,6 +271,24 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     Pass pass{actor, *screen.camera.worldMatrixStack, motion, item.isNull() ? -1 : int(item.getId()), cfg->showArms && !item.isNull(), offMotion, brace,
         brace > 0 ? supportOffset(motion, brace) : glm::vec3{0.f},
         grip == Grip::Blade || grip == Grip::Pick || grip == Grip::Hammer || grip == Grip::Shovel};
+    // Only after the owning provider has released both hands. Inspections
+    // stop immediately on a swing, slot change, item use or ownership change.
+    if (inspect.actor == key.actor && !inspect.offhand && other.isNull() &&
+        !remaining && grip == Grip::Blade && !frame.previousSwing && !frame.swing) {
+        auto bank = library.load();
+        auto u = inspect.progress(frame, motion_detail::tuning(*cfg, false).rate);
+        if (bank && u < 1.f && inspect.style == InspectStyle::Rework) {
+            auto clip = bank->clips.find("sword_inspect_rework_right");
+            if (clip != bank->clips.end() && clip->second.renderable && clip->second.v2) {
+                auto const time = u * clip->second.length;
+                auto mainPose = bank->sample(clip->second, time, false);
+                pass.matrices = clips::frameInspection(clips::rebase(mainPose, bank->rig.sides[0], false));
+                pass.authored = true;
+                // The sword inspection explicitly hides an empty offhand.
+                pass.brace = brace = 0.f;
+            }
+        }
+    }
     ArmVisibility playerVisible(*actor->mMolangVariables, pass.show, brace, pass.offset);
     struct Reset {
         ~Reset() { current = nullptr; }
@@ -286,6 +309,9 @@ LL_TYPE_INSTANCE_HOOK(ArmModel, ll::memory::HookPriority::Normal, DataDrivenMode
     } else if (data.mActor != current->player) return draw();
     bool separate = !isItem && &data.mVariables != &*current->player->mMolangVariables;
     ArmVisibility visible(data.mVariables, separate && current->show, separate ? current->brace : 0.f, current->offset);
+    if (current->authored)
+        return drawWithMatrix(current->stack, isItem ? current->matrices.item : current->matrices.arm,
+                              current->applied, draw);
     drawWithMotion(current->stack, current->motion, current->applied, draw);
 }
 
@@ -296,6 +322,12 @@ LL_TYPE_INSTANCE_HOOK(HeldItem, ll::memory::HookPriority::Normal, ItemInHandRend
     if (!current || &actor != current->player ||
         (unsigned(flags) & unsigned(ItemContextFlags::UIPass)) ||
         &*ctx.mScreenContext.camera.worldMatrixStack != &current->stack) return draw();
+    if (main && current->authored && !item.isNull() && item.getId() == current->mainId) {
+        auto itemPose = current->matrices.item;
+        if (current->show && current->sprite && item.getTypeName().starts_with("minecraft:"))
+            itemPose = glm::translate(itemPose, glm::vec3{.06f, .088f, .10f});
+        return drawWithMatrix(current->stack, itemPose, current->applied, draw);
+    }
     auto pose = main ? current->motion : current->other;
     if (main && current->show && current->sprite && !item.isNull() && item.getId() == current->mainId &&
         item.getTypeName().starts_with("minecraft:")) {
@@ -315,13 +347,24 @@ public:
         return mod;
     }
     bool load() {
-        ll::mod::NativeMod::current()->getLogger().info("fABsPunchy 0.1.0-dev.7 | first-person client");
+        ll::mod::NativeMod::current()->getLogger().info("fABsPunchy 0.1.0-dev.10 | first-person client");
         return true;
     }
     bool enable() {
         if (enabled) return true;
         if (!settings::start(ll::mod::NativeMod::current()->getConfigDir()))
             ll::mod::NativeMod::current()->getLogger().warn("Some settings are unavailable");
+        auto& mod = *ll::mod::NativeMod::current();
+        try {
+            auto path = mod.getConfigDir() / "first";
+            if (std::filesystem::exists(path / "index.json")) {
+                auto bank = std::make_shared<clips::Bank>(clips::Bank::read(path));
+                mod.getLogger().info("Loaded {} first-person clips, {} keys", bank->clips.size(), bank->keys);
+                library.store(std::move(bank));
+            }
+        } catch (std::exception const& e) {
+            mod.getLogger().warn("Animation cache unavailable. Keeping built-in motion. {}", e.what());
+        }
         if (epicOwner() == Owner::Legacy) {
             ll::mod::NativeMod::current()->getLogger().info(
                 "First-person motion paused. This Epic Fight version does not report combat mode.");
@@ -340,6 +383,7 @@ public:
     }
     bool disable() {
         enabled = false;
+        library.store(nullptr);
         listening = false;
         taps = 0;
         if (keyboard && ll::event::EventBus::getInstance().removeListener(keyboard)) keyboard.reset();

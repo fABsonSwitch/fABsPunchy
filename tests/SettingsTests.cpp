@@ -93,15 +93,31 @@ int check() {
     assert(defaults->enableFallArmAnimation && defaults->enableClimbAnimation);
     assert(defaults->enableSwimAnimation && defaults->enableCrawlAnimation);
     assert(defaults->animationSpeed == 5.5f && defaults->sprintArmSwingIntensity == 1.f);
-    assert(defaults->sprintArmSwingSpeed == 0.f && defaults->inspectKey == 'G' && defaults->inspectOldKey == 'J');
+    assert(defaults->sprintArmSwingSpeed == 0.f && defaults->inspectKey == 'I' && defaults->inspectOldKey == 'J');
     assert(!defaults->blocked("") && !defaults->blocked("minecraft:stick"));
     assert(stop());
     auto original = Json::parse(std::ifstream(file));
     if (fs::exists("reference.json")) {
         auto reference = Json::parse(std::ifstream("reference.json"));
         for (auto const& [id, value] : original.items())
-            if (reference.contains(id)) assert(reference.at(id) == value);
+            if (id != "inspectKey" && reference.contains(id)) assert(reference.at(id) == value);
     }
+    original.erase("inspectionBindingsVersion");
+    original["inspectKey"] = int('G');
+    std::ofstream(file) << original;
+    assert(start(dir) && read()->inspectKey == 'I' && read()->inspectOldKey == 'J' && stop());
+    auto upgraded = Json::parse(std::ifstream(file));
+    assert(upgraded.at("inspectionBindingsVersion") == 2 && upgraded.at("inspectKey") == int('I'));
+    upgraded["inspectKey"] = int('G');
+    std::ofstream(file) << upgraded;
+    assert(start(dir) && read()->inspectKey == 'G' && stop());
+    original["inspectKey"] = int('U');
+    std::ofstream(file) << original;
+    assert(start(dir) && read()->inspectKey == 'U' && stop());
+    original["inspectKey"] = 0;
+    std::ofstream(file) << original;
+    assert(start(dir) && read()->inspectKey == 0 && stop());
+    original["inspectKey"] = int('I');
     original["futureOption"] = "keep";
     std::ofstream(file) << original;
     auto dll = LoadLibraryW((fs::current_path() / "ModMenuBE.dll").c_str());
@@ -123,7 +139,7 @@ int check() {
     setToggle(&general[3], 0);
     assert(read()->disableArmPhysics);
     setKey(&binds[0], keys.index('J'));
-    assert(read()->inspectKey == 'J' && read()->inspectOldKey == 'G');
+    assert(read()->inspectKey == 'J' && read()->inspectOldKey == 'I');
     setKey(&binds[1], 0);
     assert(!read()->inspectOldKey && keys.index(VK_F6) < 0 && keys.index(VK_F7) < 0);
     setExclusions(nullptr, "stick, mod:token, minecraft:stick");
@@ -159,7 +175,7 @@ int check() {
     assert(read()->autoPerspective);
     onReset(nullptr);
     assert(!read()->autoPerspective);
-    assert(read()->enableMod && read()->itemBlacklist.empty() && read()->inspectKey == 'G');
+    assert(read()->enableMod && read()->itemBlacklist.empty() && read()->inspectKey == 'I');
     assert(stop());
     failSaveRegistration = true;
     assert(!start(dir) && !registered && stop());

@@ -13,8 +13,9 @@ struct Inspection {
     InspectStyle style{};
     bool offhand{};
     constexpr float seconds() const {
-        // Declared first-person durations in the supplied Punchy 3.2d profile.
-        return style == InspectStyle::Rework ? 19.125f / 1.1f : style == InspectStyle::Classic ? 19.9167f / 2.f : 0.f;
+        // The modern inspection runs at about twice the file clock in the
+        // 3.2d client. The final recovery is visible at 8.5s at normal speed.
+        return style == InspectStyle::Rework ? 19.125f / (2.f * 1.1f) : style == InspectStyle::Classic ? 19.9167f / 2.f : 0.f;
     }
     // One clock for the grip, the free hand and the shoulder anchor.
     float progress(Frame const& f, float rate) const {

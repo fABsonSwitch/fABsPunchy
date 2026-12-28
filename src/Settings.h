@@ -22,7 +22,7 @@ struct Config {
     float animationSpeed{5.5f};
     float sprintArmSwingIntensity{1.f};
     float sprintArmSwingSpeed{}; // Zero is the normal pace.
-    int inspectKey{'G'}, inspectOldKey{'J'}; // Windows virtual keys, 0 is unbound.
+    int inspectKey{'I'}, inspectOldKey{'J'}; // Windows virtual keys, 0 is unbound.
     std::vector<std::string> itemBlacklist;
     bool blocked(std::string_view id) const noexcept;
 };

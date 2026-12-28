@@ -81,6 +81,7 @@ struct Keys {
     Keys() {
         for (int k = 'A'; k <= 'Z'; ++k) {
             std::string label(1, char(k));
+            if (k == 'G') label += " (may conflict)";
             if (k == 'K' || k == 'Y') label += " (Epic Fight)";
             add(k, label);
         }
@@ -98,8 +99,8 @@ struct Binding {
     int Config::* field;
 };
 Binding binds[]{
-    {"inspectKey", "Inspect sword", &Config::inspectKey},
-    {"inspectOldKey", "Inspect sword (classic)", &Config::inspectOldKey},
+    {"inspectKey", "Inspect weapon", &Config::inspectKey},
+    {"inspectOldKey", "Inspect weapon (classic)", &Config::inspectOldKey},
 };
 
 constexpr uint32_t textLimit = 4096;
@@ -158,6 +159,7 @@ void encode(Json& data, Config const& c) {
         for (auto const& t : group) data[t.id] = c.*t.field;
     for (auto const& s : sliders) data[s.id] = std::round(double(c.*s.field) * 10000.) / 10000.;
     for (auto const& b : binds) data[b.id] = c.*b.field;
+    if (!data.contains("inspectionBindingsVersion")) data["inspectionBindingsVersion"] = 2;
     data["autoPerspective"] = c.autoPerspective;
     data["itemBlacklist"] = c.itemBlacklist;
 }
@@ -300,7 +302,7 @@ bool configure(Api const& api) {
         !api.addButton(mod, "reset", "Restore defaults", "Reset motion, exclusions and both inspection keys.", reset, nullptr) ||
         !api.addCategory(mod, "movement", "Movement") || !switches(movement) ||
         !slider(sliders[1]) || !slider(sliders[2]) ||
-        !api.addCategory(mod, "keys", "Sword inspection")) return false;
+        !api.addCategory(mod, "keys", "Weapon inspection")) return false;
     for (auto& b : binds)
         if (!api.addEnum(mod, b.id, b.label, "Choose Unbound to disable. Reusing the other inspection key swaps them.",
                          keys.choices.c_str(), getKey, setKey, &b)) return false;
@@ -319,6 +321,12 @@ bool load(std::filesystem::path const& dir) {
         if (!input) return false;
         document = Json::parse(input);
         auto c = decode(document);
+        // Earlier previews saved the G/J pair even without a menu change.
+        // Upgrade just that pair, once. Preserve custom keys and Unbound.
+        if (!document.contains("inspectionBindingsVersion")) {
+            if (c.inspectKey == 'G' && c.inspectOldKey == 'J') c.inspectKey = Config{}.inspectKey;
+            dirty = true;
+        }
         draft = asText(c.itemBlacklist);
         snapshot.store(std::make_shared<Config const>(std::move(c)));
     } else dirty = true;

@@ -8,7 +8,7 @@ Punchy! animates your hands and held items as you walk, sprint, climb, swim, min
 
 ## Controls
 
-Press **G** to inspect a sword or **J** for the classic inspection. Use **F8 → fABs Punchy!** with ModMenuBE to rebind either key, adjust motion, hide the extra arms or exclude specific items. If another mod uses G, choose a free key under **Sword inspection**.
+Press **I** to inspect a sword or **J** for the classic inspection. Use **F8 → fABs Punchy!** with ModMenuBE to rebind either key, adjust motion, hide the extra arms or exclude specific items. Choose **Weapon inspection** to change either binding or set it to **Unbound**.
 
 ## Playing with Epic Fight
 
@@ -26,6 +26,12 @@ xmake -j 2
 ```
 
 Run `python tools/package.py` to package the compiled client and bundled resource pack. The build produces `bin/fABsPunchy/`. The native entry point is `fABsPunchy.dll`. There is no dedicated-server component.
+
+## Local animation comparison
+
+The client can load an optional first-person track library at startup. To test your own compatible animation data, run `python tools/export_animations.py <source-archive> local` and copy the resulting `build/animation-cache/local/first` folder to `mods/fABsPunchy/config/first` before launching. Keep the index and animations together. Use a new output name for each export.
+
+Only the right-hand sword inspection with a free offhand currently uses imported motion. Other supported actions use the built-in hand motions. The importer preserves additional tracks for development. Exporting them does not enable those actions in game.
 
 ## Development checks
 
