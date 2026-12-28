@@ -85,17 +85,30 @@ struct Traversal {
     // PunchyArmRenderer adds the active tool profile's pivot to its
     // default grip. Move the rotation centre, keeping the clip's translation
     // and the static first-person item transform intact.
-    static glm::mat4 toolGrip(clips::Hand const& pose, std::string_view id) {
-        glm::vec3 offset;
-        if (id.starts_with("minecraft:") && id.ends_with("_sword"))
-            offset = {0.f,.03891051f,.019455194f};
-        else if (id.starts_with("minecraft:") && id.ends_with("_shovel"))
-            offset = {.03f,.05f,-.02f};
-        else return pose.item;
-        auto delta = gripFrame(false) * glm::vec4(offset * 16.f,0.f);
+    static glm::mat4 pivotGrip(clips::Hand const& pose, glm::vec3 offset, bool left) {
+        if (left) offset.x = -offset.x;
+        auto delta = gripFrame(left) * glm::vec4(offset * 16.f,0.f);
         auto item = pose.item;
         item[3] += pose.arm * delta - pose.item * delta;
         return item;
+    }
+
+    static glm::mat4 toolGrip(clips::Hand const& pose, std::string_view id, bool left = false) {
+        if (id.starts_with("minecraft:") && id.ends_with("_sword"))
+            return pivotGrip(pose,{0.f,.03891051f,.019455194f},left);
+        if (id.starts_with("minecraft:") && id.ends_with("_shovel"))
+            return pivotGrip(pose,{.03f,.05f,-.02f},left);
+        return pose.item;
+    }
+
+    // Stock 3.2d and Punched J3DS have different grip profiles. The mesh
+    // already includes the static item offset. Only shift the rotation axis.
+    static glm::mat4 strikeGrip(clips::Hand const& pose, std::string_view id, bool mesh, bool left = false) {
+        if (id == "minecraft:trident" || (mesh && id == "minecraft:stick"))
+            return pivotGrip(pose,{-.0019454956f,.095330715f,-.036964953f},left);
+        if (id == "minecraft:fishing_rod")
+            return pivotGrip(pose,{0.f,mesh ? .11f : .10999997f,-.04f},left);
+        return mesh ? pose.item : toolGrip(pose,id,left);
     }
 
     // Legacy traversal keys are in the local axes of the bound shoulder.

@@ -77,6 +77,22 @@ void motion(clips::Bank const& bank) {
     check(profiled("minecraft:diamond_shovel",{.03f,.05f,-.02f}),"shovel grip keeps animated translation");
     check(profiled("minecraft:diamond_hoe",{}) && profiled("other:test_sword",{}),
           "hoe and external items keep original grip");
+    // Compare a known strike with a direct turn around the selected item pivot.
+    auto strike = [&](Name id,bool mesh,glm::vec3 pivot) {
+        auto bind = glm::translate(Traversal::gripFrame(false),pivot*16.f);
+        auto animated = glm::rotate(glm::translate(bind,{0.f,0.f,-1.95f}),glm::radians(-68.4f),{1,0,0});
+        return same(Traversal::strikeGrip(hit.hand,id,mesh),hit.hand.arm * animated * glm::inverse(bind))
+            && same(Traversal::strikeGrip({},id,mesh),glm::mat4{1});
+    };
+    glm::vec3 shaft{-.0019454956f,.095330715f,-.036964953f};
+    check(strike("minecraft:trident",false,shaft) && strike("minecraft:trident",true,shaft) &&
+          strike("minecraft:stick",true,shaft) && strike("minecraft:stick",false,{}),
+          "trident keeps its profile, stick acquires it only on the supplied 3D model");
+    check(strike("minecraft:fishing_rod",false,{0,.10999997f,-.04f}) &&
+          strike("minecraft:fishing_rod",true,{0,.11f,-.04f}),"rod profiles retain authored translation");
+    check(strike(sword,true,{}) && strike("minecraft:diamond_shovel",true,{}) &&
+          strike("minecraft:mace",true,{}) && strike("other:trident",true,{}),
+          "zero-pivot meshes and external namespaces unchanged");
     step(103,0,103);
     auto outgoing = step(105,1);
     auto next = step(106,0);

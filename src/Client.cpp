@@ -694,7 +694,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         } else if (hit.active) {
             pass.motion = right;
             pass.travel = travel * hit.hand.arm;
-            pass.itemTravel = travel * (customModel ? hit.hand.item : Traversal::toolGrip(hit.hand,item.getTypeName()));
+            pass.itemTravel = travel * Traversal::strikeGrip(hit.hand,item.getTypeName(),customModel);
             if (hit.dual && other.isNull() && !blockOff) {
                 pass.sleeve = travelSleeve(wristMatrix(right)*pass.travel,
                                            wristMatrix(left,true)*offTravel*hit.support.arm);
