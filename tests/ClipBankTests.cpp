@@ -1,15 +1,58 @@
 #include "ClipBank.h"
+#include "ActionClips.h"
 #include "SupportCheck.h"
 #include <cstdio>
 #include <stdexcept>
 #include <fstream>
 #include <iomanip>
 
+static void checkActions(punchy::clips::Bank const& bank) {
+    using namespace punchy;
+    using namespace punchy::clips;
+    auto sample = [&](std::string_view id, Swing event, int tick, float alpha = 0.f, float rate = 1.f) {
+        Frame frame{tick, alpha, 0.f, false, gripFor(id)};
+        return actionPose(bank, frame, event, 11, id, rate);
+    };
+    Swing punch{11, 100, Action::Swing};
+    auto strike = sample("", punch, 104, .5f);
+    if (strike.clip != &bank.clips.at("new_punch_attack") || std::abs(strike.time - .3375f) > .00001f ||
+        sample("", punch, 117).clip || sample("", punch, 109, 0, 2.f).clip ||
+        sample("", punch, 99).clip || sample("", {12,100,Action::Swing}, 100).clip ||
+        sample("", {11,100,Action::Place}, 101).clip || sample("", punch, 100, 0, 0).clip)
+        throw std::runtime_error("Punch timing or ownership");
+    Swing mine{11, 100, Action::Mine};
+    if (sample("minecraft:iron_sword", mine, 100).clip ||
+        sample("epicfight:iron_longsword", mine, 100).clip || sample("mod:custom_axe", mine, 100).clip)
+        throw std::runtime_error("Unexpected mining override");
+    auto stroke = [&](std::string_view id, std::string prefix) {
+        auto& start = bank.clips.at(prefix + "_start");
+        auto& loop = bank.clips.at(prefix + "_loop");
+        auto& end = bank.clips.at(prefix + "_end");
+        if (sample(id, mine, 100).clip != &start || sample(id, {11,118,Action::Mine,100}, 118).clip != &loop ||
+            sample(id, mine, 117).clip != &end || sample(id, mine, 150).clip)
+            throw std::runtime_error("Phase selection: " + prefix);
+        auto previous = sample(id, {11,118,Action::Mine,100}, 117);
+        if (previous.clip) throw std::runtime_error("Future mining event");
+        auto before = sample(id, mine, 107, 1);
+        auto repeat = sample(id, {11,108,Action::Mine,100}, 108);
+        if (repeat.clip != before.clip || repeat.time != before.time)
+            throw std::runtime_error("Repeated input restarted the stroke");
+    };
+    stroke("", "new_punch");
+    stroke("minecraft:iron_axe", "new_mining_sideways");
+    stroke("minecraft:diamond_shovel", "new_mining_digging");
+    stroke("minecraft:iron_pickaxe", "new_mining_forward");
+    stroke("minecraft:netherite_hoe", "new_mining_forward");
+    stroke("minecraft:mace", "new_mining_forward");
+    std::puts("PASS punching and 6 mining routes, repeat boundaries, exclusions and recovery");
+}
+
 int main(int argc, char** argv) try {
     using namespace punchy::clips;
     if (argc != 2) return 1;
     auto bank = Bank::read(argv[1]);
     if (bank.clips.size() != 224 || bank.keys != 38029) return 2;
+    checkActions(bank);
     for (bool pick : {false, true}) {
         auto const& inspect = bank.clips.at(pick ? "new_inspect_pickaxe_right" : "new_inspect_right");
         if (inspect.tracks[LeftArm].rotation.empty()) throw std::runtime_error("Missing left-arm inspection track");

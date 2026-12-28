@@ -1,5 +1,6 @@
 #include "Transform.h"
 #include "ClipView.h"
+#include "ActionClips.h"
 #include <memory>
 #include "Providers.h"
 #include "Timeline.h"
@@ -342,6 +343,20 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
                     }
                     pass.brace = brace = 1.f;
                 } else pass.brace = brace = 0.f;
+            }
+        }
+    }
+    if (!remaining && !inspect.actor && other.isNull() && swing.actor == key.actor &&
+        (item.isNull() || pass.show) && (swing.action == Action::Mine || grip == Grip::Fist)) {
+        if (auto bank = library.load()) {
+            auto action = clips::actionPose(*bank, frame, swing, key.actor,
+                item.isNull() ? std::string_view{} : std::string_view(item.getTypeName()),
+                motion_detail::tuning(*cfg, false).rate);
+            if (action.clip) {
+                auto raw = bank->sample(*action.clip, action.time, false);
+                pass.matrices = clips::frameInspection(clips::rebase(raw, bank->rig.sides[0], false));
+                pass.authored = true;
+                if (pass.show) pass.gripPose = clips::mountedPose(pass.matrices, pass.sprite);
             }
         }
     }
