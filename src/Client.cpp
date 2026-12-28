@@ -14,6 +14,7 @@
 #include "Equip.h"
 #include "Traversal.h"
 #include "Crawl.h"
+#include "BarePunch.h"
 #include "LookMotion.h"
 #include "InspectProp.h"
 #include "ll/api/event/EventBus.h"
@@ -37,6 +38,8 @@
 #include <atomic>
 #include <mutex>
 
+#include "HandEditor.h"
+
 #ifndef LL_PLAT_C
 #error fABsPunchy requires the LeviLamina client SDK
 #endif
@@ -54,6 +57,7 @@ struct PlayerSlot : HandState {
     AirMotion air{};
     Traversal traversal{};
     Crawl crawl{};
+    BarePunch punch{};
     std::chrono::steady_clock::time_point lastFrame{};
     bool slime{};
     Equip equip{};
@@ -73,9 +77,16 @@ std::atomic_bool listening{};
 std::atomic_uint taps{};
 ll::event::ListenerPtr keyboard;
 void onKey(ll::event::KeyInputEvent& event) {
-    if (!enabled || !listening || !event.isDown()) return;
+    if (!enabled) return;
     auto cfg = settings::read();
     auto key = int(event.keyCode());
+    if (editor::key(key,event.isDown(),cfg->editorKey)) { event.cancel(); return; }
+    if (!event.isDown() || !listening || !cfg->enableMod) return;
+    if (editor::available && key && key == cfg->editorKey) {
+        editor::requested = true;
+        event.cancel();
+        return;
+    }
     if (key && key == cfg->inspectKey) taps.fetch_or(1u);
     if (key && key == cfg->inspectOldKey) taps.fetch_or(2u);
     if (key && key == cfg->inspectReworkKey) taps.fetch_or(4u);
@@ -296,6 +307,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     auto down = [&](int key, unsigned bit) {
         return key && ((pressed & bit) || (focused && (GetAsyncKeyState(key) & 0x8000)));
     };
+    BarePunch::Pose punch;
     Swing swing;
     Inspection inspect;
     MotionInput input{};
@@ -430,7 +442,10 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             if (!blockOff && (!other.isNull() || stroke[1].weight > 0 || low[1].active)) left = pose(true);
         }
         if (remaining > 0 || blockMain) state.swing = {};
-        swing = slots[slot].swing;
+        swing = state.swing;
+        bool bare = animate && !blockMain && !remaining && item.isNull() && !inspect.actor;
+        punch = state.punch.update(bankForEquip.get(),bare ? swing : Swing{},key.actor,tick,
+                                   ctx.mFrameAlpha,motion_detail::tuning(*cfg,false).rate);
         if (out && in) {
             auto const& selected = actor->getCarriedItem();
             bool allowed = animate && !blockMain && cfg->showArms && !remaining && !inspect.actor &&
@@ -444,7 +459,24 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         } else state.equip = {};
     }
     if (!animate) return draw();
-    if (secondary == Grip::Reserved || grip == Grip::Reserved) return draw();
+    auto profilesNow = profiles::read();
+    profiles::Pose tuned{}, tunedOff{};
+    if (profilesNow && !profilesNow->empty()) {
+        if (!blockMain) tuned = editor::resolve(*profilesNow,item,false);
+        if (!blockOff) tunedOff = editor::resolve(*profilesNow,other,true);
+    }
+    if (secondary == Grip::Reserved || grip == Grip::Reserved) {
+        if (remaining || (tuned == profiles::Pose{} && tunedOff == profiles::Pose{})) return draw();
+        // Unrecognised items keep their own native renderer and grip.
+        // Apply only the adjustments explicitly selected in the editor.
+        Pass native{actor,*screen.camera.worldMatrixStack,{},item.isNull()?-1:int(item.getId()),false,{},0,{},false};
+        native.travel = editor::delta(tuned.arm,{});
+        native.itemTravel = native.travel * editor::delta(tuned.item,{});
+        native.offTravel = editor::delta(tunedOff.arm,{}) * editor::delta(tunedOff.item,{});
+        struct Clear { ~Clear() { current=nullptr; } } clearPass;
+        current=&native;
+        return draw();
+    }
     if (bankForEquip && cfg->showArms) {
         input.climbing = input.swimming = input.crawling = false;
     }
@@ -524,7 +556,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         }
     }
     if (!remaining && !inspect.actor && other.isNull() && swing.actor == key.actor &&
-        (swing.action == Action::Mine || grip == Grip::Fist)) {
+        swing.action == Action::Mine) {
         if (auto bank = library.load()) {
             auto action = clips::actionPose(*bank, frame, swing, key.actor,
                 item.isNull() ? std::string_view{} : std::string_view(item.getTypeName()),
@@ -548,7 +580,11 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         pass.itemTravel = travel * outgoing.item;
     }
     if (pass.useArmFrame && !remaining && !inspect.actor) {
-        bool free = !playing && !frame.swing && !frame.previousSwing;
+        if (punch.active) {
+            pass.motion = right;
+            pass.travel = travel * punch.travel;
+        }
+        bool free = !punch.active && !playing && !frame.swing && !frame.previousSwing;
         if (free && low[0].active && stroke[0].weight == 0) {
             pass.travel = pass.itemTravel = armFrame() * low[0].arm * glm::inverse(armFrame());
         } else if (free && stroke[0].weight > 0) {
@@ -576,6 +612,21 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
                 pass.brace = brace = 1.f;
             }
         }
+    }
+    if (tuned != profiles::Pose{}) {
+        auto arm = editor::delta(tuned.arm,glm::vec3{armFrame()[3]});
+        auto itemAdjust = editor::delta(tuned.item,palmPosition(armModelFrame()));
+        if (pass.authored) {
+            pass.matrices.arm = arm * pass.matrices.arm;
+            pass.matrices.item = arm * pass.matrices.item * itemAdjust;
+        } else {
+            pass.travel = arm * pass.travel;
+            pass.itemTravel = arm * pass.itemTravel * itemAdjust;
+        }
+    }
+    if (tunedOff != profiles::Pose{}) {
+        pass.offTravel = editor::delta(tunedOff.arm,glm::vec3{armFrame(true)[3]}) *
+                         pass.offTravel * editor::delta(tunedOff.item,{});
     }
     ArmVisibility playerVisible(*actor->mMolangVariables, pass.show, brace, pass.sleeve, pass.gripPose);
     struct Reset {
@@ -710,7 +761,8 @@ public:
             ll::mod::NativeMod::current()->getLogger().info(
                 "First-person motion paused. This Epic Fight version does not report combat mode.");
         }
-        if ((swing = swing || ObserveSwing::hook() >= 0) &&
+        if (editor::start(mod.getConfigDir()) &&
+            (swing = swing || ObserveSwing::hook() >= 0) &&
             (arm = arm || ArmModel::hook() >= 0) &&
             (held = held || HeldItem::hook() >= 0) &&
             (first = first || FirstPerson::hook() >= 0)) {
@@ -735,7 +787,8 @@ public:
         std::lock_guard lock(swingMutex);
         slots = {};
         for (auto& prop : props) prop.clear();
-        return settings::stop() && !keyboard && !first && !held && !arm && !swing;
+        bool editorStopped = editor::stop();
+        return settings::stop() && editorStopped && !keyboard && !first && !held && !arm && !swing;
     }
 };
 } // namespace client

@@ -95,7 +95,7 @@ int check() {
     assert(defaults->enableSwimAnimation && defaults->enableCrawlAnimation);
     assert(defaults->animationSpeed == 5.5f && defaults->sprintArmSwingIntensity == 1.f);
     assert(defaults->sprintArmSwingSpeed == 0.f && defaults->inspectKey == 'I' && defaults->inspectOldKey == 'J');
-    assert(defaults->inspectReworkKey == 0);
+    assert(defaults->inspectReworkKey == 0 && defaults->editorKey == 'P');
     assert(!defaults->blocked("") && !defaults->blocked("minecraft:stick"));
     assert(stop());
     auto original = Json::parse(std::ifstream(file));
@@ -147,7 +147,7 @@ int check() {
     assert(start(dir) && !registered && stop());
     fixture(*api);
     assert(start(dir) && registered);
-    assert(categories == 3 && flags == 10 && numbers == 3 && keyCount == 3 && saves == 1);
+    assert(categories == 3 && flags == 10 && numbers == 3 && keyCount == 4 && saves == 1);
     assert(!getCamera(nullptr));
     setCamera(nullptr, 1);
     setCamera(nullptr, 2);
@@ -155,6 +155,11 @@ int check() {
     assert(getToggle(&general[3]) == 1);
     setToggle(&general[3], 0);
     assert(read()->disableArmPhysics);
+    setKey(&binds[3], keys.index('I'));
+    assert(read()->editorKey == 'I' && read()->inspectKey == 'P');
+    setKey(&binds[3], keys.index('P'));
+    assert(read()->editorKey == 'P' && read()->inspectKey == 'I');
+    setKey(&binds[3], keys.index('N'));
     setKey(&binds[0], keys.index('J'));
     assert(read()->inspectKey == 'J' && read()->inspectOldKey == 'I');
     setKey(&binds[2], keys.index('J'));
@@ -217,6 +222,7 @@ int check() {
     assert(!fs::exists(dir / "punchy_config.json.tmp"));
     auto saved = Json::parse(std::ifstream(file));
     assert(saved.at("futureOption") == "keep" && !saved.at("enableMod").get<bool>());
+    assert(saved.at("editorKey") == int('N'));
     assert(saved.at("inspectKey") == int('J') && saved.at("inspectOldKey") == 0 && saved.at("inspectReworkKey") == int('U'));
     failRemoval = true;
     assert(!stop());

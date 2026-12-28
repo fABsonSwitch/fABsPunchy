@@ -1,0 +1,297 @@
+#pragma once
+#include "ll/api/event/input/MouseInputEvent.h"
+#include "ll/api/event/render/UIRenderEvent.h"
+#include "mc/client/gui/GuiData.h"
+#include "mc/client/gui/screens/SceneFactory.h"
+#include "mc/client/gui/screens/UIScene.h"
+#include "mc/client/gui/screens/interfaces/ISceneStack.h"
+#include "mc/client/gui/CaretMeasureData.h"
+#include "mc/client/gui/TextMeasureData.h"
+#include "mc/deps/input/RectangleArea.h"
+#include "mc/world/item/ItemTag.h"
+#include "HandProfiles.h"
+#include <cstdio>
+
+namespace punchy::editor {
+using profiles::Target;
+using profiles::Scope;
+struct Held {
+    std::string id, group;
+    std::vector<std::string> tags;
+};
+inline std::string_view groupOf(std::string_view id) {
+    if (id == "minecraft:air" || id.empty()) return "Empty hand";
+    if (id.ends_with("_pickaxe")) return "Pickaxes";
+    if (id.ends_with("_axe")) return "Axes";
+    if (id.ends_with("_hoe")) return "Hoes";
+    if (id.ends_with("_shovel")) return "Shovels";
+    if (id.ends_with("_sword")) return "Swords";
+    if (id.ends_with("_spear")) return "Spears";
+    if (id.ends_with("_greatsword")) return "Greatswords";
+    if (id.ends_with("_tachi")) return "Tachi";
+    if (id.ends_with("_dagger")) return "Daggers";
+    if (id.ends_with("_longsword")) return "Longswords";
+    return id.substr(0,id.find(':'));
+}
+inline Held describe(ItemStack const& stack) {
+    Held held;
+    held.id=stack.isNull()?"minecraft:air":stack.getTypeName();
+    held.group=groupOf(held.id);
+    if (!stack.isNull() && stack.mItem)
+        for (auto const& tag:*stack.mItem->mTags) held.tags.push_back(tag.getString());
+    return held;
+}
+struct Panel {
+    Held held[2];
+    Target target{Target::Item};
+    Scope scope{Scope::Item};
+    bool off{},close{},error{},pressed{};
+    int first{},drag{-1},selected{},rows{};
+    size_t tag{};
+    float x{},y{},scale{1},pixel{1},width{};
+    std::string_view key() const {
+        auto const& h=held[off];
+        if(scope==Scope::Tag) return h.tags.empty()?std::string_view{}:h.tags[tag%h.tags.size()];
+        if(scope==Scope::Group) return h.group;
+        if(scope==Scope::All) return "All items";
+        return h.id;
+    }
+    int count() const {return target==Target::Item?10:7;}
+    void resetScroll(){first=selected=0;tag=0;drag=-1;}
+    void scroll(int by){first=std::clamp(first+by,0,std::max(0,count()-rows));}
+    void set(int i,float value) {
+        auto r=profiles::range(target,i);
+        auto v=std::clamp(std::round(value/r.step)*r.step,r.min,r.max);
+        profiles::set(target,scope,key(),off,i,v);
+    }
+    void slide() {
+        if(drag<0 || width<=22)return;
+        auto r=profiles::range(target,drag);
+        set(drag,std::lerp(r.min,r.max,std::clamp((x-11)/(width-22),0.f,1.f)));
+    }
+    void adjust(int step) {
+        if(!profiles::editable(target,scope,selected))return;
+        set(selected,profiles::get(target,scope,key(),off)[selected]+step*profiles::range(target,selected).step);
+    }
+    void save(){error=!profiles::save();}
+    void draw(UIRenderContext& ui,float w,float h,bool click,bool right) {
+        static constexpr char const* labels[]{"Offset X","Offset Y","Offset Z","Rotation X","Rotation Y","Rotation Z","Scale","Pivot X","Pivot Y","Pivot Z"};
+        mce::Color border(.055f,.055f,.06f,1.f),bg(.245f,.245f,.255f,1.f),light(.84f,.84f,.86f,1.f),white(1.f,1.f,1.f,1.f),gold(1.f,.73f,.08f,1.f);
+        width=std::min(236.f,w*.48f);
+        auto a=width;
+        auto hover=[&](float l,float t,float b,float d){return x>=l && x<l+b && y>=t && y<t+d;};
+        auto box=[&](float l,float t,float b,float d,mce::Color c){
+            RectangleArea area{l*scale,(l+b)*scale,t*scale,(t+d)*scale};
+            ui.fillRectangle(area,c,1.f);
+        };
+        auto text=[&](float l,float t,float b,std::string s,mce::Color c,bool center=false){
+            auto align=center?::ui::TextAlignment::Center : ::ui::TextAlignment::Left;
+            ui.drawDebugText(RectangleArea{l*scale,(l+b)*scale,t*scale,(t+11)*scale},std::move(s),c,1.f,align,
+              TextMeasureData{scale,0.f,false,false,false,align},CaretMeasureData{-1,false});
+        };
+        auto button=[&](float l,float t,float b,std::string name,bool active=false,bool available=true){
+            bool hot=available&&hover(l,t,b,14);
+            box(l,t,b,14,hot?white:border);
+            box(l+1,t+1,b-2,12,active?gold:available?light:bg);
+            text(l,t+3,b,std::move(name),available?border:light,true);
+            return hot&&click;
+        };
+        box(4,4,a-4,h-8,border);box(5,5,a-6,h-10,bg);
+        box(5,5,a-6,18,light);text(5,10,a-6,"HAND EDITOR",border,true);
+        if(button(9,27,43,"Main",!off)&&off){off=false;scope=Scope::Item;target=held[off].id=="minecraft:air"?Target::Arm:Target::Item;resetScroll();}
+        if(button(53,27,40,"Off",off)&&!off){off=true;scope=Scope::Item;target=held[off].id=="minecraft:air"?Target::Arm:Target::Item;resetScroll();}
+        auto cell=(a-99)/2;
+        auto tab=[&](int i,Target t,std::string s,bool ok){
+            if(button(96+i*cell,27,cell-1,s,target==t,ok)){
+                target=t;if(t==Target::Line)scope=Scope::Item;
+                resetScroll();
+            }
+        };
+        tab(0,Target::Item,"Item",held[off].id!="minecraft:air");
+        tab(1,Target::Arm,"Arm",true);
+
+        auto filter=[&](int i,Scope s,std::string name,bool ok){
+            auto col=(a-15)/4;
+            if(button(10+i*col,44,col-1,name,scope==s,ok)){
+                if(scope==Scope::Tag&&s==scope)++tag;
+                else {scope=s;resetScroll();}
+            }
+        };
+        filter(0,Scope::Item,"Item",true);
+        filter(1,Scope::Tag,"Tag",!held[off].tags.empty());
+        filter(2,Scope::Group,"Group",true);
+        filter(3,Scope::All,"All",true);
+        auto name=std::string(key());
+        auto limit=size_t((a-20)/6);
+        if(name.size()>limit)name="..."+name.substr(name.size()-limit+3);
+        text(10,62,a-20,name,gold);
+        rows=std::max(1,int((h-134)/24)); scroll(0);
+        auto values=profiles::get(target,scope,key(),off);
+        for(int j=0;j<rows&&first+j<count();++j){
+            int i=j+first;
+            float t=76+j*24.f;
+            bool ok=profiles::editable(target,scope,i);
+            bool hot=ok&&hover(9,t,a-18,23);
+            if(hot&&click){selected=drag=i;slide();if(!pressed)drag=-1;}
+            if(hot&&right)profiles::reset(target,scope,key(),off,i);
+            auto r=profiles::range(target,i);
+            char buf[32]; std::snprintf(buf,sizeof(buf),"%.3f",double(values[i]));
+            text(11,t,a-73,labels[i],!ok?light:hot||i==selected?gold:white);
+            text(a-61,t,52,buf,white,true);
+            box(11,t+13,a-22,5,border);
+            float pos=std::clamp((values[i]-r.min)/(r.max-r.min),0.f,1.f)*(a-22);
+            if(ok)box(11+pos-2,t+11,4,9,hot?gold:light);
+        }
+        if(button(9,h-55,19,"<"))scroll(-rows);
+        if(button(a-25,h-55,19,">"))scroll(rows);
+        text(31,h-52,a-59,error?"Save failed":std::to_string(first+1)+" - "+std::to_string(std::min(first+rows,count()))+" / "+std::to_string(count()),error?gold:white,true);
+        if(button(9,h-38,50,"Reset"))profiles::reset(target,scope,key(),off);
+        if(button(60,h-38,a-66,"Mirror to other hand"))profiles::mirror(target,scope,key(),off);
+        if(button(9,h-21,(a-16)/2,"Save",false,profiles::dirty()))save();
+        if(button(10+(a-16)/2,h-21,(a-16)/2,profiles::dirty()?"Discard":"Done"))close=true;
+        ui.flushText(0.f,std::nullopt);
+    }
+};
+
+inline std::atomic<AbstractScene*> dialog{};
+inline std::atomic_bool requested{},closing{};
+inline std::mutex lock;
+inline Panel panel;
+inline bool click{},right{};
+inline ll::event::ListenerPtr uiListener,mouseListener;
+inline bool available{},tickHook{},behindHook{},exitHook{};
+inline auto stack(IClientInstance& c){
+    return c.getSceneFactory().mUseClientInstanceStack?c.getClientSceneStack():c.getMainSceneStack();
+}
+LL_TYPE_INSTANCE_HOOK(Behind,ll::memory::HookPriority::Normal,UIScene,&UIScene::$renderGameBehind,bool){
+    return static_cast<AbstractScene*>(this)==dialog.load()||origin();
+}
+LL_TYPE_INSTANCE_HOOK(Exit,ll::memory::HookPriority::Normal,UIScene,&UIScene::$onScreenExit,
+ void,bool pop,bool transition,std::shared_ptr<AbstractScene> next){
+    auto me=static_cast<AbstractScene*>(this);
+    if(pop&&dialog.compare_exchange_strong(me,nullptr)){
+        profiles::cancel();
+        closing=false;
+    }
+    origin(pop,transition,std::move(next));
+}
+LL_TYPE_INSTANCE_HOOK(Tick,ll::memory::HookPriority::Normal,LocalPlayer,&LocalPlayer::$normalTick,void){
+    origin();
+    if(!requested.exchange(false)||dialog.load()||!isAlive()||!mClient.getMouseGrabbed()||
+        !mClient.isInGameInputEnabled()||unsigned(getClientSubId())!=0||!hasRuntimeID())return;
+    auto view=viewFor(0,getRuntimeID().rawID,mTickCount);
+    if(view.owner==Owner::Combat||view.owner==Owner::Legacy||view.owner==Owner::Moves)return;
+    auto page=mClient.getSceneFactory().createCommonDialogInfoScreen("Hand Editor","");
+    if(!page)return;
+    {
+        std::lock_guard guard(lock);
+        panel=Panel{};
+        panel.held[0]=describe(getCarriedItem());
+        panel.held[1]=describe(getOffhandSlot());
+        if(getCarriedItem().isNull())panel.target=Target::Arm;
+        click=right=false;
+    }
+    closing=false;
+    dialog=page.get();
+    stack(mClient)->pushScreen(page,false);
+}
+inline bool key(int code,bool down,int shortcut){
+    if(!dialog.load())return false;
+    if(!down)return false;
+    std::lock_guard guard(lock);
+    if(code==VK_ESCAPE||code==shortcut)panel.close=true;
+    if(code==VK_RETURN)panel.save();
+    if(code==VK_LEFT||code==VK_RIGHT)panel.adjust(code==VK_LEFT?-1:1);
+    if(code==VK_UP||code==VK_DOWN){
+        panel.selected=std::clamp(panel.selected+(code==VK_UP?-1:1),0,panel.count()-1);
+        if(panel.selected<panel.first)panel.first=panel.selected;
+        if(panel.selected>=panel.first+panel.rows)panel.scroll(1);
+    }
+    return true;
+}
+inline void mouse(ll::event::MouseInputEvent& e){
+    if(!dialog.load())return;
+    auto action=e.actionButtonId();
+    if(action==0||action==7)return;
+    std::lock_guard guard(lock);
+    auto data=e.buttonData();
+    if(action==4&&data)panel.scroll(data>0?-1:1);
+    if(action==1)panel.pressed=data!=0;
+    if(action==1&&!data)panel.drag=-1;
+    if((action==1||action==2)&&data){
+        panel.x=e.x()*panel.pixel;
+        panel.y=e.y()*panel.pixel;
+        click=action==1;right=action==2;
+    }
+    e.cancel();
+}
+inline void render(ll::event::BeforeUIRenderEvent& e){
+    auto scene=dialog.load();
+    if(!scene)return;
+    auto& ui=e.uiRenderContext();
+    if(stack(ui.mClient)->getTopScene()!=scene)return;
+    e.cancel();
+    UIScene const& current=ui.mCurrentScene;
+    if(static_cast<AbstractScene const*>(&current)!=scene)return;
+    auto& view=e.screenView();
+    auto size=view.mSize.get();
+    bool close=false;
+    {
+        std::lock_guard guard(lock);
+        if(size.x<100||size.y<80)close=true;
+        else {
+            panel.scale=std::min({size.x/400.f,size.y/244.f,1.25f});
+            panel.pixel=ui.mClient.getGuiData()->mInvGuiScale/panel.scale;
+            if(!click&&!right){
+                auto point=view.mPointerLocationPrevious.get();
+                panel.x=point.x/panel.scale;panel.y=point.y/panel.scale;
+            }
+            panel.slide();
+            panel.draw(ui,size.x/panel.scale,size.y/panel.scale,click,right);
+            click=right=false;
+            close=panel.close;
+        }
+    }
+    if(close&&!closing.exchange(true))stack(ui.mClient)->schedulePopScreen(1);
+}
+inline bool start(std::filesystem::path const& dir){
+    available=profiles::start(dir);
+    if(!available)return true;
+    behindHook=Behind::hook(true)==0;
+    exitHook=Exit::hook(true)==0;
+    tickHook=Tick::hook(true)==0;
+    if(!(behindHook&&exitHook&&tickHook))return false;
+    auto& bus=ll::event::EventBus::getInstance();
+    uiListener=bus.emplaceListener<ll::event::BeforeUIRenderEvent>(render);
+    mouseListener=bus.emplaceListener<ll::event::MouseInputEvent>(mouse);
+    return uiListener&&mouseListener;
+}
+inline bool stop(){
+    requested=false;
+    auto& bus=ll::event::EventBus::getInstance();
+    if(uiListener&&bus.removeListener(uiListener))uiListener.reset();
+    if(mouseListener&&bus.removeListener(mouseListener))mouseListener.reset();
+    if(tickHook&&Tick::unhook())tickHook=false;
+    if(exitHook&&Exit::unhook())exitHook=false;
+    if(behindHook&&Behind::unhook())behindHook=false;
+    dialog=nullptr;
+    profiles::stop();
+    return !uiListener&&!mouseListener&&!tickHook&&!exitHook&&!behindHook;
+}
+inline profiles::Pose resolve(profiles::Snapshot const& data,ItemStack const& item,bool off){
+    auto id=item.isNull()?std::string{"minecraft:air"}:item.getTypeName();
+    std::vector<std::string_view> tags;
+    if(!item.isNull()&&item.mItem&&!data.scopes[size_t(Scope::Tag)].empty())
+        for(auto const& tag:*item.mItem->mTags)tags.emplace_back(tag.getString());
+    return data.resolve(id,off,groupOf(id),tags);
+}
+inline glm::mat4 delta(profiles::Values const& v,glm::vec3 anchor){
+    if(v==profiles::identity)return glm::mat4{1.f};
+    auto pivot=anchor+glm::vec3{-v[7],v[8],-v[9]};
+    auto m=glm::translate(glm::mat4{1},pivot+glm::vec3{-v[0],v[1],-v[2]});
+    m=glm::rotate(m,glm::radians(-v[3]),{1,0,0});
+    m=glm::rotate(m,glm::radians(v[4]),{0,1,0});
+    m=glm::rotate(m,glm::radians(-v[5]),{0,0,1});
+    return glm::translate(glm::scale(m,glm::vec3{v[6]}),-pivot);
+}
+} // namespace punchy::editor

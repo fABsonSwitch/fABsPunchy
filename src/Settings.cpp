@@ -114,6 +114,7 @@ Binding binds[]{
     {"inspectKey", "Inspect weapon", &Config::inspectKey},
     {"inspectOldKey", "Sword inspection (classic)", &Config::inspectOldKey},
     {"inspectReworkKey", "Sword inspection (reworked)", &Config::inspectReworkKey},
+    {"editorKey", "Hand Editor", &Config::editorKey},
 };
 constexpr int bindingVersion = 3;
 
@@ -175,7 +176,7 @@ Config decode(Json const& data) {
         if (!data.contains(b.id)) continue;
         auto const& raw = data.at(b.id);
         if (!raw.is_number_integer() || raw < 0 || raw > 255 || keys.index(raw.get<int>()) < 0)
-            throw std::invalid_argument("Unsupported inspection key.");
+            throw std::invalid_argument("Unsupported shortcut.");
         c.*b.field = raw.get<int>();
     }
     // Only unversioned previews used G/J as the default pair.
@@ -184,6 +185,7 @@ Config decode(Json const& data) {
     // Hand-edited files may duplicate a key. Keep its first assignment.
     if (c.inspectKey == c.inspectOldKey) c.inspectOldKey = 0;
     if (c.inspectReworkKey == c.inspectKey || c.inspectReworkKey == c.inspectOldKey) c.inspectReworkKey = 0;
+    if (c.editorKey == c.inspectKey || c.editorKey == c.inspectOldKey || c.editorKey == c.inspectReworkKey) c.editorKey = 0;
     if (data.contains("itemBlacklist")) data.at("itemBlacklist").get_to(c.itemBlacklist);
     if (data.contains("blacklistApplyDualHanded")) data.at("blacklistApplyDualHanded").get_to(c.blacklistApplyDualHanded);
     return c;
@@ -336,12 +338,12 @@ bool configure(Api const& api) {
                      "Keep current view\0Third person in combat\0", getCamera, setCamera, nullptr) ||
         !api.addString(mod, "itemBlacklist", "Excluded items", "First match wins. Try minecraft:*_axe, mod: or !minecraft:stick for both hands.",
                        textLimit, getItems, setItems, nullptr) ||
-        !api.addButton(mod, "reset", "Restore defaults", "Reset motion, exclusions and all inspection keys.", reset, nullptr) ||
+        !api.addButton(mod, "reset", "Restore defaults", "Reset motion, exclusions and key bindings. Saved hand profiles are kept.", reset, nullptr) ||
         !api.addCategory(mod, "movement", "Movement") || !switches(movement) ||
         !slider(sliders[1]) || !slider(sliders[2]) ||
-        !api.addCategory(mod, "keys", "Weapon inspection")) return false;
+        !api.addCategory(mod, "keys", "Shortcuts")) return false;
     for (auto& b : binds)
-        if (!api.addEnum(mod, b.id, b.label, "Choose Unbound to disable. Reusing an inspection key swaps the two bindings.",
+        if (!api.addEnum(mod, b.id, b.label, "Choose Unbound to disable. Reusing a key swaps the two bindings.",
                          keys.choices.c_str(), getKey, setKey, &b)) return false;
     return api.setOnSave(mod, save, nullptr) != 0;
 }

@@ -8,9 +8,11 @@ Punchy! animates your hands and held items as you walk, sprint, climb, swim, min
 
 ## Controls
 
-Press **I** to inspect a sword or **J** for the classic inspection. A third, longer inspection is available under **F8 → fABs Punchy! → Weapon inspection** in ModMenuBE. Assign a key to **Sword inspection (reworked)** to enable it. It starts unbound so Epic Fight can keep **G**.
+Press **P** in first person to open the Hand Editor. Choose a hand, then select **Item** to move the held object or **Arm** to adjust the arm. The second row controls which items share the adjustment. Leave it on **Item** to change only the current item. Right-click a slider to reset it. Choose **Save** to keep the preview or **Discard** to undo unsaved edits.
 
-You can remap all three actions or set any of them to **Unbound**. The same menu lets you adjust motion, hide the extra arms and exclude specific items.
+Press **I** to inspect a sword or **J** for the classic inspection. A third, longer inspection starts unbound so Epic Fight can keep **G**.
+
+Open **F8 → fABs Punchy! → Shortcuts** in ModMenuBE to change or unbind any of these four shortcuts. The mod settings also let you adjust motion, hide extra arms and exclude specific items.
 
 In **Excluded items**, separate entries with commas. Use `minecraft:*_shovel` for all vanilla shovels or `example:` for every item from that namespace. A match leaves that hand alone. Prefix an entry with `!` to leave both hands alone when it matches, as in `!example:staff`. Put specific exceptions first because the first match wins.
 

@@ -24,7 +24,7 @@ struct Config {
     float sprintArmSwingIntensity{1.f};
     float sprintArmSwingSpeed{}; // Zero is the normal pace.
     // Windows virtual keys. Leave the reworked sword action unbound to avoid G conflicts.
-    int inspectKey{'I'}, inspectOldKey{'J'}, inspectReworkKey{};
+    int inspectKey{'I'}, inspectOldKey{'J'}, inspectReworkKey{}, editorKey{'P'};
     std::vector<std::string> itemBlacklist;
     using Dual = std::map<std::string, bool, std::less<>>;
     Dual blacklistApplyDualHanded;
