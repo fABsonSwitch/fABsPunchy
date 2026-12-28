@@ -244,7 +244,8 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         auto use = animation == Animation::Drink ? Use::Drink :
                    (animation == Animation::Eat || item.mItem->isFood()) ? Use::Eat : Use::None;
         if (use == Use::None) return draw();
-        motion = sampleUse(use, item.mItem->getMaxUseDuration(&item), remaining, frame.partial);
+        motion = sampleUse(use, item.mItem->getMaxUseDuration(&item), remaining, frame.partial,
+                           motion_detail::tuning(*cfg, false).rate);
     } else {
         motion = sampleHand(frame, swing, key.actor, *cfg, input, inspect, false, false);
         if (!other.isNull() || (inspect.actor && cfg->showArms)) {
@@ -256,13 +257,9 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             support.swing = support.previousSwing = 0;
             offMotion = sampleHand(support, {}, key.actor, *cfg, input, inspect, true, true);
             if (other.isNull()) {
-                Pose amount{};
-                if (inspect.seconds() > 0 && inspect.start <= tick) {
-                    float age = (float(tick - inspect.start) + frame.partial) * cfg->animationSpeed / 110.f;
-                    if (age < inspect.seconds())
-                        amount = motion_detail::inspectPose(inspect.style, age / inspect.seconds(), true);
-                }
-                brace = smooth(-amount.x / .12f);
+                float u = inspect.progress(frame, motion_detail::tuning(*cfg, false).rate);
+                if (u < 1.f)
+                    brace = smooth(-motion_detail::inspectPose(inspect.style, u, true).x / .12f);
             }
         }
     }
@@ -318,7 +315,7 @@ public:
         return mod;
     }
     bool load() {
-        ll::mod::NativeMod::current()->getLogger().info("fABsPunchy 0.1.0-dev.6 | first-person client");
+        ll::mod::NativeMod::current()->getLogger().info("fABsPunchy 0.1.0-dev.7 | first-person client");
         return true;
     }
     bool enable() {

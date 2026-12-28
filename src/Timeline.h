@@ -8,12 +8,12 @@ namespace punchy {
 struct Timing { float lead, loop, release; };
 constexpr Timing mineTiming(Grip grip) {
     switch (grip) {
-    case Grip::Fist: return {.25f, .4583f, 1.4167f};
-    case Grip::Shovel: return {.75f, 1.f, 1.2083f};
+    case Grip::Fist: return {.25f / 1.7f, .4583f / 1.7f, 1.4167f};
+    case Grip::Shovel: return {.75f / 2.8f, 1.f / 2.3f, 1.2083f / 1.1f};
     case Grip::Blade:
-    case Grip::Hammer: return {.25f, .4583f, 1.1667f};
-    case Grip::General: return {.25f, 1.0417f, 1.9167f};
-    default: return {.2917f, .75f, 1.2083f};
+    case Grip::Hammer: return {.25f / 1.5f, .4583f / 1.7f, 1.1667f};
+    case Grip::General: return {.25f / 2.1f, 1.0417f / 3.1f, 1.9167f / 2.1f};
+    default: return {.2917f / 1.5f, .75f / 2.6f, 1.2083f};
     }
 }
 
@@ -25,7 +25,7 @@ inline Pose sampleAction(Frame const& frame, Swing const& event, std::uint64_t a
     if (event.action == Action::Swing && frame.grip == Grip::Fist) {
         // A single extended recoil, with no second forward strike.
         constexpr float release = 1.2083f;
-        float t = age * tuning.rate;
+        float t = age * tuning.rate * 1.5f;
         float weight = smooth((t - .12f) / .15f) * smooth((release - t) / (release - .27f));
         p.x += .014f * weight;
         p.y -= .016f * weight;
@@ -54,16 +54,18 @@ inline Pose sampleAction(Frame const& frame, Swing const& event, std::uint64_t a
 }
 
 enum class Use { None, Eat, Drink };
-inline Pose sampleUse(Use use, int duration, int remaining, float partial) {
-    if (use == Use::None || duration <= 0 || remaining <= 0 || remaining > duration ||
+inline Pose sampleUse(Use use, int duration, int remaining, float partial, float rate = 1.f) {
+    if (!std::isfinite(rate) || rate <= 0 || use == Use::None || duration <= 0 || remaining <= 0 || remaining > duration ||
         !(partial >= 0 && partial <= 1)) return {};
     Timing timing = use == Use::Eat ? Timing{.25f, 1.125f, .6667f} : Timing{.375f, 1.4583f, 1.25f};
-    float elapsed = (duration - remaining + partial) * .05f;
-    float left = (remaining - partial) * .05f;
+    // Scale only the visual timeline. Consumption still follows native ticks.
+    float secondsPerTick = .05f * 1.1f * rate;
+    float elapsed = (duration - remaining + partial) * secondsPerTick;
+    float left = (remaining - partial) * secondsPerTick;
     // Compress entry and exit for quick foods so native consumption and
     // stack replacement always end at a neutral additional transform.
-    float blend = smooth(elapsed / std::min(timing.lead, duration * .02f)) *
-                  smooth(left / std::min(timing.release, duration * .02f));
+    float blend = smooth(elapsed / std::min(timing.lead, duration * secondsPerTick * .4f)) *
+                  smooth(left / std::min(timing.release, duration * secondsPerTick * .4f));
     float cycle = std::max(0.f, elapsed - timing.lead) / timing.loop;
     float tilt = std::sin(2.f * std::numbers::pi_v<float> * cycle * (use == Use::Eat ? 4.f : 2.f));
     if (use == Use::Eat)

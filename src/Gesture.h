@@ -14,7 +14,14 @@ struct Inspection {
     bool offhand{};
     constexpr float seconds() const {
         // Declared first-person durations in the supplied Punchy 3.2d profile.
-        return style == InspectStyle::Rework ? 19.125f : style == InspectStyle::Classic ? 19.9167f : 0.f;
+        return style == InspectStyle::Rework ? 19.125f / 1.1f : style == InspectStyle::Classic ? 19.9167f / 2.f : 0.f;
+    }
+    // One clock for the grip, the free hand and the shoulder anchor.
+    float progress(Frame const& f, float rate) const {
+        if (!actor || seconds() <= 0 || f.tick < start || !validFrame(f) ||
+            !std::isfinite(rate) || rate <= 0) return 1.f;
+        double elapsed = (double(f.tick) - start + f.partial) * rate / 20.;
+        return float(std::min(1., elapsed / seconds()));
     }
 };
 
@@ -70,7 +77,7 @@ inline Pose traverse(Frame const& f, MotionInput const& input, MotionTuning cons
         return cycleAngle(f, seconds * 20., tune.rate) + (tune.opposite ? std::numbers::pi_v<float> : 0.f);
     };
     if (input.climbing && cfg.enableClimbAnimation) {
-        float angle = cycle(2.);
+        float angle = cycle(2. / 1.6);
         float reach = smooth(std::abs(input.vertical) / .11f);
         float high = reach * std::sin(angle);
         float pull = reach * std::cos(angle);
@@ -167,9 +174,8 @@ inline Pose sampleHand(Frame const& f, Swing const& event, std::uint64_t actor, 
     Pose pose = sampleAction(f, event, actor, tune) + extra;
     if (inspect.actor == actor && inspect.start <= f.tick && inspect.seconds() > 0 &&
         !f.swing && !f.previousSwing && (inspect.offhand == offhand ? f.grip == Grip::Blade : f.grip == Grip::Fist)) {
-        double age = (double(f.tick) - inspect.start + f.partial) * tune.rate / 20.;
-        if (age < inspect.seconds()) {
-            float u = float(age / inspect.seconds());
+        float u = inspect.progress(f, tune.rate);
+        if (u < 1.f) {
             float blend = smooth(u / .045f) * smooth((1.f - u) / .055f);
             pose = pose * (1.f - .77f * blend) +
                    motion_detail::inspectPose(inspect.style, u, offhand != inspect.offhand);

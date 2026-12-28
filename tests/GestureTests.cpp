@@ -23,10 +23,10 @@ int main() {
         return gesture.update(owner, key, -1, tick, Grip::Blade, Grip::Fist, g, j, allowed);
     };
     auto modern = press(10, true, false);
-    check(modern.actor == 12 && !modern.offhand && modern.seconds() == 19.125f, "reworked sword timing");
+    check(modern.actor == 12 && !modern.offhand && near(modern.seconds(), 17.386364f), "reworked sword timing");
     check(press(19, true, false).start == 10 && press(23, false, false).start == 10, "held key and release preserve start");
     auto classic = press(25, false, true);
-    check(classic.style == InspectStyle::Classic && classic.seconds() == 19.9167f, "classic sword timing");
+    check(classic.style == InspectStyle::Classic && near(classic.seconds(), 9.95835f), "classic sword timing");
     check(!press(26, false, true, false).actor && !press(27, false, true).actor, "menu and input held during return");
     press(28, false, false);
     press(29, true, false);
@@ -79,10 +79,12 @@ int main() {
     frame.grip = Grip::Blade;
     frame.tick = 10;
     check(pose(modern) == Pose{}, "inspection starts neutral");
-    frame.tick = 392;
+    frame.tick = 357;
     frame.partial = .5f;
-    check(pose(modern) == Pose{}, "reworked inspection returns at 19.125 seconds");
-    frame.tick = 424;
+    check(modern.progress(frame, 1.f) < 1.f, "inspection includes the final fractional tick");
+    frame.tick = 358;
+    check(modern.progress(frame, 1.f) == 1.f && pose(modern) == Pose{}, "reworked inspection respects its clip rate");
+    frame.tick = 225;
     check(pose(classic) == Pose{}, "classic inspection finishes");
     frame.tick = 120;
     frame.partial = 0.f;
