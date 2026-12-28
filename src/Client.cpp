@@ -182,6 +182,7 @@ LL_TYPE_INSTANCE_HOOK(ObserveSwing, ll::memory::HookPriority::Normal, LocalPlaye
 // Never set the map flag, which can switch both arms into the map pose.
 class ArmVisibility {
     MolangVariableMap& variables;
+    MolangVariableIndex attackPose{MolangVariableIndex::Unknown};
     MolangVariableIndex grip{MolangVariableIndex::Unknown}, support{MolangVariableIndex::Unknown};
     MolangVariableIndex x{MolangVariableIndex::Unknown}, y{MolangVariableIndex::Unknown}, z{MolangVariableIndex::Unknown};
     MolangVariableIndex lx{MolangVariableIndex::Unknown}, ly{MolangVariableIndex::Unknown}, lz{MolangVariableIndex::Unknown};
@@ -195,7 +196,9 @@ class ArmVisibility {
     }
 public:
     explicit ArmVisibility(MolangVariableMap& map, bool show, float brace,
-                           clips::ItemBonePose sleeve, clips::ItemBonePose item) : variables(map) {
+                           clips::ItemBonePose sleeve, clips::ItemBonePose item, bool ownsAttack) : variables(map) {
+        static const HashedString attack("variable.fabs_punchy_attack"), attackShort("fabs_punchy_attack");
+        set(attackPose,attack,attackShort,ownsAttack ? 1.f : 0.f);
         auto const& turn = item.turn;
         static const HashedString full("variable.fabs_punchy_grip"), shortName("fabs_punchy_grip");
         static const HashedString left("variable.fabs_punchy_support"), shortLeft("fabs_punchy_support");
@@ -233,7 +236,7 @@ public:
         }
     }
     ~ArmVisibility() {
-        for (auto id : {grip, support, x, y, z, lx, ly, lz, rx, ry, rz, dx, dy, dz}) {
+        for (auto id : {attackPose, grip, support, x, y, z, lx, ly, lz, rx, ry, rz, dx, dy, dz}) {
             if (id != MolangVariableIndex::Unknown) variables.setMolangVariable(id, MolangScriptArg(0.f));
         }
     }
@@ -263,6 +266,7 @@ struct Pass {
     bool hasPalm{};
     glm::mat4 travel{1}, offTravel{1}, itemTravel{1};
     bool useArmFrame{};
+    bool ownsAttack{};
     MatrixStack* view{};
     glm::mat4 cameraFrame{1};
     items::Handle binding{};
@@ -753,7 +757,10 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     // The first-person controller can hide even an empty slot. Request
     // the skin and sleeve explicitly after held-item transforms are set.
     if (item.isNull() && !blockMain) pass.show = true;
-    ArmVisibility playerVisible(*actor->mMolangVariables, pass.show, brace, pass.sleeve, pass.gripPose);
+    // The baked mesh and the skin already share the sampled wrist motion.
+    // Keep Bedrock's additional attack rotation out of this draw alone.
+    pass.ownsAttack = pass.useArmFrame && (hit.active || mine.active || punch.active);
+    ArmVisibility playerVisible(*actor->mMolangVariables, pass.show, brace, pass.sleeve, pass.gripPose, pass.ownsAttack);
     struct Reset {
         ~Reset() { current = nullptr; }
     } reset;
@@ -793,7 +800,7 @@ LL_TYPE_INSTANCE_HOOK(ArmModel, ll::memory::HookPriority::Normal, DataDrivenMode
         }
     }
     ArmVisibility visible(data.mVariables, separate && current->show, separate ? current->brace : 0.f,
-                          sleeve, itemPose);
+                          sleeve, itemPose, separate && current->ownsAttack);
     if (current->authored) {
         drawWithMatrix(current->stack, isItem ? current->matrices.item : current->matrices.arm,
                        current->applied, draw);

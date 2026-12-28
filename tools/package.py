@@ -29,7 +29,8 @@ def package(root, local_clips=None, local_models=None):
             or (NAME + " " + version + " |").encode() not in raw
             or b"Motion samples views" in raw or b"CHECK grip" in raw or b"tune.txt" in raw):
         raise ValueError("Expected a matching x64 client without diagnostic counters")
-    for path in ("manifest.json", "render_controllers/fabs_punchy.json", "animations/fabs_punchy.json"):
+    for path in ("manifest.json", "render_controllers/fabs_punchy.json", "animations/fabs_punchy.json",
+                 "animation_controllers/fabs_punchy.json"):
         asset = f"resource_packs/Punchy/{path}"
         files[asset] = (root / asset).read_bytes()
         json.loads(files[asset])

@@ -1,0 +1,16 @@
+{
+  "format_version": "1.10.0",
+  "animation_controllers": {
+    "controller.animation.player.first_person_attack": {
+      "initial_state": "default",
+      "states": {
+        "default": {
+          "animations": [
+            { "first_person_attack_rotation": "!(v.fabs_punchy_attack ?? 0) && !v.is_using_vr" },
+            { "first_person_vr_attack_rotation": "!(v.fabs_punchy_attack ?? 0) && v.is_using_vr" }
+          ]
+        }
+      }
+    }
+  }
+}

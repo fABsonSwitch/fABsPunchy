@@ -20,7 +20,8 @@ $mod = 'fABsPunchy'
 $pack = 'resource_packs/Punchy'
 $files = @(
     'manifest.json', "$mod.dll", "$pack/manifest.json",
-    "$pack/animations/fabs_punchy.json", "$pack/render_controllers/fabs_punchy.json"
+    "$pack/animations/fabs_punchy.json", "$pack/render_controllers/fabs_punchy.json",
+    "$pack/animation_controllers/fabs_punchy.json"
 )
 if ($LocalClips) {
     $files += @('config/first/index.json','config/first/animations/player.animation.json')
@@ -98,7 +99,12 @@ $binary = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("$root/bin/$m
 if (!$binary.Contains("$mod $version |") -or !$binary.Contains("ll_mod_load`0")) {
     throw "Missing client version or loader entry point in $mod.dll"
 }
-$bindings = [regex]::Matches("$controller $animation", '\bv\.(fabs_punchy_\w+)') |
+$attack = Get-Content -LiteralPath "$root/$pack/animation_controllers/fabs_punchy.json" -Raw
+$gates = ($attack | ConvertFrom-Json).animation_controllers.'controller.animation.player.first_person_attack'.states.default.animations
+if ($gates.Count -ne 2 -or ($gates | Where-Object { $_.PSObject.Properties.Value -notmatch 'fabs_punchy_attack' })) {
+    throw 'Missing first-person attack override or native fallback'
+}
+$bindings = [regex]::Matches("$controller $animation $attack", '\bv\.(fabs_punchy_\w+)') |
     ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique
 foreach ($key in $bindings) {
     if (!$binary.Contains("variable.$key`0")) { throw "Missing DLL binding for $key" }
