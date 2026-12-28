@@ -6,6 +6,8 @@
 #include "Timeline.h"
 #include "Settings.h"
 #include "Gesture.h"
+#include "GroundMotion.h"
+#include "LookMotion.h"
 #include "InspectProp.h"
 #include "ll/api/event/EventBus.h"
 #include "ll/api/event/input/KeyInputEvent.h"
@@ -21,6 +23,7 @@
 #include "mc/client/renderer/game/ItemInHandRenderer.h"
 #include "mc/deps/renderer/Camera.h"
 #include "mc/legacy/ActorRuntimeID.h"
+#include "mc/entity/components/MoveInputComponent.h"
 #include "mc/world/item/Item.h"
 #include "mc/util/MolangVariableMap.h"
 #include <array>
@@ -38,9 +41,9 @@ std::atomic<std::shared_ptr<clips::Bank const>> library{};
 std::mutex swingMutex;
 struct PlayerSlot : HandState {
     Gesture inspection{};
-    Vec2 angles{};
-    float yaw{}, pitch{};
-    int angleTick{-1};
+    LookMotion look{};
+    GroundMotion gait{};
+    int motionTick{-1};
     float animationSpeed{};
     void syncSpeed(float speed) {
         if (animationSpeed == speed) return;
@@ -200,6 +203,11 @@ struct Pass {
     BaseActorRenderContext* context{};
     ItemStack const* prop{};
     glm::mat4 propPose{1};
+    Mount mount{Mount::Native};
+    glm::vec3 palm{};
+    bool hasPalm{};
+    glm::mat4 travel{1}, offTravel{1};
+    bool useArmFrame{};
 };
 thread_local Pass* current{};
 
@@ -260,6 +268,22 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     Swing swing;
     Inspection inspect;
     MotionInput input{};
+    auto const& delta = actor->getPosDelta();
+    input.vertical = delta.y;
+    input.swimming = actor->isSwimming();
+    input.crawling = actor->isCrawling() && !input.swimming;
+    input.climbing = !input.swimming && actor->onClimbableBlock();
+    bool grounded = actor->isOnGround();
+    input.falling = delta.y < -.08f && !grounded;
+    // Stride follows the distance travelled this tick. Bedrock's motion
+    // vector can already contain the drag applied for the next tick.
+    auto const& position = actor->getPosition();
+    auto const& previous = *actor->mBuiltInComponents->mStateVectorComponent->mPosPrev;
+    float distance = std::hypot(position.x - previous.x, position.z - previous.z);
+    bool sprint = actor->isSprinting();
+    bool riding = actor->getVehicle() != nullptr;
+    Pose right{}, left{};
+    glm::mat4 travel{1}, offTravel{1};
     bool animate;
     {
         std::lock_guard lock(swingMutex);
@@ -274,29 +298,51 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             !remaining && focused && !actor->mAttackAnim && !actor->mOAttackAnim, down(cfg->inspectReworkKey, 4),
             grip == Grip::General ? item.getTypeName() : "",
             secondary == Grip::General ? other.getTypeName() : "");
-        if (state.angleTick != tick) {
+        if (state.motionTick != tick) {
             auto const& rot = actor->getRotation();
-            bool adjacent = state.angleTick >= 0 && state.angleTick == tick - 1;
-            state.pitch = adjacent ? rot.x - state.angles.x : 0.f;
-            state.yaw = adjacent ? rot.y - state.angles.y : 0.f;
-            state.angles = rot;
-            state.angleTick = tick;
+            float side{}, forward{};
+            if (auto movement = actor->getEntityContext().tryGetComponent<::MoveInputComponent>()) {
+                auto const& axes = *movement->mMove;
+                side = std::clamp(axes.x, -1.f, 1.f);
+                forward = std::clamp(axes.y, -1.f, 1.f);
+            }
+            int count = tick - state.motionTick;
+            if (state.motionTick < 0 || count > 4 || count <= 0) {
+                state.look = {};
+                state.gait = {};
+                count = 1;
+            }
+            bool allowed = !input.swimming && !input.crawling && !input.climbing && !riding &&
+                           !actor->isSneaking() && !actor->isGliding() && !actor->isInWater() && !remaining;
+            auto tune = motion_detail::tuning(*cfg, false);
+            auto tilt = [](ItemStack const& stack, Grip kind) {
+                return stack.isNull() || (!stack.mBlock && kind != Grip::Blade &&
+                                          stack.getTypeName() != "minecraft:fishing_rod");
+            };
+            std::array<bool,2> lateral{tilt(item,grip),tilt(other,secondary)};
+            for (int n=0; n<count; ++n) {
+                state.look.step(rot.y, rot.x, std::hypot(1.5f*side,1.6f*forward));
+                state.gait.step(side, forward, distance, sprint, grounded, allowed, tune, lateral);
+            }
+            state.motionTick = tick;
         }
-        input.yawDelta = state.yaw;
-        input.pitchDelta = state.pitch;
+        if (view.sway && !riding && !remaining && animate) {
+            auto pose = [&](bool off) {
+                auto p = state.look.sample(ctx.mFrameAlpha,cfg->enableSway,!cfg->disableArmPhysics,off);
+                if (grounded && !input.swimming && !input.crawling && !input.climbing)
+                    (off ? offTravel : travel) = state.gait.sample(ctx.mFrameAlpha,off);
+                return p;
+            };
+            if (!blockMain) right = pose(false);
+            if (!blockOff && !other.isNull()) left = pose(true);
+        }
         if (remaining > 0 || blockMain) state.swing = {};
         swing = slots[slot].swing;
     }
     if (!animate) return draw();
     if (secondary == Grip::Reserved || grip == Grip::Reserved) return draw();
-    auto const& delta = actor->getPosDelta();
-    input.vertical = delta.y;
-    input.swimming = actor->isSwimming();
-    input.crawling = actor->isCrawling() && !input.swimming;
-    input.climbing = !input.swimming && actor->onClimbableBlock();
-    input.falling = delta.y < -.08f && !actor->isOnGround();
     Frame frame{
-        tick, ctx.mFrameAlpha, std::hypot(delta.x, delta.z), actor->isSprinting(),
+        tick, ctx.mFrameAlpha, distance, sprint,
         grip, swing.forFrame(key.actor, tick),
         actor->mOAttackAnim, actor->mAttackAnim, main.mPreviousHeight, main.mHeight, view.sway
     };
@@ -314,7 +360,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         motion = sampleUse(use, item.mItem->getMaxUseDuration(&item), remaining, frame.partial,
                            motion_detail::tuning(*cfg, false).rate);
     } else {
-        if (!blockMain) motion = sampleHand(frame, swing, key.actor, *cfg, input, inspect, false, false);
+        if (!blockMain) motion = sampleHand(frame, swing, key.actor, *cfg, input, inspect, false, false, &right);
         if (!blockOff && (!other.isNull() || (inspect.actor && cfg->showArms))) {
             auto const& off = hands[HandSlot::Offhand];
             Frame support = frame;
@@ -322,7 +368,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             support.previousHeight = off.mPreviousHeight;
             support.height = off.mHeight;
             support.swing = support.previousSwing = 0;
-            offMotion = sampleHand(support, {}, key.actor, *cfg, input, inspect, true, true);
+            offMotion = sampleHand(support, {}, key.actor, *cfg, input, inspect, true, true, &left);
             if (other.isNull() && swordInspection(inspect.style)) {
                 float u = inspect.progress(frame, motion_detail::tuning(*cfg, false).rate);
                 if (u < 1.f)
@@ -333,6 +379,11 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     Pass pass{actor, *screen.camera.worldMatrixStack, motion, item.isNull() ? -1 : int(item.getId()), !blockMain && cfg->showArms && !item.isNull(), offMotion, brace,
         {{}, brace > 0 ? supportOffset(motion, brace) : glm::vec3{0.f}},
         grip == Grip::Blade || grip == Grip::Pick || grip == Grip::Hammer || grip == Grip::Shovel};
+    if (pass.show && item.mItem && item.getTypeName().starts_with("minecraft:")) {
+        pass.mount = grip == Grip::Blade ? Mount::Sword :
+                    pass.sprite || item.mItem->isHandEquipped() ? Mount::Handle :
+                    item.mBlock ? Mount::Block : Mount::Flat;
+    }
     // Only after the owning provider has released both hands. Inspections
     // stop immediately on a swing, slot change, item use or ownership change.
     if (inspect.actor && inspect.actor == key.actor && !inspect.offhand && other.isNull() &&
@@ -378,6 +429,10 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             }
         }
     }
+    pass.travel = travel;
+    pass.offTravel = offTravel;
+    pass.useArmFrame = !pass.authored && !blockMain && !brace &&
+                       (pass.mount != Mount::Native || item.isNull());
     ArmVisibility playerVisible(*actor->mMolangVariables, pass.show, brace, pass.sleeve, pass.gripPose);
     struct Reset {
         ~Reset() { current = nullptr; }
@@ -396,6 +451,10 @@ LL_TYPE_INSTANCE_HOOK(ArmModel, ll::memory::HookPriority::Normal, DataDrivenMode
         if ((data.mActor && data.mActor != current->player) || data.mItemStack->isNull() ||
             data.mItemStack->getId() != current->mainId) return draw();
     } else if (data.mActor != current->player) return draw();
+    if (!isItem && current->mount != Mount::Native && !current->stack.stack->empty()) {
+        current->palm = palmPosition(current->useArmFrame ? armModelFrame() : *current->stack.getTop()._m);
+        current->hasPalm = true;
+    }
     bool separate = !isItem && &data.mVariables != &*current->player->mMolangVariables;
     auto itemPose = separate ? current->gripPose : clips::ItemBonePose{};
     auto sleeve = current->sleeve;
@@ -431,7 +490,15 @@ LL_TYPE_INSTANCE_HOOK(ArmModel, ll::memory::HookPriority::Normal, DataDrivenMode
         }
         return;
     }
-    drawWithMotion(current->stack, current->motion, current->applied, draw);
+    auto motion = wristMatrix(current->motion) * current->travel;
+    if (!isItem && current->useArmFrame && !current->stack.stack->empty()) {
+        auto scope = current->stack.push(false);
+        *current->stack.getTop()._m = cameraOrigin() * motion * armModelFrame();
+        struct Reset { ~Reset() { current->applied = false; } } reset;
+        current->applied = true;
+        return draw();
+    }
+    drawWithMatrix(current->stack, motion, current->applied, draw);
 }
 
 LL_TYPE_INSTANCE_HOOK(HeldItem, ll::memory::HookPriority::Normal, ItemInHandRenderer,
@@ -441,21 +508,30 @@ LL_TYPE_INSTANCE_HOOK(HeldItem, ll::memory::HookPriority::Normal, ItemInHandRend
     if (!current || current->applied || &actor != current->player ||
         (unsigned(flags) & unsigned(ItemContextFlags::UIPass)) ||
         &*ctx.mScreenContext.camera.worldMatrixStack != &current->stack) return draw();
-    if (main && current->authored && !item.isNull() && item.getId() == current->mainId) {
-        auto itemPose = current->matrices.item;
-        if (current->show && current->sprite && item.getTypeName().starts_with("minecraft:"))
-            itemPose = glm::translate(itemPose, glm::vec3{.06f, .088f, .10f});
-        return drawWithMatrix(current->stack, itemPose, current->applied, draw);
+    if (main && !item.isNull() && item.getId() == current->mainId) {
+        auto motion = current->authored ? current->matrices.item : wristMatrix(current->motion) * current->travel;
+        if (current->useArmFrame) motion = cameraOrigin() * motion;
+        if (current->hasPalm && !current->stack.stack->empty()) {
+            auto scope = current->stack.push(false);
+            auto& frame = *current->stack.getTop()._m;
+            if (current->useArmFrame && current->mount == Mount::Flat && !json && !asIs) {
+                frame = motion * legacySpriteFrame();
+            } else {
+                frame = heldFrame(motion, current->palm, current->mount);
+                if (current->useArmFrame && current->mount == Mount::Flat && json && asIs && item.mItem) {
+                    auto transform = item.mItem->getItemTransform(ItemTransformType::FirstPersonRightHand,1.f);
+                    frame = componentFrame(motion, *transform._m, frame);
+                }
+            }
+            struct Reset { ~Reset() { current->applied = false; } } reset;
+            current->applied = true;
+            return draw();
+        }
+        return drawWithMatrix(current->stack, motion, current->applied, draw);
     }
     auto pose = main ? current->motion : current->other;
-    if (main && current->show && current->sprite && !item.isNull() && item.getId() == current->mainId &&
-        item.getTypeName().starts_with("minecraft:")) {
-        auto shift = wristMatrix(pose) * glm::vec4{.06f, .088f, .10f, 0.f};
-        pose.x -= shift.x;
-        pose.y += shift.y;
-        pose.z -= shift.z;
-    }
-    drawWithMotion(current->stack, pose, current->applied, draw, !main);
+    drawWithMatrix(current->stack, wristMatrix(pose,!main) * (main ? current->travel : current->offTravel),
+                   current->applied, draw);
 }
 
 class Mod {

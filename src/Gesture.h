@@ -237,12 +237,13 @@ inline Pose inspectPose(InspectStyle style, float u, bool supporting) {
 } // namespace motion_detail
 
 inline Pose sampleHand(Frame const& f, Swing const& event, std::uint64_t actor, settings::Config const& cfg,
-                       MotionInput const& input, Inspection const& inspect, bool offhand, bool physicalLeft) {
+                       MotionInput const& input, Inspection const& inspect, bool offhand, bool physicalLeft,
+                       Pose const* movement = nullptr) {
     if (!cfg.enableMod || !actor || !validFrame(f) || !std::isfinite(input.vertical) ||
         !std::isfinite(input.yawDelta) || !std::isfinite(input.pitchDelta)) return {};
     auto tune = motion_detail::tuning(cfg, offhand);
     auto extra = motion_detail::traverse(f, input, tune, cfg);
-    if (extra != Pose{}) tune.walk = tune.sprint = tune.idle = false;
+    if (movement || extra != Pose{}) tune.walk = tune.sprint = tune.idle = false;
     Pose pose = sampleAction(f, event, actor, tune) + extra;
     if (inspect.actor == actor && inspect.start <= f.tick && swordInspection(inspect.style) &&
         !f.swing && !f.previousSwing && (inspect.offhand == offhand ? f.grip == Grip::Blade : f.grip == Grip::Fist)) {
@@ -254,7 +255,8 @@ inline Pose sampleHand(Frame const& f, Swing const& event, std::uint64_t actor, 
         }
     }
     pose = forSide(pose, physicalLeft);
-    if (f.sway && !cfg.disableArmPhysics) pose = pose + motion_detail::inertia(input);
+    if (f.sway && movement) pose = pose + *movement;
+    else if (f.sway && !cfg.disableArmPhysics) pose = pose + motion_detail::inertia(input);
     return pose;
 }
 } // namespace punchy

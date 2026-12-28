@@ -1,4 +1,6 @@
 #include "Transform.h"
+#include "ArmFrame.h"
+#include "GroundMotion.h"
 #include "ClipView.h"
 #include "SupportCheck.h"
 
@@ -33,6 +35,73 @@ void check(bool ok, char const* name) {
 
 int main() {
     using namespace punchy;
+    auto playerModel = glm::translate(glm::mat4{1},{0,-.206f,0});
+    auto palmAnchor = palmPosition(glm::scale(playerModel,{-.05859375f,-.05859375f,.05859375f}));
+    check(glm::length(palmAnchor-glm::vec3{-.69213f,-.58958f,.99189f})<.0001f,"palm follows the first-person player model");
+    bool attached=true;
+    auto native = glm::translate(glm::mat4{1},{-.56f,-.525f,.717f});
+    native = glm::scale(glm::rotate(native,glm::radians(-135.f),{0,1,0}),glm::vec3{.4f});
+    for (auto mount : {Mount::Sword,Mount::Handle,Mount::Block,Mount::Flat}) {
+        auto grip = glm::inverse(native) * glm::vec4(nativeContact(mount),1);
+        for (int i=-180;i<=180;i+=3) {
+            auto arm=wristMatrix({.03f,.12f,-.05f,15.f,float(i)*.7f,float(i)});
+            auto held=heldFrame(arm,palmAnchor,mount);
+            attached &= glm::length(held*grip - arm*glm::vec4(palmAnchor,1)) < .00001f;
+        }
+    }
+    check(attached,"handle, block and flat item share palm contact through a full rotation");
+    auto hand = palmPosition(armModelFrame());
+    GroundMotion cycle;
+    bool visible = true;
+    for (int i=0;i<160;++i) {
+        cycle.step(0,1,.28f,i>=35,true,true,{});
+        auto motion = cameraOrigin()*cycle.sample(.5f,false);
+        auto item = heldFrame(motion,hand,Mount::Handle)*glm::inverse(native);
+        auto normal = glm::normalize(glm::vec3(item[0]));
+        // Check the broad end of the tool. The grip sits behind the palm.
+        auto blade = nativeContact(Mount::Handle) + glm::vec3{0,.4485f,-.163f};
+        auto sight = glm::normalize(glm::vec3(item*glm::vec4(blade,1)));
+        visible &= std::abs(glm::dot(normal,sight)) > .5f;
+    }
+    check(visible, "tool face stays visible from walk to full sprint");
+    glm::mat4 const component{{.0030017274f,.016059747f,.03430851f,0},
+                              {-.0368592f,.000000118538736f,.0032248371f,0},
+                              {.0013996218f,-.03443958f,.015998641f,0},
+                              {.48f,-.128f,-.946f,1}};
+    auto pose = componentFrame(glm::mat4{1},component,native)*component;
+    auto center = glm::vec3(pose*glm::vec4{8,0,8,1});
+    check(glm::length(center-glm::vec3{-.7077974f,-.3315527f,.9610322f})<.00001f,
+          "component sprites share the Java display center");
+    check(glm::length(glm::vec3(pose[0])*16.f-.55f*glm::vec3{-.9825699f,-.147955f,.1125421f})<.00001f &&
+          glm::length(glm::vec3(pose[2])*16.f+.55f*glm::vec3{-.1660219f,.9707882f,-.1732252f})<.00001f,
+          "component sprites use Java texture directions and display scale");
+    check(componentFrame(glm::mat4{1},glm::mat4{0},native)==native,"skip singular item displays");
+    bool shared = true;
+    for (int i=0;i<=20;++i) {
+        Frame f{};
+        f.previousHeight = f.height = float(i)/20.f;
+        auto motion = cameraOrigin()*wristMatrix(sample(f))*cycle.sample(float(i)/20.f,false);
+        auto legacy = motion*legacySpriteFrame()*glm::vec4{-.46f,.54f,.215f,1};
+        auto modern = componentFrame(motion,component,native)*component*glm::vec4{8,0,8,1};
+        shared &= glm::length(legacy-modern)<.00001f;
+    }
+    check(shared,"legacy and component sprite centers coincide throughout equip");
+    check(glm::length(hand - glm::vec3(armFrame()*glm::vec4{-1,8,0,1})) < .00001f,
+          "native empty hand resolves to the Java palm");
+    bool swapping = true;
+    for (auto mount : {Mount::Sword,Mount::Handle,Mount::Block,Mount::Flat}) {
+        auto grip = glm::inverse(native) * glm::vec4(nativeContact(mount),1);
+        for (int i=0; i<=20; ++i) {
+            Frame f{};
+            f.previousHeight = f.height = float(i)/20.f;
+            auto motion = cameraOrigin() * wristMatrix(sample(f)) *
+                          armTravel({.3f,-.4f,.02f,.08f,-.25f,.02f},0,-1.6f,false);
+            auto item = heldFrame(motion, hand, mount) * grip;
+            auto anchor = palmPosition(motion * armModelFrame());
+            swapping &= glm::length(glm::vec3(item) - anchor) < .00001f;
+        }
+    }
+    check(swapping, "equip and gait share one arm transform across all four mounts");
     bool anchored = true;
     for (int angle = -360; angle <= 360; angle += 5) {
         glm::vec4 wrist{-.675f,-.55f,.96f,1.f};

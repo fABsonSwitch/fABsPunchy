@@ -1,9 +1,91 @@
 #pragma once
 
 #include "Motion.h"
+#include "ArmFrame.h"
 #include <glm/gtc/matrix_transform.hpp>
 
 namespace punchy {
+
+enum class Mount { Native, Handle, Sword, Flat, Block };
+
+// Generated items in Punchy use the third-person item display in the
+// first-person arm. Model units are sixteenths of a block.
+inline glm::mat4 const& spriteFrame() {
+    static auto const frame = [] {
+        auto m = glm::translate(armFrame(),{-.36f,9.32f,-4.52f});
+        m = glm::scale(m,glm::vec3{-.55f,-.55f,.55f});
+        return glm::translate(m,{-8,0,-8});
+    }();
+    return frame;
+}
+
+// Legacy sprites bake the display pose into a 1.5-unit mesh. Convert
+// that mesh into the same 16-pixel space as the component renderer.
+inline glm::mat4 const& legacySpriteFrame() {
+    static auto const frame = [] {
+        auto m = glm::translate(spriteFrame(),{8,0,8});
+        m = glm::rotate(m,glm::radians(60.f),{0,1,0});
+        m = glm::rotate(m,glm::radians(45.f),{1,0,0});
+        m = glm::rotate(m,glm::radians(-90.f),{0,0,1});
+        m = glm::scale(m,glm::vec3{16.f/1.5f});
+        return glm::translate(m,{.46f,-.54f,-.215f});
+    }();
+    return frame;
+}
+
+// Component items already supply a first-person model transform. Remove
+// it before applying the hand frame or Bedrock will scale the item twice.
+inline glm::mat4 componentFrame(glm::mat4 const& motion, glm::mat4 const& model,
+                                glm::mat4 const& fallback) {
+    auto d = glm::determinant(glm::mat3(model));
+    if (!(std::abs(d) > 1.e-9f) || !std::isfinite(d)) return fallback;
+    return motion * spriteFrame() * glm::inverse(model);
+}
+
+// The player model is submitted first. Its rightArm has pivot (-5,2,0)
+// and the first-person animation translates it by (13.5,-10,12).
+inline glm::vec3 palmPosition(glm::mat4 const& model) {
+    static glm::vec4 const palm = [] {
+        auto bind = glm::rotate(glm::mat4{1},glm::radians(115.f),{0,0,1});
+        bind = glm::rotate(bind,glm::radians(-45.f),{0,1,0});
+        bind = glm::rotate(bind,glm::radians(95.f),{1,0,0});
+        return glm::vec4{8.5f,12.f,12.f,1.f} + bind * glm::vec4{-1,8,0,0};
+    }();
+    return glm::vec3(model * palm);
+}
+
+// Calibrated contact points in the unanimated Bedrock first-person pass.
+// A block rests on the hand. The lower shaft of a tool passes through it.
+inline glm::vec3 nativeContact(Mount mount) {
+    if (mount == Mount::Sword) return {-.44025f,-.6359375f,.533375f};
+    if (mount == Mount::Handle) return {-.4389385f,-.54871784f,.62755837f};
+    if (mount == Mount::Block) return {-.495f,-.77f,.57f};
+    return {-.563f,-.615f,.51f};
+}
+
+inline glm::mat4 heldFrame(glm::mat4 const& motion, glm::vec3 palm, Mount mount) {
+    // RenderItem receives an independent equip/swing transform. Use the
+    // native bind orientation once and let the arm own those animations.
+    static auto const bind = [] {
+        auto m = glm::translate(glm::mat4{1},{-.56f,-.525f,.717f});
+        m = glm::rotate(m, glm::radians(-135.f), {0,1,0});
+        return glm::scale(m,glm::vec3{.4f});
+    }();
+    auto frame = glm::translate(motion,palm);
+    if (mount == Mount::Sword) frame = glm::scale(frame,glm::vec3{1.28f});
+    if (mount == Mount::Handle) {
+        // Columns are the two texture axes and the face normal. Convert the
+        // native handheld plane to the 3.2d grip once, before arm motion.
+        static auto const toolFrame = [] {
+            glm::mat3 const nativeAxes{{0,.422618f,-.906308f},{0,.906308f,.422618f},{1,0,0}};
+            glm::mat3 const handAxes{{-.734190f,.678265f,-.030358f},{.668176f,.713891f,-.209525f},{-.120442f,-.174115f,-.977332f}};
+            auto m = glm::mat4(handAxes * glm::transpose(nativeAxes));
+            return glm::scale(m,glm::vec3{1.38f});
+        }();
+        frame *= toolFrame;
+    }
+    return glm::translate(frame,-nativeContact(mount)) * bind;
+}
 
 inline glm::mat4 wristMatrix(Pose const& p, bool left = false) {
     // The first-person matrix is mirrored along X and looks along positive Z.

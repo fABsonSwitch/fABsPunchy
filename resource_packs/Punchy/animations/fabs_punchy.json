@@ -6,8 +6,8 @@
       "bones": {
         "rightarm": {
           "position": [
-            13.5,
-            -10,
+            "13.5 - ((v.fabs_punchy_grip ?? 0) ? v.bob_animation * math.sin(-q.walk_distance * 180) * v.hand_bob * 9.75 : 0)",
+            "-10 + ((v.fabs_punchy_grip ?? 0) ? ((!q.blocking) * 10 * (1 - v.player_arm_height) + v.bob_animation * (math.abs(math.cos(-q.walk_distance * 180)) * v.hand_bob * 15 - v.short_arm_offset_right)) : 0)",
             12
           ],
           "rotation": [

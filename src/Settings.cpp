@@ -76,7 +76,7 @@ struct Slider {
 };
 Slider sliders[]{
     {"animationSpeed", "Animation speed", "5.5 is normal. Changes visual speed only, leaving gameplay timing unchanged.", &Config::animationSpeed, .1, 11.},
-    {"sprintArmSwingIntensity", "Sprint swing intensity", "Negative values reverse the swing.",
+    {"sprintArmSwingIntensity", "Sprint swing intensity", "Zero or less disables the sprint swing.",
      &Config::sprintArmSwingIntensity, -4., 4.},
     {"sprintArmSwingSpeed", "Sprint swing speed", "Zero is the normal pace.",
      &Config::sprintArmSwingSpeed, -.9, 2.},
