@@ -53,8 +53,21 @@ int main() {
         framed &= target.x >= -.816f && target.x <= .066f && target.z >= .839f && target.z <= 1.271f;
         framed &= glm::length((fit.item * w - target) - (grip * w - arm * w)) < .00001f;
         framed &= glm::mat3(fit.item) == glm::mat3(grip);
+        auto baseBone = clips::firstPersonFrame() * glm::mat3(glm::scale(glm::mat4(1), {1,-1,1})) *
+                        clips::boneBasis({95,-45,115});
+        auto offset = clips::itemBonePose(fit).shift;
+        auto moved = glm::mat3(fit.arm) * baseBone * offset * .05859375f;
+        framed &= glm::length(moved - glm::vec3(fit.item * w - target)) < .00001f;
+        auto support = clips::supportShoulder(arm, arm);
+        framed &= glm::length(support - glm::vec3{-13.5f,-10.f,12.f}) < .0001f;
+        auto local = clips::itemBoneRotation(fit);
+        auto nested = glm::mat3(fit.arm) * baseBone * clips::boneBasis(local);
+        auto desired = glm::mat3(fit.item) * baseBone;
+        for (int i = 0; i < 3; ++i)
+            framed &= glm::length(nested[i] - desired[i]) < .00001f;
     }
     check(framed, "projection preserves spin and hand contact across long reaches");
+    check(glm::length(clips::itemBoneRotation({})) < .0001f, "resting grip leaves the attachment unchanged");
     TestStack stack;
     bool applied = false;
     int calls = 0;

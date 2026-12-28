@@ -5,7 +5,7 @@
 #include "Timeline.h"
 
 namespace punchy {
-enum class InspectStyle { None, Rework, Classic };
+enum class InspectStyle { None, General, Rework, Classic };
 
 struct Inspection {
     std::uint64_t actor{};
@@ -13,9 +13,13 @@ struct Inspection {
     InspectStyle style{};
     bool offhand{};
     constexpr float seconds() const {
-        // The modern inspection runs at about twice the file clock in the
-        // 3.2d client. The final recovery is visible at 8.5s at normal speed.
-        return style == InspectStyle::Rework ? 19.125f / (2.f * 1.1f) : style == InspectStyle::Classic ? 19.9167f / 2.f : 0.f;
+        // Clip length divided by the speed selected at the start of its timeline.
+        switch (style) {
+        case InspectStyle::General: return 11.25f / 1.1f;
+        case InspectStyle::Rework: return 19.125f / 1.1f;
+        case InspectStyle::Classic: return 19.9167f / 2.f;
+        default: return 0.f;
+        }
     }
     // One clock for the grip, the free hand and the shoulder anchor.
     float progress(Frame const& f, float rate) const {
@@ -32,16 +36,18 @@ class Gesture {
     Selection main{};
     int other{-1}, last{-1};
     Owner owner{};
-    bool modernDown{}, oldDown{};
+    bool generalDown{}, oldDown{}, reworkDown{};
     Inspection current{};
 public:
     void cancel() { current = {}; }
     Inspection update(Owner next, Selection key, int offId, int tick, Grip primary, Grip secondary,
-                      bool rework, bool classic, bool allowed) {
-        bool startRework = rework && !modernDown;
+                      bool general, bool classic, bool allowed, bool rework = false) {
+        bool startGeneral = general && !generalDown;
         bool startClassic = classic && !oldDown;
-        modernDown = rework;
+        bool startRework = rework && !reworkDown;
+        generalDown = general;
         oldDown = classic;
+        reworkDown = rework;
         bool owns = next == Owner::Standalone || next == Owner::Build || next == Owner::Idle;
         bool blade = primary == Grip::Blade && key.item >= 0;
         bool offBlade = secondary == Grip::Blade && offId >= 0;
@@ -52,8 +58,10 @@ public:
         main = key;
         other = offId;
         owner = next;
-        if (eligible && (startRework || startClassic))
-            current = {key.actor, tick, startRework ? InspectStyle::Rework : InspectStyle::Classic, !blade};
+        if (eligible && (startGeneral || startClassic || startRework)) {
+            auto style = startGeneral ? InspectStyle::General : startClassic ? InspectStyle::Classic : InspectStyle::Rework;
+            current = {key.actor, tick, style, !blade};
+        }
         return current;
     }
 };
@@ -130,17 +138,32 @@ inline Pose inspectPose(InspectStyle style, float u, bool supporting) {
     constexpr float tau = 2.f * std::numbers::pi_v<float>;
     float breath = std::sin(tau * 5.5f * u);
     float twist = std::sin(tau * 3.f * u);
+    if (style == InspectStyle::None) return {};
+    if (style == InspectStyle::General) {
+        if (supporting) {
+            float support = band(3.7917f / 11.25f, .40f, .74f, 9.0417f / 11.25f);
+            return {-.135f * support, .080f * support, -.083f * support,
+                    12.f * support, 10.f * support, -18.f * support};
+        }
+        float lift = band(0.f, .09f, .83f, 1.f);
+        float turn = band(.09f, .20f, .24f, .32f);
+        float center = band(.21f, .33f, .55f, .66f);
+        float edge = band(.35f, .45f, .55f, .63f);
+        float lower = band(.61f, .69f, .74f, .84f);
+        return {-.122f * lift - .095f * center + .018f * turn,
+                lift * (.092f + .012f * breath) + .047f * center - .175f * lower,
+                -.077f * lift + .039f * center - .028f * edge,
+                9.f * lift - 12.f * turn + 9.f * center - 25.f * lower,
+                6.f * lift - 21.f * turn + 41.f * edge,
+                lift * (-14.f + 5.f * twist) - 25.f * turn + 15.f * edge + 33.f * lower};
+    }
     if (style == InspectStyle::Rework) {
+        if (supporting) return {};
         float raised = band(0.f, .06f, .93f, 1.f);
         float flat = band(.065f, .16f, .26f, .38f);
         float turn = band(.29f, .4f, .50f, .60f);
         float sight = band(.52f, .63f, .75f, .85f);
         float flourish = band(.79f, .86f, .88f, .96f);
-        if (supporting) {
-            float grasp = band(.03f, .12f, .25f, .34f) + band(.51f, .62f, .74f, .83f);
-            return {-.137f * grasp, .085f * grasp + .014f * turn, -.11f * grasp,
-                    18.f * grasp, 10.f * grasp, -21.f * grasp + 4.f * turn};
-        }
         return {raised * (-.154f + .023f * twist) - .069f * flat + .058f * sight,
                 raised * (.111f + .013f * breath) + .068f * turn - .053f * flourish,
                 -.079f * raised + .046f * turn - .092f * sight,

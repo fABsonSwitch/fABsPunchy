@@ -17,10 +17,15 @@
           ]
         },
         "rightitem": {
+          "rotation": [
+            "(v.fabs_punchy_roll_x ?? 0)",
+            "(v.fabs_punchy_roll_y ?? 0)",
+            "(v.fabs_punchy_roll_z ?? 0)"
+          ],
           "position": [
-            "0.35 * (v.fabs_punchy_grip ?? 0)",
-            "q.get_default_bone_pivot('rightarm',1) - 7 - q.get_default_bone_pivot('rightitem',1) + 0.75 * (v.fabs_punchy_grip ?? 0)",
-            "-q.get_default_bone_pivot('rightitem',2) - 1.45 * (v.fabs_punchy_grip ?? 0)"
+            "0.35 * (v.fabs_punchy_grip ?? 0) + (v.fabs_punchy_item_x ?? 0)",
+            "q.get_default_bone_pivot('rightarm',1) - 7 - q.get_default_bone_pivot('rightitem',1) + 0.75 * (v.fabs_punchy_grip ?? 0) + (v.fabs_punchy_item_y ?? 0)",
+            "-q.get_default_bone_pivot('rightitem',2) - 1.45 * (v.fabs_punchy_grip ?? 0) + (v.fabs_punchy_item_z ?? 0)"
           ]
         },
         "leftarm": {

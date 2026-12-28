@@ -2,13 +2,15 @@
 
 First-person hand and item animations for Minecraft Bedrock on Windows, built for LeviLamina.
 
-**Development preview** Â· Source only. No playable release is available yet.
+**Development preview** · Source only. No playable release is available yet.
 
 Punchy! animates your hands and held items as you walk, sprint, climb, swim, mine, eat and drink. It leaves attack timing, damage and block breaking to the game. Bows, shields, maps and other specialised items keep their own poses.
 
 ## Controls
 
-Press **I** to inspect a sword or **J** for the classic inspection. Use **F8 → fABs Punchy!** with ModMenuBE to rebind either key, adjust motion, hide the extra arms or exclude specific items. Choose **Weapon inspection** to change either binding or set it to **Unbound**.
+Press **I** to inspect a sword or **J** for the classic inspection. A third, longer inspection is available under **F8 → fABs Punchy! → Weapon inspection** in ModMenuBE. Assign a key to **Sword inspection (reworked)** to enable it. It starts unbound so Epic Fight can keep **G**.
+
+You can remap all three actions or set any of them to **Unbound**. The same menu lets you adjust motion, hide the extra arms and exclude specific items.
 
 ## Playing with Epic Fight
 

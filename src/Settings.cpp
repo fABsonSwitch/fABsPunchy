@@ -100,8 +100,10 @@ struct Binding {
 };
 Binding binds[]{
     {"inspectKey", "Inspect weapon", &Config::inspectKey},
-    {"inspectOldKey", "Inspect weapon (classic)", &Config::inspectOldKey},
+    {"inspectOldKey", "Sword inspection (classic)", &Config::inspectOldKey},
+    {"inspectReworkKey", "Sword inspection (reworked)", &Config::inspectReworkKey},
 };
+constexpr int bindingVersion = 3;
 
 constexpr uint32_t textLimit = 4096;
 std::vector<std::string> parseIds(std::string_view text) {
@@ -149,7 +151,12 @@ Config decode(Json const& data) {
             throw std::invalid_argument("Unsupported inspection key.");
         c.*b.field = raw.get<int>();
     }
+    // Only unversioned previews used G/J as the default pair.
+    if (!data.contains("inspectionBindingsVersion") && c.inspectKey == 'G' && c.inspectOldKey == 'J')
+        c.inspectKey = Config{}.inspectKey;
+    // Hand-edited files may duplicate a key. Keep its first assignment.
     if (c.inspectKey == c.inspectOldKey) c.inspectOldKey = 0;
+    if (c.inspectReworkKey == c.inspectKey || c.inspectReworkKey == c.inspectOldKey) c.inspectReworkKey = 0;
     if (data.contains("itemBlacklist"))
         c.itemBlacklist = parseIds(asText(data.at("itemBlacklist").get<std::vector<std::string>>()));
     return c;
@@ -159,7 +166,8 @@ void encode(Json& data, Config const& c) {
         for (auto const& t : group) data[t.id] = c.*t.field;
     for (auto const& s : sliders) data[s.id] = std::round(double(c.*s.field) * 10000.) / 10000.;
     for (auto const& b : binds) data[b.id] = c.*b.field;
-    if (!data.contains("inspectionBindingsVersion")) data["inspectionBindingsVersion"] = 2;
+    if (!data.contains("inspectionBindingsVersion") || data.at("inspectionBindingsVersion") < bindingVersion)
+        data["inspectionBindingsVersion"] = bindingVersion;
     data["autoPerspective"] = c.autoPerspective;
     data["itemBlacklist"] = c.itemBlacklist;
 }
@@ -226,9 +234,9 @@ void setKey(void* p, int64_t index) {
     if (index < 0 || size_t(index) >= keys.codes.size()) return;
     auto field = static_cast<Binding*>(p)->field;
     edit([&](Config& c) {
-        auto& other = field == &Config::inspectKey ? c.inspectOldKey : c.inspectKey;
         auto key = keys.codes[size_t(index)];
-        if (key && key == other) other = c.*field;
+        for (auto const& b : binds)
+            if (key && b.field != field && c.*b.field == key) c.*b.field = c.*field;
         c.*field = key;
     });
 }
@@ -299,12 +307,12 @@ bool configure(Api const& api) {
                      "Keep current view\0Third person in combat\0", getCamera, setCamera, nullptr) ||
         !api.addString(mod, "itemBlacklist", "Excluded items", "Use comma-separated IDs such as minecraft:map, minecraft:stick.",
                        textLimit, getItems, setItems, nullptr) ||
-        !api.addButton(mod, "reset", "Restore defaults", "Reset motion, exclusions and both inspection keys.", reset, nullptr) ||
+        !api.addButton(mod, "reset", "Restore defaults", "Reset motion, exclusions and all inspection keys.", reset, nullptr) ||
         !api.addCategory(mod, "movement", "Movement") || !switches(movement) ||
         !slider(sliders[1]) || !slider(sliders[2]) ||
         !api.addCategory(mod, "keys", "Weapon inspection")) return false;
     for (auto& b : binds)
-        if (!api.addEnum(mod, b.id, b.label, "Choose Unbound to disable. Reusing the other inspection key swaps them.",
+        if (!api.addEnum(mod, b.id, b.label, "Choose Unbound to disable. Reusing an inspection key swaps the two bindings.",
                          keys.choices.c_str(), getKey, setKey, &b)) return false;
     return api.setOnSave(mod, save, nullptr) != 0;
 }
@@ -321,12 +329,9 @@ bool load(std::filesystem::path const& dir) {
         if (!input) return false;
         document = Json::parse(input);
         auto c = decode(document);
-        // Earlier previews saved the G/J pair even without a menu change.
-        // Upgrade just that pair, once. Preserve custom keys and Unbound.
-        if (!document.contains("inspectionBindingsVersion")) {
-            if (c.inspectKey == 'G' && c.inspectOldKey == 'J') c.inspectKey = Config{}.inspectKey;
-            dirty = true;
-        }
+        dirty = !document.contains("inspectionBindingsVersion") || document.at("inspectionBindingsVersion") < bindingVersion;
+        for (auto const& b : binds)
+            if (!document.contains(b.id) || document.at(b.id) != c.*b.field) dirty = true;
         draft = asText(c.itemBlacklist);
         snapshot.store(std::make_shared<Config const>(std::move(c)));
     } else dirty = true;

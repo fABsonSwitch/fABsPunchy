@@ -19,11 +19,21 @@ bool bounded(Pose p) {
 int main() {
     Gesture gesture;
     Selection key{12, 0, 1, 4};
-    auto press = [&](int tick, bool g, bool j, bool allowed = true, Owner owner = Owner::Build) {
-        return gesture.update(owner, key, -1, tick, Grip::Blade, Grip::Fist, g, j, allowed);
+    auto press = [&](int tick, bool i, bool j, bool allowed = true, Owner owner = Owner::Build, bool rework = false) {
+        return gesture.update(owner, key, -1, tick, Grip::Blade, Grip::Fist, i, j, allowed, rework);
     };
+    auto rework = press(10, false, false, true, Owner::Build, true);
+    check(rework.style == InspectStyle::Rework && near(rework.seconds(), 17.386364f), "reworked sword timing");
+    check(press(11, false, false, true, Owner::Build, true).start == 10, "rework hold does not restart");
+    check(!press(12, false, false, true, Owner::Combat, true).actor &&
+          !press(13, false, false, true, Owner::Build, true).actor, "rework held through combat cannot restart");
+    gesture = {};
+    check(press(9, true, true, true, Owner::Build, true).style == InspectStyle::General,
+          "general wins simultaneous input");
+    gesture = {};
     auto modern = press(10, true, false);
-    check(modern.actor == 12 && !modern.offhand && near(modern.seconds(), 8.693182f), "reworked sword timing");
+    check(modern.actor == 12 && !modern.offhand && modern.style == InspectStyle::General &&
+          near(modern.seconds(), 10.227273f), "general inspection timing");
     check(press(19, true, false).start == 10 && press(23, false, false).start == 10, "held key and release preserve start");
     auto classic = press(25, false, true);
     check(classic.style == InspectStyle::Classic && near(classic.seconds(), 9.95835f), "classic sword timing");
@@ -51,7 +61,9 @@ int main() {
           "no sword stays native");
     gesture = {};
     auto off = gesture.update(Owner::Idle, {12,0,0,-1}, 4, 10, Grip::Fist, Grip::Blade, true, false, true);
-    check(off.actor && off.offhand && off.style == InspectStyle::Rework, "offhand blade receives inspection");
+    check(off.actor && off.offhand && off.style == InspectStyle::General, "offhand blade receives inspection");
+    auto offRework = gesture.update(Owner::Idle, {12,0,0,-1}, 4, 10, Grip::Fist, Grip::Blade, true, false, true, true);
+    check(offRework.offhand && offRework.style == InspectStyle::Rework, "rework has an independent rising edge");
     check(!gesture.update(Owner::Idle, key, 5, 11, Grip::Blade, Grip::Reserved, false, true, true).actor,
           "reserved second hand stays native");
     gesture = {};
@@ -68,22 +80,33 @@ int main() {
         return sampleHand(frame, {}, 12, cfg, input, inspect, other, left);
     };
     auto held = pose(modern);
-    check(held.x < -.1f && held.y > .05f && held != pose(classic), "distinct sword gestures");
+    check(held.x < -.1f && held.y > .05f && held != pose(classic) && held != pose(rework) &&
+          pose(classic) != pose(rework), "three distinct sword gestures");
     check(pose(off, true, true) == forSide(held, true) && pose(off) == Pose{}, "left sword mirrors the right grip");
     frame.grip = Grip::Fist;
+    check(pose(modern, true, true) == Pose{}, "empty hand stays hidden before the general support window");
+    frame.tick = 100;
     auto support = pose(modern, true, true);
     check(support.x > .1f && support != forSide(held, true) && pose(off) == forSide(support, true),
           "free hand supports the blade independently");
+    check(pose(rework, true, true) == Pose{}, "rework keeps empty support hidden");
+    frame.tick = 175;
+    check(pose(modern, true, true) == Pose{}, "empty hand withdraws after the general support window");
+    frame.tick = 100;
     frame.grip = Grip::General;
     check(pose(modern, true, true) == Pose{}, "occupied support hand keeps its item");
     frame.grip = Grip::Blade;
     frame.tick = 10;
     check(pose(modern) == Pose{}, "inspection starts neutral");
-    frame.tick = 183;
+    frame.tick = 214;
     frame.partial = .5f;
     check(modern.progress(frame, 1.f) < 1.f, "inspection includes the final fractional tick");
-    frame.tick = 184;
-    check(modern.progress(frame, 1.f) == 1.f && pose(modern) == Pose{}, "reworked inspection respects its clip rate");
+    frame.tick = 215;
+    check(modern.progress(frame, 1.f) == 1.f && pose(modern) == Pose{}, "general inspection respects its clip rate");
+    frame.tick = 357;
+    check(rework.progress(frame, 1.f) < 1.f, "rework is still running after seventeen seconds");
+    frame.tick = 358;
+    check(rework.progress(frame, 1.f) == 1.f && pose(rework) == Pose{}, "rework uses the full timeline");
     frame.tick = 225;
     check(pose(classic) == Pose{}, "classic inspection finishes");
     frame.tick = 62;
@@ -150,7 +173,7 @@ int main() {
     frame.grip = Grip::Blade;
     frame.speed = .25f;
     bool safe = true;
-    for (auto clip : {modern, classic}) {
+    for (auto clip : {modern, rework, classic}) {
         for (int i = 0; i < 9000; ++i) {
             frame.tick = clip.start + i / 20;
             frame.partial = float(i % 20) / 20.f;
@@ -158,5 +181,5 @@ int main() {
             safe &= bounded(pose(clip));
         }
     }
-    check(safe, "18,000 inspection poses bounded during movement");
+    check(safe, "27,000 inspection poses bounded during movement");
 }

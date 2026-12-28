@@ -50,6 +50,7 @@ void onKey(ll::event::KeyInputEvent& event) {
     auto key = int(event.keyCode());
     if (key && key == cfg->inspectKey) taps.fetch_or(1u);
     if (key && key == cfg->inspectOldKey) taps.fetch_or(2u);
+    if (key && key == cfg->inspectReworkKey) taps.fetch_or(4u);
 }
 
 extern "C" __declspec(dllexport) int32_t Punchy_EpicModeV1() noexcept {
@@ -114,6 +115,8 @@ class ArmVisibility {
     MolangVariableMap& variables;
     MolangVariableIndex grip{MolangVariableIndex::Unknown}, support{MolangVariableIndex::Unknown};
     MolangVariableIndex x{MolangVariableIndex::Unknown}, y{MolangVariableIndex::Unknown}, z{MolangVariableIndex::Unknown};
+    MolangVariableIndex rx{MolangVariableIndex::Unknown}, ry{MolangVariableIndex::Unknown}, rz{MolangVariableIndex::Unknown};
+    MolangVariableIndex dx{MolangVariableIndex::Unknown}, dy{MolangVariableIndex::Unknown}, dz{MolangVariableIndex::Unknown};
     void set(MolangVariableIndex& index, HashedString const& key, HashedString const& shortKey, float amount) {
         if (amount == 0.f) return;
         index = MolangVariable::getVariableIndex(key.getHash());
@@ -121,11 +124,28 @@ class ArmVisibility {
         if (index != MolangVariableIndex::Unknown) variables.setMolangVariable(index, MolangScriptArg(amount));
     }
 public:
-    explicit ArmVisibility(MolangVariableMap& map, bool show, float brace, glm::vec3 offset) : variables(map) {
+    explicit ArmVisibility(MolangVariableMap& map, bool show, float brace, glm::vec3 offset, clips::ItemBonePose item) : variables(map) {
+        auto const& turn = item.turn;
         static const HashedString full("variable.fabs_punchy_grip"), shortName("fabs_punchy_grip");
         static const HashedString left("variable.fabs_punchy_support"), shortLeft("fabs_punchy_support");
         set(grip, full, shortName, show ? 1.f : 0.f);
         set(support, left, shortLeft, brace);
+        if (turn != glm::vec3(0)) {
+            static const HashedString vx("variable.fabs_punchy_roll_x"), sx("fabs_punchy_roll_x");
+            static const HashedString vy("variable.fabs_punchy_roll_y"), sy("fabs_punchy_roll_y");
+            static const HashedString vz("variable.fabs_punchy_roll_z"), sz("fabs_punchy_roll_z");
+            set(rx, vx, sx, turn.x);
+            set(ry, vy, sy, turn.y);
+            set(rz, vz, sz, turn.z);
+        }
+        if (item.shift != glm::vec3(0)) {
+            static const HashedString vx("variable.fabs_punchy_item_x"), sx("fabs_punchy_item_x");
+            static const HashedString vy("variable.fabs_punchy_item_y"), sy("fabs_punchy_item_y");
+            static const HashedString vz("variable.fabs_punchy_item_z"), sz("fabs_punchy_item_z");
+            set(dx, vx, sx, item.shift.x);
+            set(dy, vy, sy, item.shift.y);
+            set(dz, vz, sz, item.shift.z);
+        }
         if (brace > 0) {
             static const HashedString vx("variable.fabs_punchy_left_x"), sx("fabs_punchy_left_x");
             static const HashedString vy("variable.fabs_punchy_left_y"), sy("fabs_punchy_left_y");
@@ -136,7 +156,7 @@ public:
         }
     }
     ~ArmVisibility() {
-        for (auto id : {grip, support, x, y, z}) {
+        for (auto id : {grip, support, x, y, z, rx, ry, rz, dx, dy, dz}) {
             if (id != MolangVariableIndex::Unknown) variables.setMolangVariable(id, MolangScriptArg(0.f));
         }
     }
@@ -155,6 +175,7 @@ struct Pass {
     bool applied{};
     bool authored{};
     clips::Hand matrices{};
+    clips::ItemBonePose gripPose{};
 };
 thread_local Pass* current{};
 
@@ -212,7 +233,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         animate = state.enter(view.owner, key, tick);
         inspect = state.inspection.update(view.owner, key, other.isNull() ? -1 : int(other.getId()), tick,
             grip, secondary, down(cfg->inspectKey, 1), down(cfg->inspectOldKey, 2),
-            !remaining && focused && !actor->mAttackAnim && !actor->mOAttackAnim);
+            !remaining && focused && !actor->mAttackAnim && !actor->mOAttackAnim, down(cfg->inspectReworkKey, 4));
         if (state.angleTick != tick) {
             auto const& rot = actor->getRotation();
             bool adjacent = state.angleTick >= 0 && state.angleTick == tick - 1;
@@ -277,19 +298,26 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         !remaining && grip == Grip::Blade && !frame.previousSwing && !frame.swing) {
         auto bank = library.load();
         auto u = inspect.progress(frame, motion_detail::tuning(*cfg, false).rate);
-        if (bank && u < 1.f && inspect.style == InspectStyle::Rework) {
-            auto clip = bank->clips.find("sword_inspect_rework_right");
+        bool const general = inspect.style == InspectStyle::General;
+        if (bank && u < 1.f && (general || inspect.style == InspectStyle::Rework)) {
+            auto clip = bank->clips.find(general ? "new_inspect_right" : "sword_inspect_rework_right");
             if (clip != bank->clips.end() && clip->second.renderable && clip->second.v2) {
                 auto const time = u * clip->second.length;
                 auto mainPose = bank->sample(clip->second, time, false);
                 pass.matrices = clips::frameInspection(clips::rebase(mainPose, bank->rig.sides[0], false));
                 pass.authored = true;
-                // The sword inspection explicitly hides an empty offhand.
-                pass.brace = brace = 0.f;
+                if (pass.show) pass.gripPose = clips::itemBonePose(pass.matrices);
+                // Only the general clip brings the free arm into view. Resolve
+                // its shoulder relative to the already moving main-arm pass.
+                if (general && pass.show && time >= 3.7917f && time < 9.0417f) {
+                    auto off = clips::rebase(bank->sample(clip->second, time, true), bank->rig.sides[1], true);
+                    pass.offset = clips::supportShoulder(pass.matrices.arm, off.arm);
+                    pass.brace = brace = 1.f;
+                } else pass.brace = brace = 0.f;
             }
         }
     }
-    ArmVisibility playerVisible(*actor->mMolangVariables, pass.show, brace, pass.offset);
+    ArmVisibility playerVisible(*actor->mMolangVariables, pass.show, brace, pass.offset, pass.gripPose);
     struct Reset {
         ~Reset() { current = nullptr; }
     } reset;
@@ -308,7 +336,18 @@ LL_TYPE_INSTANCE_HOOK(ArmModel, ll::memory::HookPriority::Normal, DataDrivenMode
             data.mItemStack->getId() != current->mainId) return draw();
     } else if (data.mActor != current->player) return draw();
     bool separate = !isItem && &data.mVariables != &*current->player->mMolangVariables;
-    ArmVisibility visible(data.mVariables, separate && current->show, separate ? current->brace : 0.f, current->offset);
+    auto itemPose = separate ? current->gripPose : clips::ItemBonePose{};
+    if (separate && current->show && current->authored && !current->stack.stack->empty()) {
+        // A separate player variable map can use the actual pre-animation
+        // model orientation, including the current view's idle sway.
+        auto model = glm::mat3(*current->stack.getTop()._m);
+        if (glm::determinant(model) > 1.e-7f) {
+            for (int axis = 0; axis != 3; ++axis) model[axis] = glm::normalize(model[axis]);
+            itemPose = clips::itemBonePose(current->matrices, model);
+        }
+    }
+    ArmVisibility visible(data.mVariables, separate && current->show, separate ? current->brace : 0.f,
+                          current->offset, itemPose);
     if (current->authored)
         return drawWithMatrix(current->stack, isItem ? current->matrices.item : current->matrices.arm,
                               current->applied, draw);
@@ -347,7 +386,7 @@ public:
         return mod;
     }
     bool load() {
-        ll::mod::NativeMod::current()->getLogger().info("fABsPunchy 0.1.0-dev.10 | first-person client");
+        ll::mod::NativeMod::current()->getLogger().info("fABsPunchy 0.1.0-dev.13 | first-person client");
         return true;
     }
     bool enable() {

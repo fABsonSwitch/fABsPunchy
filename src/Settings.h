@@ -22,7 +22,8 @@ struct Config {
     float animationSpeed{5.5f};
     float sprintArmSwingIntensity{1.f};
     float sprintArmSwingSpeed{}; // Zero is the normal pace.
-    int inspectKey{'I'}, inspectOldKey{'J'}; // Windows virtual keys, 0 is unbound.
+    // Windows virtual keys. Leave the reworked sword action unbound to avoid G conflicts.
+    int inspectKey{'I'}, inspectOldKey{'J'}, inspectReworkKey{};
     std::vector<std::string> itemBlacklist;
     bool blocked(std::string_view id) const noexcept;
 };
