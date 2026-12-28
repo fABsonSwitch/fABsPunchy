@@ -17,6 +17,8 @@
 #include "BarePunch.h"
 #include "Mining.h"
 #include "ItemBridge.h"
+#include "StrikePlayback.h"
+#include "mc/deps/shared_types/v1_26_20/block/MaterialType.h"
 #include "mc/world/phys/HitResult.h"
 #include "LookMotion.h"
 #include "InspectProp.h"
@@ -62,6 +64,8 @@ struct PlayerSlot : HandState {
     Crawl crawl{};
     BarePunch punch{};
     Mining mining{};
+    StrikePlayback strike{};
+    bool attackEvent{}, critical{};
     std::chrono::steady_clock::time_point lastFrame{};
     bool slime{};
     Equip equip{};
@@ -71,6 +75,7 @@ struct PlayerSlot : HandState {
         if (animationSpeed == speed) return;
         animationSpeed = speed;
         inspection.cancel();
+        strike.cancel();
         equip = {};
         swing = {};
     }
@@ -144,10 +149,25 @@ LL_TYPE_INSTANCE_HOOK(ObserveSwing, ll::memory::HookPriority::Normal, LocalPlaye
             auto key = selection(*this, getCarriedItem());
             Swing event{key.actor, mTickCount, actionFor(source)};
             auto view = viewFor(slot, key.actor, event.tick);
+            bool attack = source == ActorSwingSource::Attack && !getCarriedItem().isNull();
+            bool critical = false;
+            if (attack && !isOnGround() && getFallDistance() > 0) {
+                // Bedrock gives us an accepted attack, without a Java recharge
+                // value. This selects the visual clip only and never changes damage.
+                auto lava = Actor::isInLiquid(SharedTypes::v1_26_20::MaterialType::Lava,
+                                              getDimensionBlockSource(),getAABB(),{});
+                critical = StrikeSelection::isCritical(getCarriedItem().getTypeName(),
+                    {1.f,getFallDistance(),false,isInWater(),lava,onClimbableBlock(),
+                     getVehicle()!=nullptr,isSprinting(),getEffect(15u)!=nullptr,isGliding()});
+            }
             std::lock_guard lock(swingMutex);
             slots[slot].syncSpeed(cfg->animationSpeed);
             slots[slot].inspection.cancel();
-            if (slots[slot].enter(view.owner, key, event.tick)) slots[slot].accept(event);
+            if (slots[slot].enter(view.owner, key, event.tick)) {
+                slots[slot].accept(event);
+                slots[slot].attackEvent = attack;
+                slots[slot].critical = critical;
+            }
         }
     }
     return accepted;
@@ -322,6 +342,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     float emptyWeight{};
     BarePunch::Pose punch;
     Mining::Pose mine;
+    StrikePlayback::Pose hit;
     Swing swing;
     Inspection inspect;
     MotionInput input{};
@@ -481,10 +502,19 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
                 {miningEvent ? swing.tick : -1,held,digging,tile,cube});
             if (mine.active) state.punch = {};
         } else state.mining = {};
+        bool attacking = state.attackEvent && swing.actor == key.actor && swing.action == Action::Swing;
+        if (attacking && animate && !blockMain && !remaining && !inspect.actor && !digging &&
+            !mine.active && cfg->showArms && !item.isNull() && item.mItem &&
+            grip != Grip::Reserved && secondary != Grip::Reserved &&
+            item.getTypeName().starts_with("minecraft:")) {
+            bool cube = item.mBlock && item.mBlock->mDirectData->mIsFullBlock;
+            hit = state.strike.update(bankForEquip.get(),key,item.getTypeName(),tick,ctx.mFrameAlpha,
+                motion_detail::tuning(*cfg,false).rate,{swing.tick,state.critical,cube,false,grounded});
+        } else state.strike.cancel();
         if (out && in) {
             auto const& selected = actor->getCarriedItem();
             bool allowed = animate && !blockMain && cfg->showArms && !remaining && !inspect.actor &&
-                !actor->mAttackAnim && !actor->mOAttackAnim && grip != Grip::Reserved &&
+                !hit.active && !actor->mAttackAnim && !actor->mOAttackAnim && grip != Grip::Reserved &&
                 secondary != Grip::Reserved && !item.isNull() && (binding || item.getTypeName().starts_with("minecraft:"));
             clipTime = state.equip.update(tick, ctx.mFrameAlpha, key.slot, key.item,
                 selected.isNull() ? -1 : int(selected.getId()), motion_detail::tuning(*cfg,false).rate,
@@ -609,11 +639,20 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             pass.motion = right;
             pass.travel = travel * mine.hand.arm;
             pass.itemTravel = travel * mine.hand.item;
+        } else if (hit.active) {
+            pass.motion = right;
+            pass.travel = travel * hit.hand.arm;
+            pass.itemTravel = travel * hit.hand.item;
+            if (hit.dual && other.isNull() && !blockOff) {
+                pass.sleeve = travelSleeve(wristMatrix(right)*pass.travel,
+                                           wristMatrix(left,true)*offTravel*hit.support.arm);
+                pass.brace = brace = hit.weight;
+            }
         } else if (punch.active) {
             pass.motion = right;
             pass.travel = travel * punch.travel;
         }
-        bool free = !mine.active && !punch.active && !playing && !frame.swing && !frame.previousSwing;
+        bool free = !hit.active && !mine.active && !punch.active && !playing && !frame.swing && !frame.previousSwing;
         if (free && low[0].active && stroke[0].weight == 0) {
             pass.travel = pass.itemTravel = armFrame() * low[0].arm * glm::inverse(armFrame());
         } else if (free && stroke[0].weight > 0) {
@@ -624,14 +663,14 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             auto contact = glm::vec4(palmPosition(armModelFrame()),1.f);
             pass.itemTravel[3] += pass.travel*contact - pass.itemTravel*contact;
         }
-        if (low[1].active && stroke[1].weight == 0 && !blockOff) {
+        if (!hit.active && low[1].active && stroke[1].weight == 0 && !blockOff) {
             pass.offTravel = armFrame(true) * low[1].arm * glm::inverse(armFrame(true));
             if (other.isNull()) {
                 pass.offTravel[3].y -= low[1].drop/16.f;
                 pass.sleeve = travelSleeve(wristMatrix(pass.motion)*pass.travel,wristMatrix(left,true)*pass.offTravel);
                 pass.brace = brace = 1.f;
             }
-        } else if (stroke[1].weight > 0 && !blockOff) {
+        } else if (!hit.active && stroke[1].weight > 0 && !blockOff) {
             auto const& gripFrame = stroke[1].hand;
             auto support = Traversal::blend(offTravel,gripFrame.arm,stroke[1].weight);
             pass.offTravel = Traversal::blend(offTravel,gripFrame.item,stroke[1].weight);
