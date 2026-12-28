@@ -2,7 +2,8 @@
 # the first launch to check the clean install, before settings are created.
 param(
     [Parameter(Mandatory)][string]$Archive,
-    [string]$InstalledMod
+    [string]$InstalledMod,
+    [string]$LocalClips
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -20,6 +21,9 @@ $files = @(
     'manifest.json', "$mod.dll", "$pack/manifest.json",
     "$pack/animations/fabs_punchy.json", "$pack/render_controllers/fabs_punchy.json"
 )
+if ($LocalClips) {
+    $files += @('config/first/index.json','config/first/animations/player.animation.json')
+}
 $expected = $files | ForEach-Object { "$mod/$_" }
 $archiveFile = [IO.Compression.ZipFile]::OpenRead($zip.FullName)
 try {
@@ -35,6 +39,9 @@ try {
     }
     foreach ($file in $files) {
         $source = if ($file.StartsWith("$pack/")) { "$root/$file" } else { "$root/bin/$mod/$file" }
+        if ($LocalClips -and $file.StartsWith("config/first/")) {
+            $source = Join-Path $LocalClips $file.Substring("config/first/".Length)
+        }
         $stream = $archiveFile.GetEntry("$mod/$file").Open()
         try { $digest = (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash }
         finally { $stream.Dispose() }

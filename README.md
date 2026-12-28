@@ -41,4 +41,6 @@ With a free offhand, the client can use imported tracks for sword, pickaxe, goat
 
 Run `tests/Run.ps1 -GlmInclude <include-directory>` in a Visual Studio x64 developer shell. The include directory must contain `glm/glm.hpp`. The tests cover motion sampling, nested draws and matrix restoration. Visual checks require the Bedrock client.
 
+For a self-contained local test, run `python tools/package.py --local-clips build/animation-cache/local/first`. The ZIP in `build/local` includes the export and leaves your settings alone. The standard package in `build/dist` stays separate.
+
 This is an independent implementation. The original Java mod and its animation assets are not included.

@@ -7,6 +7,7 @@
 #include "Settings.h"
 #include "Gesture.h"
 #include "GroundMotion.h"
+#include "Equip.h"
 #include "LookMotion.h"
 #include "InspectProp.h"
 #include "ll/api/event/EventBus.h"
@@ -43,12 +44,14 @@ struct PlayerSlot : HandState {
     Gesture inspection{};
     LookMotion look{};
     GroundMotion gait{};
+    Equip equip{};
     int motionTick{-1};
     float animationSpeed{};
     void syncSpeed(float speed) {
         if (animationSpeed == speed) return;
         animationSpeed = speed;
         inspection.cancel();
+        equip = {};
         swing = {};
     }
 };
@@ -206,7 +209,7 @@ struct Pass {
     Mount mount{Mount::Native};
     glm::vec3 palm{};
     bool hasPalm{};
-    glm::mat4 travel{1}, offTravel{1};
+    glm::mat4 travel{1}, offTravel{1}, itemTravel{1};
     bool useArmFrame{};
     MatrixStack* view{};
     glm::mat4 cameraFrame{1};
@@ -286,6 +289,15 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     bool riding = actor->getVehicle() != nullptr;
     Pose right{}, left{};
     glm::mat4 travel{1}, offTravel{1};
+    auto bankForEquip = library.load();
+    auto findEquip = [&](char const* name) -> clips::Clip const* {
+        if (!bankForEquip) return nullptr;
+        auto it = bankForEquip->clips.find(name);
+        return it == bankForEquip->clips.end() || !it->second.renderable ? nullptr : &it->second;
+    };
+    auto out = findEquip("hand_out"), in = findEquip("hand_in");
+    clips::Clip const* playing{};
+    float clipTime{};
     bool animate;
     {
         std::lock_guard lock(swingMutex);
@@ -340,6 +352,17 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         }
         if (remaining > 0 || blockMain) state.swing = {};
         swing = slots[slot].swing;
+        if (out && in) {
+            auto const& selected = actor->getCarriedItem();
+            bool allowed = animate && !blockMain && cfg->showArms && !remaining && !inspect.actor &&
+                !actor->mAttackAnim && !actor->mOAttackAnim && grip != Grip::Reserved &&
+                secondary != Grip::Reserved && !item.isNull() && item.getTypeName().starts_with("minecraft:");
+            clipTime = state.equip.update(tick, ctx.mFrameAlpha, key.slot, key.item,
+                selected.isNull() ? -1 : int(selected.getId()), motion_detail::tuning(*cfg,false).rate,
+                allowed, out->speed, in->speed, out->length, in->length);
+            if (state.equip.phase != Equip::Idle)
+                playing = state.equip.phase == Equip::Lower ? out : in;
+        } else state.equip = {};
     }
     if (!animate) return draw();
     if (secondary == Grip::Reserved || grip == Grip::Reserved) return draw();
@@ -348,6 +371,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         grip, swing.forFrame(key.actor, tick),
         actor->mOAttackAnim, actor->mAttackAnim, main.mPreviousHeight, main.mHeight, view.sway
     };
+    if (playing) frame.previousHeight = frame.height = 1.f;
     Pose motion{}, offMotion{};
     float brace{};
     if (remaining > 0) {
@@ -432,10 +456,15 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         }
     }
     pass.view = &*screen.camera.viewMatrixStack;
-    pass.travel = travel;
+    pass.itemTravel = pass.travel = travel;
     pass.offTravel = offTravel;
     pass.useArmFrame = !pass.authored && !blockMain && !brace &&
                        (pass.mount != Mount::Native || item.isNull());
+    if (playing && pass.useArmFrame) {
+        auto outgoing = equipFrame(bankForEquip->sample(*playing,clipTime,false),palmPosition(armModelFrame()));
+        pass.travel = travel * outgoing.arm;
+        pass.itemTravel = travel * outgoing.item;
+    }
     ArmVisibility playerVisible(*actor->mMolangVariables, pass.show, brace, pass.sleeve, pass.gripPose);
     struct Reset {
         ~Reset() { current = nullptr; }
@@ -514,7 +543,7 @@ LL_TYPE_INSTANCE_HOOK(HeldItem, ll::memory::HookPriority::Normal, ItemInHandRend
         (unsigned(flags) & unsigned(ItemContextFlags::UIPass)) ||
         &*ctx.mScreenContext.camera.worldMatrixStack != &current->stack) return draw();
     if (main && !item.isNull() && item.getId() == current->mainId) {
-        auto motion = current->authored ? current->matrices.item : wristMatrix(current->motion) * current->travel;
+        auto motion = current->authored ? current->matrices.item : wristMatrix(current->motion) * current->itemTravel;
         if (current->useArmFrame) motion = current->cameraFrame * motion;
         if (current->hasPalm && !current->stack.stack->empty()) {
             auto scope = current->stack.push(false);

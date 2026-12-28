@@ -1,6 +1,7 @@
 #include "Transform.h"
 #include "ArmFrame.h"
 #include "GroundMotion.h"
+#include "Equip.h"
 #include "ClipView.h"
 #include "SupportCheck.h"
 
@@ -35,6 +36,21 @@ void check(bool ok, char const* name) {
 
 int main() {
     using namespace punchy;
+    Equip swap;
+    auto update = [&](int tick, int slot, int shown, int selected, bool active = true) {
+        return swap.update(tick,0.f,slot,shown,selected,1.f,active,2.f,2.f,.375f,2.f);
+    };
+    check(update(0,0,5,5)==0 && swap.phase==Equip::Idle,"no artificial switch on first render");
+    check(update(1,1,5,6)==.0417f && swap.phase==Equip::Lower,"lower the rendered stack first");
+    check(update(2,1,5,6)>.14f && update(3,2,5,7)>.24f &&
+          update(4,2,5,7)==.375f && swap.phase==Equip::Lower,"rapid scroll keeps lowering and waits for latest stack");
+    check(update(5,2,7,7)==0 && swap.phase==Equip::Raise &&
+          update(15,2,7,7)==1 && update(25,2,7,7)==0 && swap.phase==Equip::Idle,
+          "incoming clip runs at twice normal speed");
+    check(update(26,3,7,7)==.0417f && update(28,3,7,7)>.24f &&
+          update(29,3,7,7)==0 && swap.phase==Equip::Raise,"identical stacks hand over at the timeline threshold");
+    check(update(30,3,7,7,false)==0 && update(31,3,7,7)==0 && swap.phase==Equip::Idle,
+          "ownership change cancels an unfinished raise");
     auto playerModel = glm::translate(glm::mat4{1},{0,-.206f,0});
     auto palmAnchor = palmPosition(glm::scale(playerModel,{-.05859375f,-.05859375f,.05859375f}));
     check(glm::length(palmAnchor-glm::vec3{-.69213f,-.58958f,.99189f})<.0001f,"palm follows the first-person player model");
@@ -51,6 +67,14 @@ int main() {
     }
     check(attached,"handle, block and flat item share palm contact through a full rotation");
     auto hand = palmPosition(armModelFrame());
+    bool rotatingContact = true;
+    for (int i=-180; i<=180; ++i) {
+        auto arm = glm::rotate(glm::mat4{1},glm::radians(float(i)),{1,0,0});
+        auto item = glm::rotate(glm::translate(arm,{0,-1,0}),glm::radians(float(i)),{0,0,1});
+        auto pose = equipFrame({arm,item},hand);
+        rotatingContact &= glm::length((pose.arm-pose.item)*glm::vec4(hand,1)) < 1.e-5f;
+    }
+    check(rotatingContact,"animated grip rotates around the skin contact throughout the switch");
     auto viewBasis = [&](Mount mount) {
         return glm::mat3(heldFrame(glm::mat4{1},hand,mount)*glm::inverse(native));
     };

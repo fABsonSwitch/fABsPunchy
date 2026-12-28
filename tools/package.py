@@ -1,4 +1,5 @@
 """Package the native Windows client from the xmake output."""
+import argparse
 from hashlib import sha256
 from io import BytesIO
 import json
@@ -11,7 +12,7 @@ NAME = "fABsPunchy"
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def package(root):
+def package(root, local_clips=None):
     source = root / "bin" / NAME
     dll = NAME + ".dll"
     files = {name: (source / name).read_bytes() for name in ("manifest.json", dll)}
@@ -32,6 +33,21 @@ def package(root):
         asset = f"resource_packs/Punchy/{path}"
         files[asset] = (root / asset).read_bytes()
         json.loads(files[asset])
+    if local_clips is not None:
+        folder = Path(local_clips)
+        index = (folder / "index.json").read_bytes()
+        data = (folder / "animations/player.animation.json").read_bytes()
+        meta = json.loads(index)
+        if (meta.get("schema") != 1 or meta.get("group") != "first"
+                or meta.get("animation_sha256") != sha256(data).hexdigest()):
+            raise ValueError("Inconsistent first-person animation export")
+        tracks = json.loads(data)["animations"]
+        for name in ("hand_out", "hand_in"):
+            key = "animation.fabs_punchy.first." + name
+            if key not in tracks or meta["clips"][key]["initial_speed"] != 2:
+                raise ValueError("Missing hotbar animation or incompatible timeline")
+        files["config/first/index.json"] = index
+        files["config/first/animations/player.animation.json"] = data
     archive = BytesIO()
     with ZipFile(archive, "w", compression=ZIP_DEFLATED) as out:
         for name, data in files.items():
@@ -41,6 +57,8 @@ def package(root):
                 check.read(f"{NAME}/{name}") != data for name, data in files.items()):
             raise ValueError("Invalid package")
     target = root / "build" / "dist" / f"{NAME}-{version}-client.zip"
+    if local_clips is not None:
+        target = root / "build" / "local" / target.name
     target.parent.mkdir(exist_ok=True, parents=True)
     target.write_bytes(archive.getvalue())
     digest = sha256(target.read_bytes()).hexdigest()
@@ -49,4 +67,6 @@ def package(root):
 
 
 if __name__ == "__main__":
-    print(package(ROOT))
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--local-clips", type=Path, help="Include a local first-person export in build/local only")
+    print(package(ROOT, parser.parse_args().local_clips))

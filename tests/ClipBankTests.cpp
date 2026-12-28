@@ -1,4 +1,6 @@
 #include "ClipBank.h"
+#include "Equip.h"
+#include "Transform.h"
 #include "ActionClips.h"
 #include "SupportCheck.h"
 #include <cstdio>
@@ -83,6 +85,31 @@ int main(int argc, char** argv) try {
     }
     std::puts("PASS 1 event-only entry, 296 timeline and 60 sound cues, hold/loop modes and hidden prop");
     checkActions(bank);
+    {
+        using namespace punchy;
+        auto const& out = bank.clips.at("hand_out");
+        auto const& in = bank.clips.at("hand_in");
+        if (out.speed != 2 || in.speed != 2 || out.length != .375f || in.length != 2)
+            throw std::runtime_error("Equip timeline changed");
+        auto palm = palmPosition(armModelFrame());
+        auto grip = glm::vec4(palm,1);
+        auto pose = [&](Clip const& clip, float time) {
+            return equipFrame(bank.sample(clip,time,false),palm);
+        };
+        auto end = pose(out,out.length).arm;
+        auto begin = pose(in,0).arm;
+        for (int i=0; i<4; ++i)
+            if (glm::length(end[i]-begin[i])>1.e-4f)
+                throw std::runtime_error("Hand jumps at stack replacement");
+        for (auto clip : {&out,&in}) {
+            for(int i=0; i<=2048; ++i) {
+                auto hand = pose(*clip,clip->length*i/2048.f);
+                if (!(glm::length((hand.item-hand.arm)*grip) < 1.e-5f))
+                    throw std::runtime_error("Lost palm contact");
+            }
+        }
+        std::puts("PASS 4098 equip poses, shared wrist boundary and 2x timeline");
+    }
     for (bool pick : {false, true}) {
         auto const& inspect = bank.clips.at(pick ? "new_inspect_pickaxe_right" : "new_inspect_right");
         if (inspect.tracks[LeftArm].rotation.empty()) throw std::runtime_error("Missing left-arm inspection track");
