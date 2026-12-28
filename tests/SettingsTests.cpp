@@ -4,6 +4,7 @@
 #include "../src/Settings.cpp"
 #include <cassert>
 #include <cstdio>
+#include <limits>
 #include <thread>
 
 namespace punchy::settings {
@@ -174,6 +175,30 @@ int check() {
     assert(read()->blocked("minecraft:stick") && read()->blocked("mod:token") && read()->itemBlacklist.size() == 2);
     setExclusions(nullptr, "bad:item:syntax");
     assert(read()->blocked("mod:token"));
+    text[0] = '\0';
+    getExclusions(nullptr, text, sizeof(text));
+    assert(std::string_view(text) == "stick");
+    setExclusions(nullptr, "  stick,\r\n mod:token\tmod:tools/blue-axe, minecraft:stick ");
+    assert(read()->itemBlacklist.size() == 3 && read()->blocked("mod:tools/blue-axe"));
+    assert(!read()->blocked("minecraft:stick_2") && !read()->blocked("mod:stick") && !read()->blocked("token"));
+    setExclusions(nullptr, " , \n\t ");
+    assert(read()->itemBlacklist.empty());
+    setExclusions(nullptr, "stick, mod:token");
+    setExclusions(nullptr, "minecraft:apple, Bad:#ID");
+    assert(read()->itemBlacklist.size() == 2 && !read()->blocked("minecraft:apple") && read()->blocked("mod:token"));
+    for (auto& setting : general) {
+        if (setting.field != &Config::enableMod) setToggle(&setting, 0);
+    }
+    for (auto& setting : movement) setToggle(&setting, 0);
+    setNumber(&sliders[0], 7.2);
+    setNumber(&sliders[1], -2.5);
+    setNumber(&sliders[2], -.4);
+    for (auto& slider : sliders) {
+        auto before = getNumber(&slider);
+        setNumber(&slider, std::numeric_limits<double>::quiet_NaN());
+        setNumber(&slider, std::numeric_limits<double>::infinity());
+        assert(getNumber(&slider) == before);
+    }
     auto retained = read();
     std::atomic<bool> go{false};
     std::thread reader([&] {
@@ -200,10 +225,53 @@ int check() {
     assert(start(dir) && !read()->enableMod && read()->disableArmPhysics && read()->blocked("mod:token"));
     assert(read()->autoPerspective);
     assert(read()->inspectKey == 'J' && !read()->inspectOldKey && read()->inspectReworkKey == 'U');
+    auto loaded = read();
+    assert(!loaded->showArms && !loaded->enableSway && !loaded->enableCustomWalk && !loaded->enableSprintArmSwing);
+    assert(!loaded->enableFallArmAnimation && !loaded->enableClimbAnimation);
+    assert(!loaded->enableSwimAnimation && !loaded->enableCrawlAnimation);
+    assert(loaded->animationSpeed == 7.2f && loaded->sprintArmSwingIntensity == -2.5f && loaded->sprintArmSwingSpeed == -.4f);
+    char ids[64]{};
+    getExclusions(nullptr, ids, sizeof(ids));
+    assert(std::string_view(ids) == "minecraft:stick, mod:token");
+    setExclusions(nullptr, "minecraft:*_axe, !Minecraft:iron_axe, !mod:, tool?:s*");
+    auto rules = read();
+    assert(rules->blockedHand("minecraft:iron_axe", "minecraft:stick"));
+    assert(!rules->blockedHand("minecraft:stick", "minecraft:iron_axe"));
+    assert(rules->blockedHand("minecraft:stick", "MOD:token"));
+    assert(rules->blocked("tools:stick") && !rules->blocked("tool:stick"));
+    assert(!rules->blocked("minecraft:iron_pickaxe"));
+    assert(matchesItemPattern("  M?D  ", "mod:blade") && !matchesItemPattern("*", "Minecraft:AIR"));
+    assert(!matchesItemPattern("*", "") && !matchesItemPattern("stick", "minecraft:stick"));
+    onSave(nullptr);
+    assert(stop() && start(dir));
+    assert(read()->blockedHand("minecraft:stick", "mod:blade"));
+    getExclusions(nullptr, ids, sizeof(ids));
+    assert(std::string_view(ids) == "minecraft:*_axe, !Minecraft:iron_axe, !mod:, tool?:s*");
+    setExclusions(nullptr, "mod:");
+    assert(read()->blocked("mod:blade") && !read()->blockedHand("minecraft:stick", "mod:blade"));
     onReset(nullptr);
     assert(!read()->autoPerspective);
     assert(read()->enableMod && read()->itemBlacklist.empty() && read()->inspectKey == 'I');
     assert(read()->inspectOldKey == 'J' && !read()->inspectReworkKey);
+    getExclusions(nullptr, ids, sizeof(ids));
+    assert(ids[0] == '\0');
+    assert(stop());
+    auto restored = Json::parse(std::ifstream(file));
+    assert(restored.at("futureOption") == "keep");
+    for (auto const& [id, value] : original.items()) assert(restored.at(id) == value);
+    // Adding minecraft: to every entry would overflow the menu after a reload.
+    std::string compact;
+    for (int i = 0; i < 300; ++i) compact += "tool_" + std::to_string(i) + ",";
+    assert(start(dir));
+    setExclusions(nullptr, compact.c_str());
+    assert(read()->itemBlacklist.size() == 300 && stop());
+    assert(start(dir));
+    char reopened[textLimit]{};
+    getExclusions(nullptr, reopened, textLimit);
+    assert(parseIds(reopened) == parseIds(compact) && read()->itemBlacklist == parseIds(compact));
+    setExclusions(nullptr, std::string(textLimit, 'x').c_str());
+    assert(read()->itemBlacklist.size() == 300);
+    onReset(nullptr);
     assert(stop());
     failSaveRegistration = true;
     assert(!start(dir) && !registered && stop());

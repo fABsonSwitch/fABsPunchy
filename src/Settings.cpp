@@ -1,4 +1,5 @@
 #include "Settings.h"
+#include "ItemPattern.h"
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -18,8 +19,19 @@
 #include <stdexcept>
 
 namespace punchy::settings {
+Config::Scope Config::exclusion(std::string_view id) const noexcept {
+    for (auto const& rule : itemBlacklist) {
+        if (!matchesItemPattern(rule, id)) continue;
+        auto both = blacklistApplyDualHanded.find(rule);
+        return both != blacklistApplyDualHanded.end() && both->second ? Scope::Both : Scope::Hand;
+    }
+    return Scope::None;
+}
 bool Config::blocked(std::string_view id) const noexcept {
-    return !id.empty() && std::binary_search(itemBlacklist.begin(), itemBlacklist.end(), id);
+    return exclusion(id) != Scope::None;
+}
+bool Config::blockedHand(std::string_view id, std::string_view other) const noexcept {
+    return blocked(id) || exclusion(other) == Scope::Both;
 }
 
 namespace {
@@ -63,7 +75,7 @@ struct Slider {
     double low, high;
 };
 Slider sliders[]{
-    {"animationSpeed", "Animation speed", "5.5 is the normal pace.", &Config::animationSpeed, .1, 11.},
+    {"animationSpeed", "Animation speed", "5.5 is normal. Changes visual speed only, leaving gameplay timing unchanged.", &Config::animationSpeed, .1, 11.},
     {"sprintArmSwingIntensity", "Sprint swing intensity", "Negative values reverse the swing.",
      &Config::sprintArmSwingIntensity, -4., 4.},
     {"sprintArmSwingSpeed", "Sprint swing speed", "Zero is the normal pace.",
@@ -106,8 +118,9 @@ Binding binds[]{
 constexpr int bindingVersion = 3;
 
 constexpr uint32_t textLimit = 4096;
-std::vector<std::string> parseIds(std::string_view text) {
+std::vector<std::string> parseIds(std::string_view text, Config::Dual* dual = nullptr) {
     std::vector<std::string> ids;
+    if (dual) dual->clear();
     constexpr std::string_view separators = ", \t\n\r";
     while (!text.empty()) {
         auto first = text.find_first_not_of(separators);
@@ -115,25 +128,39 @@ std::vector<std::string> parseIds(std::string_view text) {
         text.remove_prefix(first);
         auto next = text.find_first_of(separators);
         std::string id(text.substr(0, next));
-        if (id.find(':') == id.npos) id.insert(0, "minecraft:");
+        bool both = id.starts_with('!');
+        if (both) id.erase(0, 1);
+        if (id.empty()) throw std::invalid_argument("Missing item pattern.");
+        if (id.find(':') == id.npos && id.find_first_of("*?") == id.npos) id.insert(0, "minecraft:");
         auto colon = id.find(':');
-        if (!colon || colon + 1 == id.size() || colon != id.rfind(':') ||
-            id.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_:./-") != id.npos)
-            throw std::invalid_argument("Use lowercase item IDs such as minecraft:map.");
-        ids.push_back(std::move(id));
+        if (!colon || colon != id.rfind(':') ||
+            id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_:./-*?") != id.npos)
+            throw std::invalid_argument("Invalid item pattern.");
+        if (std::find(ids.begin(), ids.end(), id) == ids.end()) {
+            if (dual && both) dual->emplace(id, true);
+            ids.push_back(std::move(id));
+        }
         if (next == text.npos) break;
         text.remove_prefix(next);
     }
-    std::sort(ids.begin(), ids.end());
-    ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
     return ids;
 }
-std::string asText(std::vector<std::string> const& ids) {
+std::string asText(Config const& c, bool compact = false) {
     std::string text;
-    for (auto const& id : ids) {
-        if (!text.empty()) text += ", ";
+    for (auto const& rule : c.itemBlacklist) {
+        if (!text.empty()) text += compact ? "," : ", ";
+        auto both = c.blacklistApplyDualHanded.find(rule);
+        if (both != c.blacklistApplyDualHanded.end() && both->second) text += '!';
+        std::string_view id = rule;
+        // In Java JSON a bare name specifies a namespace. In the menu
+        // preserve the original shortcut for vanilla item names.
+        bool bare = id.find(':') == id.npos;
+        if (compact && id.starts_with("minecraft:") && id.size() > 10 && id.find_first_of("*?") == id.npos)
+            id.remove_prefix(10);
         text += id;
+        if (bare && id.find_first_of("*?") == id.npos) text += ':';
     }
+    if (!compact && text.size() >= textLimit) return asText(c, true);
     return text;
 }
 
@@ -157,8 +184,8 @@ Config decode(Json const& data) {
     // Hand-edited files may duplicate a key. Keep its first assignment.
     if (c.inspectKey == c.inspectOldKey) c.inspectOldKey = 0;
     if (c.inspectReworkKey == c.inspectKey || c.inspectReworkKey == c.inspectOldKey) c.inspectReworkKey = 0;
-    if (data.contains("itemBlacklist"))
-        c.itemBlacklist = parseIds(asText(data.at("itemBlacklist").get<std::vector<std::string>>()));
+    if (data.contains("itemBlacklist")) data.at("itemBlacklist").get_to(c.itemBlacklist);
+    if (data.contains("blacklistApplyDualHanded")) data.at("blacklistApplyDualHanded").get_to(c.blacklistApplyDualHanded);
     return c;
 }
 void encode(Json& data, Config const& c) {
@@ -170,6 +197,7 @@ void encode(Json& data, Config const& c) {
         data["inspectionBindingsVersion"] = bindingVersion;
     data["autoPerspective"] = c.autoPerspective;
     data["itemBlacklist"] = c.itemBlacklist;
+    data["blacklistApplyDualHanded"] = c.blacklistApplyDualHanded;
 }
 
 // Only menu changes and file I/O use this mutex. The render and swing
@@ -248,8 +276,9 @@ void getItems(void*, char* out, uint32_t capacity) {
 void setItems(void*, Text value) {
     if (!value || std::string_view(value).size() >= textLimit) return;
     edit([&](Config& c) {
+        if (draft.size() >= textLimit) throw std::invalid_argument("Edit the full list in punchy_config.json.");
+        c.itemBlacklist = parseIds(value, &c.blacklistApplyDualHanded);
         draft = value;
-        c.itemBlacklist = parseIds(draft);
     });
 }
 void reset(void*) { edit([](Config& c) { c = {}; draft.clear(); }); }
@@ -305,7 +334,7 @@ bool configure(Api const& api) {
         !api.addEnum(mod, "autoPerspective", "Combat camera",
                      "With a compatible Epic Fight client, switch to rear view for combat and return afterward.",
                      "Keep current view\0Third person in combat\0", getCamera, setCamera, nullptr) ||
-        !api.addString(mod, "itemBlacklist", "Excluded items", "Use comma-separated IDs such as minecraft:map, minecraft:stick.",
+        !api.addString(mod, "itemBlacklist", "Excluded items", "First match wins. Try minecraft:*_axe, mod: or !minecraft:stick for both hands.",
                        textLimit, getItems, setItems, nullptr) ||
         !api.addButton(mod, "reset", "Restore defaults", "Reset motion, exclusions and all inspection keys.", reset, nullptr) ||
         !api.addCategory(mod, "movement", "Movement") || !switches(movement) ||
@@ -332,7 +361,7 @@ bool load(std::filesystem::path const& dir) {
         dirty = !document.contains("inspectionBindingsVersion") || document.at("inspectionBindingsVersion") < bindingVersion;
         for (auto const& b : binds)
             if (!document.contains(b.id) || document.at(b.id) != c.*b.field) dirty = true;
-        draft = asText(c.itemBlacklist);
+        draft = asText(c);
         snapshot.store(std::make_shared<Config const>(std::move(c)));
     } else dirty = true;
     writable = true;

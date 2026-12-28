@@ -41,6 +41,13 @@ struct PlayerSlot : HandState {
     Vec2 angles{};
     float yaw{}, pitch{};
     int angleTick{-1};
+    float animationSpeed{};
+    void syncSpeed(float speed) {
+        if (animationSpeed == speed) return;
+        animationSpeed = speed;
+        inspection.cancel();
+        swing = {};
+    }
 };
 std::array<PlayerSlot, 4> slots{};
 std::array<InspectProp, 4> props{};
@@ -72,7 +79,7 @@ extern "C" __declspec(dllexport) int Punchy_AutoPerspectiveV1() noexcept {
 extern "C" __declspec(dllexport) int Punchy_AcceptsViewV1(char const* main, char const* off) noexcept {
     if (!enabled || !main || !off) return 0;
     auto cfg = settings::read();
-    return cfg->enableMod && !cfg->blocked(main) && !cfg->blocked(off) && gripFor(main) != Grip::Reserved && gripFor(off) != Grip::Reserved;
+    return cfg->enableMod && !cfg->blockedHand(main, off) && gripFor(main) != Grip::Reserved && gripFor(off) != Grip::Reserved;
 }
 
 Selection selection(LocalPlayer const& player, ItemStack const& item) {
@@ -97,14 +104,15 @@ LL_TYPE_INSTANCE_HOOK(ObserveSwing, ll::memory::HookPriority::Normal, LocalPlaye
     bool const accepted = origin(source, hand);
     if (accepted && enabled && hand == HandSlot::Mainhand && hasRuntimeID()) {
         auto cfg = settings::read();
-        if (!cfg->enableMod || cfg->blocked(getCarriedItem().getTypeName()) ||
-            cfg->blocked(getOffhandSlot().getTypeName())) return accepted;
+        if (!cfg->enableMod || cfg->blockedHand(getCarriedItem().getTypeName(),
+                                                getOffhandSlot().getTypeName())) return accepted;
         auto slot = static_cast<unsigned>(getClientSubId());
         if (slot < slots.size()) {
             auto key = selection(*this, getCarriedItem());
             Swing event{key.actor, mTickCount, actionFor(source)};
             auto view = viewFor(slot, key.actor, event.tick);
             std::lock_guard lock(swingMutex);
+            slots[slot].syncSpeed(cfg->animationSpeed);
             slots[slot].inspection.cancel();
             if (slots[slot].enter(view.owner, key, event.tick)) slots[slot].accept(event);
         }
@@ -231,8 +239,15 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     auto const& main = hands[HandSlot::Mainhand];
     auto const& other = *hands[HandSlot::Offhand].mItem;
     auto const& item = *main.mItem;
-    if ((!item.isNull() && cfg->blocked(item.getTypeName())) ||
-        (!other.isNull() && cfg->blocked(other.getTypeName()))) { clear(); return draw(); }
+    using Scope = settings::Config::Scope;
+    auto rule = item.isNull() ? Scope::None : cfg->exclusion(item.getTypeName());
+    auto offRule = other.isNull() ? Scope::None : cfg->exclusion(other.getTypeName());
+    bool blockMain = rule != Scope::None;
+    bool blockOff = offRule != Scope::None;
+    if (rule == Scope::Both || offRule == Scope::Both || (blockMain && (blockOff || other.isNull()))) {
+        clear();
+        return draw();
+    }
     auto key = selection(*actor, item);
     int tick = actor->mTickCount;
     auto view = viewFor(slot, key.actor, tick);
@@ -252,8 +267,10 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         if (state.selected.actor != key.actor || state.selected.dimension != key.dimension || tick < state.lastTick)
             state = {};
         animate = state.enter(view.owner, key, tick);
+        state.syncSpeed(cfg->animationSpeed);
         inspect = state.inspection.update(view.owner, key, other.isNull() ? -1 : int(other.getId()), tick,
-            grip, secondary, down(cfg->inspectKey, 1), down(cfg->inspectOldKey, 2),
+            blockMain ? Grip::Fist : grip, blockOff ? Grip::Fist : secondary,
+            down(cfg->inspectKey, 1), down(cfg->inspectOldKey, 2),
             !remaining && focused && !actor->mAttackAnim && !actor->mOAttackAnim, down(cfg->inspectReworkKey, 4),
             grip == Grip::General ? item.getTypeName() : "",
             secondary == Grip::General ? other.getTypeName() : "");
@@ -267,7 +284,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         }
         input.yawDelta = state.yaw;
         input.pitchDelta = state.pitch;
-        if (remaining > 0) slots[slot].swing = {};
+        if (remaining > 0 || blockMain) state.swing = {};
         swing = slots[slot].swing;
     }
     if (!animate) return draw();
@@ -276,7 +293,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     input.vertical = delta.y;
     input.swimming = actor->isSwimming();
     input.crawling = actor->isCrawling() && !input.swimming;
-    input.climbing = cfg->enableClimbAnimation && !input.swimming && actor->onClimbableBlock();
+    input.climbing = !input.swimming && actor->onClimbableBlock();
     input.falling = delta.y < -.08f && !actor->isOnGround();
     Frame frame{
         tick, ctx.mFrameAlpha, std::hypot(delta.x, delta.z), actor->isSprinting(),
@@ -286,6 +303,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     Pose motion{}, offMotion{};
     float brace{};
     if (remaining > 0) {
+        if (blockMain) return draw();
         auto const& held = actor->getCarriedItem();
         if (item.isNull() || !item.mItem || held.isNull() || item.getId() != held.getId()) return draw();
         using Animation = SharedTypes::Legacy::UseAnimation;
@@ -296,8 +314,8 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         motion = sampleUse(use, item.mItem->getMaxUseDuration(&item), remaining, frame.partial,
                            motion_detail::tuning(*cfg, false).rate);
     } else {
-        motion = sampleHand(frame, swing, key.actor, *cfg, input, inspect, false, false);
-        if (!other.isNull() || (inspect.actor && cfg->showArms)) {
+        if (!blockMain) motion = sampleHand(frame, swing, key.actor, *cfg, input, inspect, false, false);
+        if (!blockOff && (!other.isNull() || (inspect.actor && cfg->showArms))) {
             auto const& off = hands[HandSlot::Offhand];
             Frame support = frame;
             support.grip = secondary;
@@ -312,7 +330,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             }
         }
     }
-    Pass pass{actor, *screen.camera.worldMatrixStack, motion, item.isNull() ? -1 : int(item.getId()), cfg->showArms && !item.isNull(), offMotion, brace,
+    Pass pass{actor, *screen.camera.worldMatrixStack, motion, item.isNull() ? -1 : int(item.getId()), !blockMain && cfg->showArms && !item.isNull(), offMotion, brace,
         {{}, brace > 0 ? supportOffset(motion, brace) : glm::vec3{0.f}},
         grip == Grip::Blade || grip == Grip::Pick || grip == Grip::Hammer || grip == Grip::Shovel};
     // Only after the owning provider has released both hands. Inspections
@@ -347,7 +365,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         }
     }
     if (!remaining && !inspect.actor && other.isNull() && swing.actor == key.actor &&
-        (item.isNull() || pass.show) && (swing.action == Action::Mine || grip == Grip::Fist)) {
+        (swing.action == Action::Mine || grip == Grip::Fist)) {
         if (auto bank = library.load()) {
             auto action = clips::actionPose(*bank, frame, swing, key.actor,
                 item.isNull() ? std::string_view{} : std::string_view(item.getTypeName()),

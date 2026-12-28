@@ -157,7 +157,7 @@ inline Pose traverse(Frame const& f, MotionInput const& input, MotionTuning cons
         return {-.042f - .018f * lift, -.060f + .042f * lift, -.082f - .079f * forward,
                 -12.f + 7.f * forward, 3.f * lift, -13.f + 4.f * forward};
     }
-    if (input.falling && cfg.enableFallArmAnimation) {
+    if (input.falling && !input.climbing && !input.swimming && !input.crawling && cfg.enableFallArmAnimation) {
         float fall = smooth((-input.vertical - .06f) / .52f);
         float drift = std::sin(cycle(1.5)) * fall;
         return {.045f * fall, .113f * fall + .012f * drift, .031f * fall,

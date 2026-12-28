@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -25,7 +26,12 @@ struct Config {
     // Windows virtual keys. Leave the reworked sword action unbound to avoid G conflicts.
     int inspectKey{'I'}, inspectOldKey{'J'}, inspectReworkKey{};
     std::vector<std::string> itemBlacklist;
+    using Dual = std::map<std::string, bool, std::less<>>;
+    Dual blacklistApplyDualHanded;
+    enum class Scope { None, Hand, Both };
+    Scope exclusion(std::string_view id) const noexcept;
     bool blocked(std::string_view id) const noexcept;
+    bool blockedHand(std::string_view id, std::string_view other) const noexcept;
 };
 
 // Keep a single immutable snapshot for all decisions in a render pass.

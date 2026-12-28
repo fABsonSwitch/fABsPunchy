@@ -12,6 +12,8 @@ Press **I** to inspect a sword or **J** for the classic inspection. A third, lon
 
 You can remap all three actions or set any of them to **Unbound**. The same menu lets you adjust motion, hide the extra arms and exclude specific items.
 
+In **Excluded items**, separate entries with commas. Use `minecraft:*_shovel` for all vanilla shovels or `example:` for every item from that namespace. A match leaves that hand alone. Prefix an entry with `!` to leave both hands alone when it matches, as in `!example:staff`. Put specific exceptions first because the first match wins.
+
 ## Playing with Epic Fight
 
 Install the two clients separately. Epic Fight 1.0.2 adds the handoff for locally hosted worlds. Punchy! handles supported items at rest. Epic Fight takes over for attacks, weapon trails, guards and special stances. With Epic Fight 1.0.1 installed, Punchy! pauses to prevent overlapping animations.

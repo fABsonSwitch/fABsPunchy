@@ -228,6 +228,9 @@ int main() {
     verify({.1f, 0.f, 0.f, false, true}, &settings::Config::enableClimbAnimation);
     verify({0.f, 0.f, 0.f, false, false, true}, &settings::Config::enableSwimAnimation);
     verify({0.f, 0.f, 0.f, false, false, false, true}, &settings::Config::enableCrawlAnimation);
+    verify({-.4f, 0.f, 0.f, true, true}, &settings::Config::enableClimbAnimation);
+    verify({-.4f, 0.f, 0.f, true, false, true}, &settings::Config::enableSwimAnimation);
+    verify({-.4f, 0.f, 0.f, true, false, false, true}, &settings::Config::enableCrawlAnimation);
     frame.sway = false;
     check(pose() == Pose{}, "Moves suppresses traversal sway");
     frame.swing = frame.previousSwing = .4f;
