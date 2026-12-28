@@ -71,6 +71,7 @@ struct PlayerSlot : HandState {
     Mining mining{};
     MiningInput miningInput{};
     StrikePlayback strike{};
+    StrikeRecharge recharge{};
     bool attackEvent{}, critical{};
     std::chrono::steady_clock::time_point lastFrame{};
     bool slime{};
@@ -156,15 +157,12 @@ LL_TYPE_INSTANCE_HOOK(ObserveSwing, ll::memory::HookPriority::Normal, LocalPlaye
             Swing event{key.actor, mTickCount, actionFor(source)};
             auto view = viewFor(slot, key.actor, event.tick);
             bool attack = source == ActorSwingSource::Attack && !getCarriedItem().isNull();
-            bool critical = false;
+            StrikeSelection::Conditions conditions{};
             if (attack && !isOnGround() && getFallDistance() > 0) {
-                // Bedrock gives us an accepted attack, without a Java recharge
-                // value. This selects the visual clip only and never changes damage.
                 auto lava = Actor::isInLiquid(SharedTypes::v1_26_20::MaterialType::Lava,
                                               getDimensionBlockSource(),getAABB(),{});
-                critical = StrikeSelection::isCritical(getCarriedItem().getTypeName(),
-                    {1.f,getFallDistance(),false,isInWater(),lava,onClimbableBlock(),
-                     getVehicle()!=nullptr,isSprinting(),getEffect(15u)!=nullptr,isGliding()});
+                conditions = {0.f,getFallDistance(),false,isInWater(),lava,onClimbableBlock(),
+                              getVehicle()!=nullptr,isSprinting(),getEffect(15u)!=nullptr,isGliding()};
             }
             std::lock_guard lock(swingMutex);
             slots[slot].syncSpeed(cfg->animationSpeed);
@@ -172,7 +170,8 @@ LL_TYPE_INSTANCE_HOOK(ObserveSwing, ll::memory::HookPriority::Normal, LocalPlaye
             if (slots[slot].enter(view.owner, key, event.tick)) {
                 slots[slot].accept(event);
                 slots[slot].attackEvent = attack;
-                slots[slot].critical = critical;
+                slots[slot].critical = attack && slots[slot].recharge.accept(
+                    key,getCarriedItem().getTypeName(),event.tick,conditions);
             }
         }
     }
@@ -530,14 +529,14 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
                 state.mining = {};
                 if (events.strike >= 0) {
                     strikeTick = events.strike;
-                    strikeCritical = false;
+                    StrikeSelection::Conditions conditions{};
                     if (!grounded && fall > 0) {
                         bool lava = Actor::isInLiquid(SharedTypes::v1_26_20::MaterialType::Lava,
                                                       actor->getDimensionBlockSource(),actor->getAABB(),{});
-                        strikeCritical = StrikeSelection::isCritical(id,
-                            {1.f,fall,false,actor->isInWater(),lava,actor->onClimbableBlock(),
-                             riding,sprint,actor->getEffect(15u)!=nullptr,actor->isGliding()});
+                        conditions = {0.f,fall,false,actor->isInWater(),lava,actor->onClimbableBlock(),
+                                      riding,sprint,actor->getEffect(15u)!=nullptr,actor->isGliding()};
                     }
+                    strikeCritical = state.recharge.accept(key,id,strikeTick,conditions);
                 }
             } else {
                 bool cube = !item.isNull() && item.mBlock && item.mBlock->mDirectData->mIsFullBlock;
@@ -552,11 +551,12 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         }
         if (((attacking && !digging) || swordMining) && animate && !blockMain && !remaining && !inspect.actor &&
             !mine.active && cfg->showArms && !item.isNull() && item.mItem &&
-            grip != Grip::Reserved && secondary != Grip::Reserved &&
-            item.getTypeName().starts_with("minecraft:")) {
+            secondary != Grip::Reserved && strikeItem(item.getTypeName()) &&
+            key == selection(*actor,actor->getCarriedItem())) {
             bool cube = item.mBlock && item.mBlock->mDirectData->mIsFullBlock;
             hit = state.strike.update(bankForEquip.get(),key,item.getTypeName(),tick,ctx.mFrameAlpha,
                 motion_detail::tuning(*cfg,false).rate,{strikeTick,strikeCritical,cube,false,grounded});
+            if (hit.active && grip == Grip::Reserved) grip = Grip::General;
         } else state.strike.cancel();
         if (out && in) {
             auto const& selected = actor->getCarriedItem();

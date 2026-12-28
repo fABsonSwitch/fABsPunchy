@@ -102,6 +102,53 @@ void motion(clips::Bank const& bank) {
     check(!step(156,0).active,"full grip turn returns to neutral");
 }
 
+void switchingAndRecharge(clips::Bank const& bank) {
+    StrikePlayback s;
+    constexpr Selection other{42,0,2,43};
+    s.update(&bank,player,sword,100,0,1,{100});
+    auto stale = [&](int t) { return s.update(&bank,other,"minecraft:trident",t,0,1,{107}); };
+    check(!stale(110).active && !stale(110).active && !stale(111).active,
+          "an unseen old trigger stays suppressed after a slot switch");
+    check(s.update(&bank,other,"minecraft:trident",112,0,1,{112}).active,
+          "the new slot still accepts a fresh strike");
+    struct Mapping { Name id,clip; };
+    for (auto const& m : {Mapping{"minecraft:trident","attack_3"},Mapping{"minecraft:iron_spear","attack_spear_v2"},
+                          Mapping{"minecraft:fishing_rod","attack_1"},Mapping{"minecraft:shield","new_punch_attack"}}) {
+        StrikePlayback test;
+        check(gripFor(m.id)==Grip::Reserved && strikeItem(m.id) &&
+              test.update(&bank,player,m.id,1,0,1,{1}).name==m.clip,m.id.data());
+    }
+    for (Name id : {"minecraft:bow","minecraft:crossbow","minecraft:spyglass","minecraft:map",
+                    "minecraft:empty_map","minecraft:filled_map","epicfight:iron_spear","mod:trident"})
+        check(!strikeItem(id),id.data());
+    StrikeRecharge energy;
+    auto swing = [&](Selection key, Name id, int tick, float fall=1.f) {
+        return energy.accept(key,id,tick,{0.f,fall});
+    };
+    check(!swing(player,sword,100,0) && !swing(player,sword,106) && !swing(player,sword,106) &&
+          !swing(player,sword,116) && swing(player,sword,127),
+          "grounded reset, early falling swings, repeated frame and sword recharge");
+    check(!swing(other,sword,128) && swing({42,1,2,43},sword,129) && swing(player,sword,12),
+          "slot changes keep recharge, new dimensions and rewind reset it");
+    check(!swing(player,"minecraft:mace",13,1.5f) && swing(player,"minecraft:mace",14,1.501f),
+          "mace smash bypasses recharge strictly above 1.5");
+    check(!swing(player,"minecraft:iron_pickaxe",27) && swing(player,"minecraft:iron_pickaxe",41),
+          "pickaxe recharge boundary");
+    check(!swing(player,"minecraft:iron_axe",59) && swing(player,"minecraft:iron_axe",78),
+          "iron axe recharge boundary");
+    check(!swing(player,"minecraft:diamond_shovel",94) && swing(player,"minecraft:diamond_shovel",111),
+          "shovel recharge boundary");
+    check(!swing(player,"minecraft:diamond_hoe",114) && swing(player,"minecraft:diamond_hoe",118),
+          "diamond hoe recharge boundary");
+    s = {};
+    energy = {};
+    auto play = [&](int tick) {
+        return s.update(&bank,player,sword,tick,0,1,{tick,swing(player,sword,tick),false,false,false});
+    };
+    check(play(0).critical && !play(6).critical && !play(12).critical && play(24).critical,
+          "repeated falls animate normal hits until charged again");
+}
+
 void recovery(clips::Bank& bank) {
     StrikePlayback state;
     auto step = [&](int tick,float partial,int trigger=-1) {
@@ -144,5 +191,6 @@ int main(int argc,char** argv) {
     auto bank = punchy::clips::Bank::read(argv[1]);
     samples(bank);
     motion(bank);
+    switchingAndRecharge(bank);
     recovery(bank);
 }

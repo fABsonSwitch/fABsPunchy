@@ -4,6 +4,51 @@
 #include "Traversal.h"
 
 namespace punchy {
+// Only explicit Java attack mappings may borrow a reserved native grip.
+// This is evaluated after use, offhand ownership and blacklist checks.
+inline constexpr bool strikeItem(std::string_view id) {
+    return id.starts_with("minecraft:") &&
+           (gripFor(id) != Grip::Reserved || id == "minecraft:trident" ||
+            id == "minecraft:fishing_rod" || id == "minecraft:shield" || id.ends_with("_spear"));
+}
+
+// Bedrock does not expose Java attack-strength attributes. Estimate stock
+// recharge per player and per accepted attack, independent of visual playback.
+class StrikeRecharge {
+    Selection owner{};
+    int previous{-1};
+    float sampled{1};
+    static constexpr float rate(std::string_view id) {
+        if (id == "minecraft:mace") return .6f;
+        if (id.ends_with("_sword")) return 1.6f;
+        if (id.ends_with("_pickaxe")) return 1.2f;
+        if (id.ends_with("_shovel")) return 1.f;
+        if (id.ends_with("_axe")) {
+            if (id == "minecraft:iron_axe") return .9f;
+            if (id == "minecraft:stone_axe" || id == "minecraft:wooden_axe" ||
+                id == "minecraft:copper_axe") return .8f;
+            return 1.f;
+        }
+        if (id.ends_with("_hoe")) {
+            if (id == "minecraft:wooden_hoe" || id == "minecraft:golden_hoe") return 1.f;
+            if (id == "minecraft:stone_hoe" || id == "minecraft:copper_hoe") return 2.f;
+            if (id == "minecraft:iron_hoe") return 3.f;
+        }
+        return 4.f;
+    }
+public:
+    bool accept(Selection key, std::string_view id, int tick, StrikeSelection::Conditions conditions) {
+        if (previous < 0 || tick < previous || key.actor != owner.actor || key.dimension != owner.dimension)
+            sampled = 1.f;
+        else if (tick != previous || key != owner)
+            sampled = std::min(1.f,(float(tick-previous)+1.f)*rate(id)/20.f);
+        previous = tick;
+        owner = key;
+        conditions.attackStrength = sampled;
+        return StrikeSelection::isCritical(id,conditions);
+    }
+};
+
 // Visual playback for the supplied first-person attacks. Each track is
 // sampled in its own bind space before the item inherits shoulder travel.
 class StrikePlayback {
@@ -23,7 +68,7 @@ class StrikePlayback {
     } action{};
     StrikeSelection selector{};
     Selection owner{};
-    int last{-1};
+    int last{-1}, acceptFrom{-1};
 
     static Bone sample(clips::Channels const& track, float time, bool grip) {
         auto p = curve::sampleValidated(track.position,time,glm::vec3{0});
@@ -91,8 +136,10 @@ public:
         if (owner.actor != key.actor || owner.dimension != key.dimension || tick < last) *this = {};
         if (key != owner || (!action.name.empty() && input.left != action.left)) {
             cancel();
-            if (last >= 0 && input.triggerTick < tick) input.triggerTick = -1;
+            if (last >= 0) acceptFrom = tick;
         }
+        // The renderer can repeat an unseen stale snapshot for many frames.
+        if (input.triggerTick < acceptFrom) input.triggerTick = -1;
         owner = key;
         last = tick;
         clips::Clip const* current{};
