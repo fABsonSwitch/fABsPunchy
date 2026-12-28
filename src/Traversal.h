@@ -82,6 +82,22 @@ struct Traversal {
         return left ? other : right;
     }
 
+    // PunchyArmRenderer adds the active tool profile's pivot to its
+    // default grip. Move the rotation centre, keeping the clip's translation
+    // and the static first-person item transform intact.
+    static glm::mat4 toolGrip(clips::Hand const& pose, std::string_view id) {
+        glm::vec3 offset;
+        if (id.starts_with("minecraft:") && id.ends_with("_sword"))
+            offset = {0.f,.03891051f,.019455194f};
+        else if (id.starts_with("minecraft:") && id.ends_with("_shovel"))
+            offset = {.03f,.05f,-.02f};
+        else return pose.item;
+        auto delta = gripFrame(false) * glm::vec4(offset * 16.f,0.f);
+        auto item = pose.item;
+        item[3] += pose.arm * delta - pose.item * delta;
+        return item;
+    }
+
     // Legacy traversal keys are in the local axes of the bound shoulder.
     // The held model receives the inverse of the grip rotation.
     static clips::Hand at(clips::Clip const& clip,float t,bool left) {

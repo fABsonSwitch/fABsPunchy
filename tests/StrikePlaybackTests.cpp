@@ -65,6 +65,18 @@ void motion(clips::Bank const& bank) {
     grip = glm::rotate(grip,glm::radians(-68.4f),{1,0,0});
     check(close(hit.time,.25f) && same(hit.hand.arm*armFrame(),shoulder) &&
           same(hit.hand.item*Traversal::gripFrame(false),hit.hand.arm*grip),"independent per-bone attack_1 reference");
+    // Compare with direct conjugation about each profile's own pivot.
+    auto profiled = [&](Name id,glm::vec3 pivot) {
+        auto bind = glm::translate(Traversal::gripFrame(false),pivot*16.f);
+        auto animated = glm::translate(bind,{0.f,0.f,-1.95f});
+        animated = glm::rotate(animated,glm::radians(-68.4f),{1,0,0});
+        return same(Traversal::toolGrip(hit.hand,id),hit.hand.arm * animated * glm::inverse(bind))
+            && same(Traversal::toolGrip({},id),glm::mat4{1});
+    };
+    check(profiled(sword,{0,.03891051f,.019455194f}),"sword swing uses sword pivot and preserves rest");
+    check(profiled("minecraft:diamond_shovel",{.03f,.05f,-.02f}),"shovel grip keeps animated translation");
+    check(profiled("minecraft:diamond_hoe",{}) && profiled("other:test_sword",{}),
+          "hoe and external items keep original grip");
     step(103,0,103);
     auto outgoing = step(105,1);
     auto next = step(106,0);
