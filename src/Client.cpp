@@ -16,6 +16,7 @@
 #include "Crawl.h"
 #include "BarePunch.h"
 #include "Mining.h"
+#include "ItemBridge.h"
 #include "mc/world/phys/HitResult.h"
 #include "LookMotion.h"
 #include "InspectProp.h"
@@ -239,6 +240,10 @@ struct Pass {
     bool useArmFrame{};
     MatrixStack* view{};
     glm::mat4 cameraFrame{1};
+    items::Handle binding{};
+    uint64_t actor{};
+    uint32_t subclient{};
+    int32_t tick{};
 };
 thread_local Pass* current{};
 
@@ -306,6 +311,10 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     auto view = viewFor(slot, key.actor, tick);
     int remaining = actor->getItemUseDuration();
     auto grip = item.isNull() ? Grip::Fist : gripFor(item.getTypeName());
+    auto binding = !blockMain && !item.isNull() && cfg->showArms &&
+                   (view.owner == Owner::Standalone || view.owner == Owner::Build || view.owner == Owner::Idle)
+                       ? items::lookup(item.getTypeName()) : nullptr;
+    if (binding) grip = binding->grip;
     auto secondary = other.isNull() ? Grip::Fist : gripFor(other.getTypeName());
     auto down = [&](int key, unsigned bit) {
         return key && ((pressed & bit) || (focused && (GetAsyncKeyState(key) & 0x8000)));
@@ -461,7 +470,8 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         bool miningEvent = swing.actor == key.actor && swing.action == Action::Mine;
         bool canMine = animate && focused && !blockMain && !remaining && !inspect.actor &&
                        (item.isNull() || cfg->showArms) && grip != Grip::Reserved &&
-                       secondary != Grip::Reserved && (miningEvent || digging);
+                       secondary != Grip::Reserved && (miningEvent || digging ||
+                           (state.mining.playing() && !swing.actor));
         if (canMine) {
             bool held = digging || (GetAsyncKeyState(VK_LBUTTON) & 0x8000);
             bool tile = ctx.mClientInstance.getLatestHitResult().mType == HitResultType::Tile;
@@ -475,7 +485,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             auto const& selected = actor->getCarriedItem();
             bool allowed = animate && !blockMain && cfg->showArms && !remaining && !inspect.actor &&
                 !actor->mAttackAnim && !actor->mOAttackAnim && grip != Grip::Reserved &&
-                secondary != Grip::Reserved && !item.isNull() && item.getTypeName().starts_with("minecraft:");
+                secondary != Grip::Reserved && !item.isNull() && (binding || item.getTypeName().starts_with("minecraft:"));
             clipTime = state.equip.update(tick, ctx.mFrameAlpha, key.slot, key.item,
                 selected.isNull() ? -1 : int(selected.getId()), motion_detail::tuning(*cfg,false).rate,
                 allowed, out->speed, in->speed, out->length, in->length);
@@ -544,11 +554,15 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     Pass pass{actor, *screen.camera.worldMatrixStack, motion, item.isNull() ? -1 : int(item.getId()), !blockMain && cfg->showArms && !item.isNull(), offMotion, brace,
         {{}, brace > 0 ? supportOffset(motion, brace) : glm::vec3{0.f}},
         grip == Grip::Blade || grip == Grip::Pick || grip == Grip::Hammer || grip == Grip::Shovel};
-    if (pass.show && item.mItem && item.getTypeName().starts_with("minecraft:")) {
+    if (pass.show && item.mItem && (binding || item.getTypeName().starts_with("minecraft:"))) {
         pass.mount = grip == Grip::Blade ? Mount::Sword :
                     pass.sprite || item.mItem->isHandEquipped() ? Mount::Handle :
                     item.mBlock ? Mount::Block : Mount::Flat;
     }
+    pass.binding = std::move(binding);
+    pass.actor = key.actor;
+    pass.subclient = slot;
+    pass.tick = tick;
     // Only after the owning provider has released both hands. Inspections
     // stop immediately on a swing, slot change, item use or ownership change.
     if (inspect.actor && inspect.actor == key.actor && !inspect.offhand && other.isNull() &&
@@ -742,6 +756,14 @@ LL_TYPE_INSTANCE_HOOK(HeldItem, ll::memory::HookPriority::Normal, ItemInHandRend
             }
             struct Reset { ~Reset() { current->applied = false; } } reset;
             current->applied = true;
+            if (auto const& b = current->binding; b && b->id == item.getTypeName()) {
+                auto socket = glm::translate(motion,current->palm);
+                // A custom renderer may replace the normal draw. Leave the
+                // native frame intact if it declines or has already unloaded.
+                items::Draw pose(*b,current->subclient,current->actor,current->tick,
+                                 current->authored,socket,socket * b->transform);
+                return draw();
+            }
             return draw();
         }
         return drawWithMatrix(current->stack, motion, current->applied, draw);

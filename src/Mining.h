@@ -127,6 +127,7 @@ private:
     }
 
 public:
+    bool playing() const { return phase != None; }
     // Call with the live input snapshot through release. Pass a null bank
     // on interruption (item use, inspect, provider change or another action).
     Pose update(clips::Bank const* bank, Selection key, std::string_view id, int tick,

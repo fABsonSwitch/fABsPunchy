@@ -39,6 +39,10 @@ The client can load an optional first-person track library at startup. To test y
 
 With a free offhand, the client can use imported tracks for sword, pickaxe, goat horn and golden dandelion inspections, bare-hand punches and mining with supported tools. Other actions still use built-in motion or the game's original poses. The library keeps timing and sound cues for comparison. Importing a cue does not trigger it in game.
 
+## Custom 3D items
+
+The optional [item model API](docs/ItemModels.md) lets a separate client mod place its models on Punchy's animated main hand. The model mod supplies the geometry and draws it. No extra mod is required to use Punchy on its own.
+
 ## Development checks
 
 Run `tests/Run.ps1 -GlmInclude <include-directory>` in a Visual Studio x64 developer shell. The include directory must contain `glm/glm.hpp`. The tests cover motion sampling, nested draws and matrix restoration. Visual checks require the Bedrock client.

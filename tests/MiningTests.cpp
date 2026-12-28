@@ -71,6 +71,10 @@ int main(int argc,char** argv) {
         return m.update(&bank,player,pick,tick,alpha,rate,input);
     };
     check(!sample(99,{-1,true,false,true}).active,"aim without mining does nothing");
+    check(sample(100,{-1,true,true,true}).active && m.playing() &&
+          sample(107,{}).phase == Mining::End && m.playing() &&
+          !sample(150,{}).active && !m.playing(),"destruction without a swing event completes recovery");
+    m = {};
     sample(100,held);
     auto wind = sample(101,held);
     auto handoff = sample(104,held);
