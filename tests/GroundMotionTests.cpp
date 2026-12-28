@@ -1,4 +1,5 @@
 #include "GroundMotion.h"
+#include "AirMotion.h"
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
@@ -9,6 +10,39 @@ void verify(bool test, char const* name) {
     if (!test) std::exit(1);
 }
 int main() {
+    AirMotion jump;
+    jump.frame(.1f,false,false,true,.42f,0.f);
+    verify(!jump.retainStride() && std::abs(jump.velocity+1.30666667f)<1.e-6f &&
+           std::abs(jump.height+.04355556f)<1.e-6f, "jump impulse caps render dt at 1/30");
+    AirMotion bounce;
+    bounce.frame(.1f,false,false,false,.42f,0.f);
+    verify(bounce.velocity==.5f*jump.velocity,"uncommanded launch receives half impulse");
+    for (int n=0;n<30;++n) jump.frame(1.f/60,false,false,false,-.23f,.6f);
+    auto beforeLanding=jump.velocity;
+    jump.frame(1.f/60,true,false,false,0,0);
+    verify(jump.retainStride() && jump.velocity > beforeLanding+1.5f,"landing adds recovery impulse");
+    for(int n=0;n<180;++n) jump.frame(1.f/60,true,false,false,0,0);
+    verify(jump.height==0 && jump.velocity==0,"landing settles fully");
+    AirMotion skim;
+    skim.frame(.01f,false,false,false,-.01f,.01f);
+    skim.frame(.01f,true,false,false,0,0);
+    verify(skim.velocity==0,"single-frame ground jitter is silent");
+    AirMotion slime;
+    slime.frame(.01f,false,true,true,.42f,0);
+    verify(slime.velocity==0,"slime bounce does not trigger jump impulse");
+    slime.frame(.01f,false,false,false,-.25f,.5f);
+    slime.frame(.01f,true,true,false,0,0);
+    verify(std::abs(slime.velocity-(2.4f*.675f*.84f))<1.e-6f,"slime landing scales with drop height");
+    AirMotion ledge;
+    ledge.frame(.01f,false,false,false,-.25f,.5f);
+    verify(ledge.retainStride(),"short drop preserves walking");
+    ledge.frame(.01f,false,false,false,-.25f,3.f);
+    verify(!ledge.retainStride(),"three block drop freezes stride");
+    ledge.step(true,-1.f,3.f);
+    verify(ledge.now.blend==.3125f && std::abs(ledge.omega+1.68025f)<.00001f,
+           "fall orbit advances on simulation ticks");
+    ledge.step(false,-1.f,3.f);
+    verify(ledge.now.blend==.234375f,"fall orbit releases on ground");
     StrideDistance stride;
     verify(stride.sample(89,612.5f,-3507.3147f)==0.f &&
            std::abs(stride.sample(90,612.5f,-3507.1255f)-.1892f)<.0003f &&

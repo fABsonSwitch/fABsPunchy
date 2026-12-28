@@ -7,6 +7,10 @@
 #include "Settings.h"
 #include "Gesture.h"
 #include "GroundMotion.h"
+#include "AirMotion.h"
+#include <chrono>
+#include "mc/world/level/BlockSource.h"
+#include "mc/world/level/block/Block.h"
 #include "Equip.h"
 #include "LookMotion.h"
 #include "InspectProp.h"
@@ -45,6 +49,9 @@ struct PlayerSlot : HandState {
     LookMotion look{};
     GroundMotion gait{};
     StrideDistance stride{};
+    AirMotion air{};
+    std::chrono::steady_clock::time_point lastFrame{};
+    bool slime{};
     Equip equip{};
     int motionTick{-1};
     float animationSpeed{};
@@ -280,7 +287,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     input.crawling = actor->isCrawling() && !input.swimming;
     input.climbing = !input.swimming && actor->onClimbableBlock();
     bool grounded = actor->isOnGround();
-    input.falling = delta.y < -.08f && !grounded;
+    // AirMotion owns falling. Leave the procedural fallback disabled.
     auto const& position = actor->getPosition();
     float distance{};
     bool sprint = actor->isSprinting();
@@ -311,10 +318,29 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             grip == Grip::General ? item.getTypeName() : "",
             secondary == Grip::General ? other.getTypeName() : "");
         distance = state.stride.sample(tick,position.x,position.z);
+        using Clock = std::chrono::steady_clock;
+        auto now = Clock::now();
+        auto dt = std::chrono::duration<float>(now-state.lastFrame).count();
+        state.lastFrame = now;
+        auto movement = actor->getEntityContext().tryGetComponent<::MoveInputComponent>();
+        bool jump = movement && movement->mInputState->mFlagValues->test(unsigned(::MoveInputState::Flag::JumpDown));
+        float fall = actor->getFallDistance();
+        bool airAllowed = view.sway && animate && !riding && !actor->isGliding() &&
+                          !input.climbing && !input.crawling && !input.swimming && !actor->isImmersedInWater();
+        if (!airAllowed || state.motionTick < 0 || tick - state.motionTick > 4) state.air = {};
+        if (airAllowed) {
+            if (state.motionTick != tick && (!grounded || !state.air.grounded)) {
+                auto feet = actor->getFeetPos();
+                ::BlockPos below{int(std::floor(feet.x)),int(std::floor(feet.y))-1,int(std::floor(feet.z))};
+                auto const& id = actor->getDimensionBlockSource().getBlock(below).getTypeName();
+                state.slime = id == "minecraft:slime" || id == "minecraft:slime_block";
+            }
+            state.air.frame(dt,grounded,state.slime,jump,delta.y,fall);
+        }
         if (state.motionTick != tick) {
             auto const& rot = actor->getRotation();
             float side{}, forward{};
-            if (auto movement = actor->getEntityContext().tryGetComponent<::MoveInputComponent>()) {
+            if (movement) {
                 auto const& axes = *movement->mMove;
                 side = std::clamp(axes.x, -1.f, 1.f);
                 forward = std::clamp(axes.y, -1.f, 1.f);
@@ -335,15 +361,19 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             std::array<bool,2> lateral{tilt(item,grip),tilt(other,secondary)};
             for (int n=0; n<count; ++n) {
                 state.look.step(rot.y, rot.x, std::hypot(1.5f*side,1.6f*forward));
-                state.gait.step(side, forward, distance, sprint, grounded, allowed, tune, lateral);
+                state.gait.step(side, forward, distance, sprint, grounded || (airAllowed && state.air.retainStride()),
+                                allowed, tune, lateral);
+                state.air.step(airAllowed && !grounded && cfg->enableFallArmAnimation, delta.y, fall);
             }
             state.motionTick = tick;
         }
         if (view.sway && !riding && !remaining && animate) {
             auto pose = [&](bool off) {
                 auto p = state.look.sample(ctx.mFrameAlpha,cfg->enableSway,!cfg->disableArmPhysics,off);
-                if (grounded && !input.swimming && !input.crawling && !input.climbing)
-                    (off ? offTravel : travel) = state.gait.sample(ctx.mFrameAlpha,off);
+                if (airAllowed) {
+                    auto gait = state.gait.sample(ctx.mFrameAlpha,off);
+                    (off ? offTravel : travel) = state.air.travel(gait,ctx.mFrameAlpha,off);
+                }
                 return p;
             };
             if (!blockMain) right = pose(false);
