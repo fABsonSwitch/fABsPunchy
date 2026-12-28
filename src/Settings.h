@@ -12,6 +12,7 @@ struct Config {
     bool enableMod{true};
     bool autoPerspective{};
     bool showArms{true};
+    bool items3D{true};
     bool enableSway{true};
     bool disableArmPhysics{};
     bool enableCustomWalk{true};

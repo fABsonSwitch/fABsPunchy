@@ -311,7 +311,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     auto view = viewFor(slot, key.actor, tick);
     int remaining = actor->getItemUseDuration();
     auto grip = item.isNull() ? Grip::Fist : gripFor(item.getTypeName());
-    auto binding = !blockMain && !item.isNull() && cfg->showArms &&
+    auto binding = cfg->items3D && !blockMain && !item.isNull() && cfg->showArms &&
                    (view.owner == Owner::Standalone || view.owner == Owner::Build || view.owner == Owner::Idle)
                        ? items::lookup(item.getTypeName()) : nullptr;
     if (binding) grip = binding->grip;

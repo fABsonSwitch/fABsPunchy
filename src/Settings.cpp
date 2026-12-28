@@ -169,6 +169,7 @@ Config decode(Json const& data) {
     if (!data.is_object()) throw std::invalid_argument("Expected a JSON object.");
     Config c;
     c.autoPerspective = data.value("autoPerspective", false);
+    c.items3D = data.value("items3D", true);
     for (auto group : {std::span<Toggle>(general), std::span<Toggle>(movement)})
         for (auto const& t : group) c.*t.field = data.value(t.id, c.*t.field);
     for (auto const& s : sliders) c.*s.field = float(std::clamp(data.value(s.id, double(c.*s.field)), s.low, s.high));
@@ -198,6 +199,7 @@ void encode(Json& data, Config const& c) {
     if (!data.contains("inspectionBindingsVersion") || data.at("inspectionBindingsVersion") < bindingVersion)
         data["inspectionBindingsVersion"] = bindingVersion;
     data["autoPerspective"] = c.autoPerspective;
+    data["items3D"] = c.items3D;
     data["itemBlacklist"] = c.itemBlacklist;
     data["blacklistApplyDualHanded"] = c.blacklistApplyDualHanded;
 }
@@ -254,6 +256,10 @@ double getNumber(void* p) { return (*read()).*static_cast<Slider*>(p)->field; }
 void setNumber(void* p, double value) {
     auto& s = *static_cast<Slider*>(p);
     if (std::isfinite(value)) edit([&](Config& c) { c.*s.field = float(std::clamp(value, s.low, s.high)); });
+}
+double getModels(void*) { return read()->items3D ? 1. : 0.; }
+void setModels(void*, double value) {
+    if (std::isfinite(value)) edit([=](Config& c) { c.items3D = value >= .5; });
 }
 int64_t getCamera(void*) { return read()->autoPerspective ? 1 : 0; }
 void setCamera(void*, int64_t index) {
@@ -333,6 +339,8 @@ bool configure(Api const& api) {
         return api.addFloat(mod, s.id, s.label, s.tip, s.low, s.high, .1, "%.1f", getNumber, setNumber, &s);
     };
     if (!api.addCategory(mod, "general", "General") || !switches(general) || !slider(sliders[0]) ||
+        !api.addFloat(mod, "items3D", "3D Items", "0 = normal items, 1 = compatible 3D models. Hand motion stays on.",
+                      0., 1., 1., "%.0f", getModels, setModels, nullptr) ||
         !api.addEnum(mod, "autoPerspective", "Combat camera",
                      "With a compatible Epic Fight client, switch to rear view for combat and return afterward.",
                      "Keep current view\0Third person in combat\0", getCamera, setCamera, nullptr) ||

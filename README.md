@@ -43,6 +43,8 @@ With a free offhand, the client can use imported tracks for sword, pickaxe, goat
 
 The optional [item model API](docs/ItemModels.md) lets a separate client mod place its models on Punchy's animated main hand. The model mod supplies the geometry and draws it. No extra mod is required to use Punchy on its own.
 
+In **F8 → Punchy! → General**, set **3D Items** to **0** for normal items or **1** for compatible models (default). Switching keeps your hand animations and saved placements. Without a model provider, both positions use the usual item.
+
 ## Development checks
 
 Run `tests/Run.ps1 -GlmInclude <include-directory>` in a Visual Studio x64 developer shell. The include directory must contain `glm/glm.hpp`. The tests cover motion sampling, nested draws and matrix restoration. Visual checks require the Bedrock client.

@@ -147,7 +147,11 @@ int check() {
     assert(start(dir) && !registered && stop());
     fixture(*api);
     assert(start(dir) && registered);
-    assert(categories == 3 && flags == 10 && numbers == 3 && keyCount == 4 && saves == 1);
+    assert(categories == 3 && flags == 10 && numbers == 4 && keyCount == 4 && saves == 1);
+    assert(getModels(nullptr) == 1.);
+    setModels(nullptr, .2);
+    setModels(nullptr, std::numeric_limits<double>::quiet_NaN());
+    assert(!read()->items3D && read()->showArms && read()->enableMod);
     assert(!getCamera(nullptr));
     setCamera(nullptr, 1);
     setCamera(nullptr, 2);
@@ -229,7 +233,7 @@ int check() {
     failRemoval = false;
     assert(stop() && removals == 2);
     assert(start(dir) && !read()->enableMod && read()->disableArmPhysics && read()->blocked("mod:token"));
-    assert(read()->autoPerspective);
+    assert(read()->autoPerspective && !read()->items3D);
     assert(read()->inspectKey == 'J' && !read()->inspectOldKey && read()->inspectReworkKey == 'U');
     auto loaded = read();
     assert(!loaded->showArms && !loaded->enableSway && !loaded->enableCustomWalk && !loaded->enableSprintArmSwing);
@@ -256,7 +260,7 @@ int check() {
     setExclusions(nullptr, "mod:");
     assert(read()->blocked("mod:blade") && !read()->blockedHand("minecraft:stick", "mod:blade"));
     onReset(nullptr);
-    assert(!read()->autoPerspective);
+    assert(!read()->autoPerspective && read()->items3D);
     assert(read()->enableMod && read()->itemBlacklist.empty() && read()->inspectKey == 'I');
     assert(read()->inspectOldKey == 'J' && !read()->inspectReworkKey);
     getExclusions(nullptr, ids, sizeof(ids));
