@@ -1,5 +1,6 @@
 #include "Transform.h"
 #include "ClipView.h"
+#include "SupportCheck.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -58,8 +59,9 @@ int main() {
         auto offset = clips::itemBonePose(fit).shift;
         auto moved = glm::mat3(fit.arm) * baseBone * offset * .05859375f;
         framed &= glm::length(moved - glm::vec3(fit.item * w - target)) < .00001f;
-        auto support = clips::supportShoulder(arm, arm);
-        framed &= glm::length(support - glm::vec3{-13.5f,-10.f,12.f}) < .0001f;
+        auto support = clips::supportBonePose(arm, arm);
+        framed &= glm::length(support.shift - glm::vec3{-13.5f,-10.f,12.f}) < .0001f;
+        framed &= glm::length(support.turn) < .0001f;
         auto local = clips::itemBoneRotation(fit);
         auto nested = glm::mat3(fit.arm) * baseBone * clips::boneBasis(local);
         auto desired = glm::mat3(fit.item) * baseBone;
@@ -67,6 +69,14 @@ int main() {
             framed &= glm::length(nested[i] - desired[i]) < .00001f;
     }
     check(framed, "projection preserves spin and hand contact across long reaches");
+    bool independent = true;
+    auto model = support_test::playerBone({14,-9,3}) * clips::firstPersonFrame();
+    for (int i = -180; i <= 180; i += 5) {
+        auto main = wristMatrix({-.2f,.14f,.01f,42.f,-22.f,float(i)});
+        auto off = wristMatrix({.04f,-.01f,.12f,float(-i),float(i/2),18.f}, true);
+        independent &= support_test::follows(main, off, model, {.02f,-.18f,.06f});
+    }
+    check(independent, "main arm rotation and view sway leave the supporting arm on its own track");
     check(glm::length(clips::itemBoneRotation({})) < .0001f, "resting grip leaves the attachment unchanged");
     TestStack stack;
     bool applied = false;

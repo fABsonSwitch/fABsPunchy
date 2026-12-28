@@ -68,15 +68,32 @@ inline glm::mat3 firstPersonFrame() {
     return glm::mat3(glm::scale(pitch, {-1, -1, 1}));
 }
 
-// Bedrock applies the main arm matrix to the whole player draw. Undo
-// that motion before positioning the left sleeve in player coordinates.
-inline glm::vec3 supportShoulder(glm::mat4 const& main, glm::mat4 const& off) {
+inline glm::vec3 boneAngles(glm::mat3 const& r) {
+    float horizontal = std::hypot(r[0][0], r[0][1]);
+    bool locked = horizontal < 1.e-6f;
+    float roll = locked ? std::atan2(-r[1][0], r[1][1]) : std::atan2(r[0][1], r[0][0]);
+    return glm::degrees(glm::vec3{locked ? 0.f : -std::atan2(r[1][2], r[2][2]),
+                                  std::atan2(-r[0][2], horizontal), -roll});
+}
+
+// Both sleeves inherit the main arm transform on the player draw. Undo it
+// at the shoulder pivot and in the local axes of the rigid support sleeve.
+// The pack takes an absolute position and a rotation offset from its rest pose.
+inline ItemBonePose supportBonePose(glm::mat4 const& main, glm::mat4 const& off,
+                                    glm::mat3 player = firstPersonFrame(),
+                                    glm::vec3 origin = {0.f, -.206f, -.018f}) {
     constexpr float unit = .05859375f;
-    constexpr glm::vec4 wrist{.675f, -.55f, .96f, 1.f};
-    auto const frame = firstPersonFrame();
-    auto const local = glm::inverse(main) * off * wrist;
-    auto const delta = glm::transpose(frame) * glm::vec3(local - wrist) / unit;
-    return glm::vec3{-13.5f, -10.f, 12.f} + delta * glm::vec3{1.f,-1.f,1.f};
+    constexpr glm::vec3 pivot{5.f, 2.f, 0.f};
+    constexpr glm::vec3 position{-13.5f, -10.f, 12.f};
+    constexpr glm::vec3 rest{95.f, 48.f, -115.f};
+    static auto const bind = boneBasis(rest);
+    auto const local = pivot + position * glm::vec3{1.f, -1.f, 1.f};
+    auto const shoulder = glm::vec4(origin + player * local * unit, 1.f);
+    player[1] = -player[1]; // Animation Y is up. Player-joint Y is down.
+    auto const parent = glm::transpose(glm::mat3(main) * player);
+    auto const delta = parent * glm::vec3(off * shoulder - main * shoulder);
+    auto const rotation = parent * glm::mat3(off) * player * bind;
+    return {boneAngles(rotation) - rest, position + delta / unit};
 }
 
 inline ItemBonePose itemBonePose(Hand const& pose, glm::mat3 player = firstPersonFrame()) {
@@ -90,12 +107,7 @@ inline ItemBonePose itemBonePose(Hand const& pose, glm::mat3 player = firstPerso
     constexpr glm::vec4 wrist{-.675f, -.55f, .96f, 1.f};
     auto const delta = glm::vec3(pose.item * wrist - pose.arm * wrist);
     auto const shift = armInverse * delta / unit;
-    float horizontal = std::hypot(r[0][0], r[0][1]);
-    bool locked = horizontal < 1.e-6f;
-    float roll = locked ? std::atan2(-r[1][0], r[1][1]) : std::atan2(r[0][1], r[0][0]);
-    auto turn = glm::degrees(glm::vec3{locked ? 0.f : -std::atan2(r[1][2], r[2][2]),
-                                  std::atan2(-r[0][2], horizontal), -roll});
-    return {turn, shift};
+    return {boneAngles(r), shift};
 }
 
 inline glm::vec3 itemBoneRotation(Hand const& pose) {

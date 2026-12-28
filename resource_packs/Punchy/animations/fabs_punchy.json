@@ -35,9 +35,9 @@
             "(v.fabs_punchy_left_z ?? 0)"
           ],
           "rotation": [
-            "(v.fabs_punchy_support ?? 0) > 0 ? 95 : 0",
-            "(v.fabs_punchy_support ?? 0) * 48",
-            "(v.fabs_punchy_support ?? 0) > 0 ? -115 : 0"
+            "(v.fabs_punchy_support ?? 0) > 0 ? 95 + (v.fabs_punchy_left_rx ?? 0) : 0",
+            "(v.fabs_punchy_support ?? 0) * (48 + (v.fabs_punchy_left_ry ?? 0))",
+            "(v.fabs_punchy_support ?? 0) > 0 ? -115 + (v.fabs_punchy_left_rz ?? 0) : 0"
           ]
         }
       }

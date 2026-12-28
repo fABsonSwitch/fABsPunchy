@@ -1,4 +1,5 @@
 #include "ClipBank.h"
+#include "SupportCheck.h"
 #include <cstdio>
 #include <stdexcept>
 #include <fstream>
@@ -9,6 +10,16 @@ int main(int argc, char** argv) try {
     if (argc != 2) return 1;
     auto bank = Bank::read(argv[1]);
     if (bank.clips.size() != 224 || bank.keys != 38029) return 2;
+    auto const& inspect = bank.clips.at("new_inspect_right");
+    if (inspect.tracks[LeftArm].rotation.empty()) throw std::runtime_error("Missing left-arm inspection track");
+    for (int i = 0; i < 2049; ++i) {
+        float t = 3.7917f + (9.0417f - 3.7917f) * float(i) / 2049.f;
+        auto main = frameInspection(rebase(bank.sample(inspect, t, false), bank.rig.sides[0], false));
+        auto off = rebase(bank.sample(inspect, t, true), bank.rig.sides[1], true);
+        if (!support_test::follows(main.arm, off.arm))
+            throw std::runtime_error("Supporting sleeve left its track at " + std::to_string(t));
+    }
+    std::puts("PASS 2049 visible support poses from the general inspection track");
     std::ofstream check("build/pose-check.tsv");
     check << std::setprecision(9);
     unsigned samples = 0;
