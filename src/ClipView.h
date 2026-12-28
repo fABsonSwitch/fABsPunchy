@@ -87,6 +87,15 @@ inline glm::mat4 alignSupport(glm::mat4 const& off, glm::mat3 player = firstPers
     return glm::translate(off, glm::vec3{.675f,-.55f,.96f} - actual);
 }
 
+// Native extruded sprites use pixel coordinates from the upper-left
+// corner, while the block renderer uses a centred unit cube.
+inline glm::mat4 supportProp(Hand const& off, bool block) {
+    auto grip = glm::translate(off.item, {.675f,-.55f,.96f});
+    if (block) return glm::scale(grip, {-.31f,-.31f,.31f});
+    constexpr float pixel = .24f / 16.f;
+    return glm::translate(glm::scale(grip, {-pixel,-pixel,pixel}), {-8.f,8.f,0.f});
+}
+
 inline glm::vec3 boneAngles(glm::mat3 const& r) {
     float horizontal = std::hypot(r[0][0], r[0][1]);
     bool locked = horizontal < 1.e-6f;

@@ -338,10 +338,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
                         pass.prop = propScope.cache.get(*actor, id);
                         pass.context = &ctx;
                         pass.renderer = this;
-                        pass.propPose = glm::translate(support.item, {.675f,-.55f,.96f});
-                        // Native block meshes use block units, extruded sprites use pixels.
-                        float size = id == "minecraft:diamond_ore" ? .31f : .24f / 16.f;
-                        pass.propPose = glm::scale(pass.propPose, {-size,-size,size});
+                        pass.propPose = clips::supportProp(support, id == "minecraft:diamond_ore");
                     }
                     pass.brace = brace = 1.f;
                 } else pass.brace = brace = 0.f;

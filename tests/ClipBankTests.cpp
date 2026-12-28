@@ -25,6 +25,12 @@ int main(int argc, char** argv) try {
             auto arm = alignSupport(off.arm);
             constexpr glm::vec4 l{.675f,-.55f,.96f,1}, r{-.675f,-.55f,.96f,1};
             auto actual = arm * glm::vec4(palm,1);
+            auto diamond = supportProp(off, false);
+            if (glm::length(diamond * glm::vec4(8,-8,0,1) - off.item*l) > 1.e-5f)
+                throw std::runtime_error("Incorrect sprite centre");
+            auto ore = supportProp(off, true);
+            if (glm::length(ore[3] - off.item*l) > 1.e-5f)
+                throw std::runtime_error("Incorrect block centre");
             if (!support_test::follows(main.arm, arm) ||
                 glm::length((actual - main.arm*r) - (left.arm*l - raw.arm*r)) > 1.e-5f ||
                 glm::length((off.item*l - actual) - (left.item*l - left.arm*l)) > 1.e-5f)
