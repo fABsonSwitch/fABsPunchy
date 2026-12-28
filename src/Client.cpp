@@ -310,6 +310,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     auto down = [&](int key, unsigned bit) {
         return key && ((pressed & bit) || (focused && (GetAsyncKeyState(key) & 0x8000)));
     };
+    float emptyWeight{};
     BarePunch::Pose punch;
     Mining::Pose mine;
     Swing swing;
@@ -448,6 +449,10 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         if (remaining > 0 || blockMain) state.swing = {};
         swing = state.swing;
         bool bare = animate && !blockMain && !remaining && item.isNull() && !inspect.actor;
+        if (bare && !riding && !actor->isGliding() && !immersed &&
+            !input.swimming && !input.crawling && !input.climbing && !low[0].active) {
+            emptyWeight = state.gait.emptyWeight(ctx.mFrameAlpha) * (1.f - stroke[0].weight);
+        }
         punch = state.punch.update(bankForEquip.get(),bare ? swing : Swing{},key.actor,tick,
                                    ctx.mFrameAlpha,motion_detail::tuning(*cfg,false).rate);
         // Bedrock reports the destruction state for all control schemes.
@@ -623,6 +628,8 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             }
         }
     }
+    if (pass.useArmFrame && emptyWeight > 0)
+        pass.travel = emptyArmTravel(pass.travel,emptyWeight);
     if (tuned != profiles::Pose{}) {
         auto arm = editor::delta(tuned.arm,glm::vec3{armFrame()[3]});
         auto itemAdjust = editor::delta(tuned.item,palmPosition(armModelFrame()));

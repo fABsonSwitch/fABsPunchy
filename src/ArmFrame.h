@@ -35,6 +35,20 @@ inline glm::mat4 const& armFrame(bool left = false) {
     return left ? leftFrame : rightFrame;
 }
 
+// PunchyArmRenderer.applyArmOffsetsBase translates in parent pixels,
+// then applies the emptyHand profile in the animated shoulder axes.
+// Keep this out of armFrame: a shovel and an empty hand have different binds.
+inline glm::mat4 emptyArmTravel(glm::mat4 const& travel, float weight) {
+    if (!(weight > 0.f)) return travel;
+    weight = std::min(weight,1.f);
+    static auto const inverse = glm::inverse(armFrame());
+    auto arm = travel * armFrame();
+    arm[3] += glm::vec4{-.02000001f,-.18f,.2f,0.f} * weight;
+    arm = glm::rotate(arm,glm::radians(-76.f*weight),{0,1,0});
+    arm = glm::rotate(arm,glm::radians(36.f*weight),{0,0,1});
+    return arm * inverse;
+}
+
 // Cancel the pack's empty-hand transform once, keeping the player's
 // geometry, skin and sleeve. The item and the skin then share one frame.
 inline glm::mat4 const& armModelFrame() {

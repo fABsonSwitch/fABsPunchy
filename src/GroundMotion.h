@@ -76,6 +76,7 @@ private:
         std::array<Pose,2> walking{}, sprinting{};
         std::array<float,2> lateralGate{1.f,1.f};
         float runWeight{}, runSpeed{}, lateral{}, forward{};
+        float emptyWeight{1.f};
     } last{}, now{};
     static Pose mix(Pose a, Pose b, float k) { return a*(1.f-k)+b*k; }
 public:
@@ -111,6 +112,12 @@ public:
         }
         now.runWeight = run.weight;
         now.runSpeed = run.speed;
+        // EmptyHandSprintTuningBlend moves towards the inverse sprint blend.
+        float target = 1.f - smooth(run.weight)*smooth(run.speed);
+        now.emptyWeight += std::clamp(target-now.emptyWeight,-.05f/.12f,.05f/.35f);
+    }
+    float emptyWeight(float partial) const {
+        return std::lerp(last.emptyWeight,now.emptyWeight,std::clamp(partial,0.f,1.f));
     }
     glm::mat4 sample(float partial, bool left) const {
         if (!(partial >= 0 && partial <= 1)) return glm::mat4{1};

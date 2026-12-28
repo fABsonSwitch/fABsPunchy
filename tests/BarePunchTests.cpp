@@ -41,6 +41,17 @@ int main(int argc, char** argv) {
     check(std::abs(hit.time-.25f)<.00001f && closeMatrix(hit.travel*armFrame(),expected),
           "legacy pitch yaw roll and translated shoulder");
     check(closeMatrix(hit.travel,sample(103,1.f/3).travel),"sampling the same frame is stable");
+    auto bind = emptyArmTravel(glm::mat4(1),1) * armFrame();
+    // Right arm reported by Java Punchy 3.2d in model pixels. Allow idle sway.
+    auto right = glm::scale(glm::mat4(1),{16,-16,-16}) * bind;
+    check(glm::length(glm::vec3(right[3])-glm::vec3{-11.32f,14.29519f,-10.20647f}) < .03f &&
+          glm::length(glm::vec3(right[1])-glm::vec3{-.166752f,-.684156f,-.710017f}) < .005f,
+          "empty arm matches the sampled idle profile");
+    auto extended = glm::scale(glm::mat4(1),{16,-16,-16}) * emptyArmTravel(hit.travel,1) * armFrame();
+    check(glm::length(glm::vec3(extended[3])-glm::vec3{-9.8354f,15.2332f,-21.9084f}) < .001f &&
+          glm::length(glm::vec3(extended[1])-glm::vec3{-.1552f,.1476f,-.9768f}) < .0002f,
+          "strike rotates in the animated shoulder axes with parent-space offsets");
+    check(closeMatrix(emptyArmTravel(hit.travel,0),hit.travel),"untuned actions keep authored motion");
     auto recover = sample(113,1.f/3);
     check(recover.active && std::abs(recover.time-1.f)<.00001f && !closeMatrix(recover.travel,glm::mat4(1)),
           "recovery continues past the vanilla swing");
