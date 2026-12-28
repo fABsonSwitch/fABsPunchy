@@ -1,0 +1,128 @@
+#pragma once
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <numbers>
+#include <string_view>
+
+namespace punchy {
+
+enum class Grip { Fist, Blade, Hammer, Pick, Shovel, General, Reserved };
+enum class Action { Swing, Mine, Place, Interact, Throw };
+
+constexpr Grip gripFor(std::string_view id) {
+    if (id.empty() || id == "minecraft:air") return Grip::Fist;
+    if (!id.starts_with("minecraft:")) return Grip::Reserved;
+    id.remove_prefix(10);
+    if (id == "filled_map" || id == "map" || id == "empty_map" || id == "spyglass" ||
+        id == "bow" || id == "crossbow" || id == "shield" || id == "trident" ||
+        id == "fishing_rod" || id.ends_with("_spear")) return Grip::Reserved;
+    if (id.ends_with("_sword")) return Grip::Blade;
+    if (id.ends_with("_axe") || id == "mace") return Grip::Hammer;
+    if (id.ends_with("_shovel") || id.ends_with("_hoe")) return Grip::Shovel;
+    if (id.ends_with("_pickaxe")) return Grip::Pick;
+    return Grip::General;
+}
+
+struct Swing {
+    std::uint64_t actor{};
+    int tick{};
+    Action action{};
+
+    Action forFrame(std::uint64_t owner, int now) const {
+        auto age = static_cast<std::int64_t>(now) - tick;
+        return owner == actor && age >= 0 && age <= 12 ? action : Action::Swing;
+    }
+};
+
+struct Frame {
+    int tick{};
+    float partial{}, speed{};
+    bool sprint{};
+    Grip grip{};
+    Action action{};
+    float previousSwing{}, swing{}, previousHeight{1}, height{1};
+};
+
+struct Pose {
+    float x{}, y{}, z{};           // blocks in the first-person pass
+    float pitch{}, yaw{}, roll{};  // degrees
+    bool operator==(Pose const&) const = default;
+};
+
+inline float smooth(float t) {
+    t = std::clamp(t, 0.f, 1.f);
+    return t * t * (3.f - 2.f * t);
+}
+
+// Bedrock resets to zero on the final tick. Interpolate towards completion
+// across that edge, otherwise the arm would travel backwards through impact.
+inline float phase(float old, float now, float alpha) {
+    auto next = now < old ? now + 1.f : now;
+    auto t = std::lerp(old, next, alpha);
+    return t > 1.f ? t - 1.f : t;
+}
+
+inline Pose sample(Frame const& f) {
+    auto unit = [](float x) { return x >= 0 && x <= 1; };
+    if (f.grip == Grip::Reserved || f.tick < 0 || !unit(f.partial) || !std::isfinite(f.speed) ||
+        !unit(f.previousSwing) || !unit(f.swing) || !unit(f.previousHeight) || !unit(f.height)) return {};
+
+    constexpr float tau = 2.f * std::numbers::pi_v<float>;
+    // Keep partial ticks precise in long sessions. No wall clock or render
+    // history is needed for pause, a repeated pass or a backwards seek.
+    auto cycle = [&](int ticks) { return tau * (f.tick % ticks + f.partial) / ticks; };
+    float stride = smooth(f.speed / .19f);
+    float gait = cycle(f.sprint ? 10 : 14);
+    float energy = stride * (f.sprint ? 1.55f : 1.f);
+    float lateral = energy * std::sin(gait);
+    float bounce = energy * std::cos(2.f * gait);
+    float rest = (1.f - stride) * std::sin(cycle(60));
+    float equip = smooth(1.f - std::lerp(f.previousHeight, f.height, f.partial));
+    Pose out{
+        .016f * lateral + .025f * equip,
+        .005f * rest + .009f * bounce - .028f * equip,
+        .007f * lateral + .022f * equip,
+        .6f * rest + 1.8f * bounce - 6.f * equip,
+        1.1f * lateral,
+        1.8f * lateral - 9.f * equip
+    };
+
+    float t = phase(f.previousSwing, f.swing, f.partial);
+    // Independent anticipation, contact and follow-through envelopes.
+    auto pulse = [t](float start, float peak, float end) {
+        return smooth((t - start) / (peak - start)) * smooth((end - t) / (end - peak));
+    };
+    float wind = pulse(0.f, .14f, .34f);
+    float hit = pulse(.13f, .39f, .84f);
+    float settle = pulse(.4f, .67f, 1.f);
+    if (f.action == Action::Place || f.action == Action::Interact || f.action == Action::Throw) {
+        float reach = f.action == Action::Throw ? 1.5f : f.action == Action::Place ? 1.f : .6f;
+        out.z -= reach * .07f * hit;
+        out.y += .018f * wind - .012f * settle;
+        out.pitch += reach * (4.f * wind - 5.f * hit);
+    } else if (f.grip == Grip::Fist) {
+        out.x += .025f * wind - .065f * hit;
+        out.y += .026f * hit - .015f * settle;
+        out.z += .036f * wind - .14f * hit;
+        out.yaw += 6.f * hit;
+        out.roll += 4.f * wind - 13.f * hit + 2.f * settle;
+    } else if (f.grip == Grip::Blade && f.action != Action::Mine) {
+        out.x += .035f * wind - .104f * hit;
+        out.z -= .065f * hit;
+        out.yaw += 10.f * hit - 5.f * wind;
+        out.roll += 11.f * wind - 18.f * hit - 7.f * settle;
+    } else {
+        float weight = f.grip == Grip::Hammer ? 1.3f : f.grip == Grip::General ? .65f : 1.f;
+        float dig = f.grip == Grip::Shovel ? 1.f : 0.f;
+        float drive = f.action == Action::Mine ? 1.f : .72f;
+        out.x -= (.028f + .036f * dig) * hit;
+        out.y += weight * (.048f * wind - .05f * hit) + dig * .045f * settle;
+        out.z -= drive * (.07f * hit - .025f * settle);
+        out.pitch += weight * (9.f * wind - 12.f * hit + 2.f * settle);
+        out.roll -= (5.f + 9.f * dig) * hit;
+    }
+    return out;
+}
+} // namespace punchy
