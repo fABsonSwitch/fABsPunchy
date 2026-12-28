@@ -448,7 +448,7 @@ public:
         return mod;
     }
     bool load() {
-        ll::mod::NativeMod::current()->getLogger().info("Starting first-person animations");
+        ll::mod::NativeMod::current()->getLogger().info("fABsPunchy " PUNCHY_BUILD " | Starting first-person animations");
         return true;
     }
     bool enable() {

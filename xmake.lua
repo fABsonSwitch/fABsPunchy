@@ -1,5 +1,5 @@
 set_project("fABsPunchy")
-local version = "0.1.0-dev.19"
+local version = "0.1.0-dev.20"
 set_version(version)
 add_rules("mode.debug", "mode.release")
 set_runtimes("MD")
@@ -19,6 +19,7 @@ else
 end
 
 target("fABsPunchy")
+    add_defines('PUNCHY_BUILD="' .. version .. '"')
     local prefix = sdk and "" or "@levibuildscript/"
     add_rules(prefix .. "linkrule")
     add_rules(prefix .. "modpacker", {modName = "fABsPunchy", modVersion = version})
@@ -54,3 +55,12 @@ target("fABsPunchy")
     add_headerfiles("src/**.h")
     add_files("src/**.cpp")
     add_includedirs("src")
+    after_build(function (target)
+        local pack = path.join(os.projectdir(), "resource_packs", "Punchy")
+        local dest = path.join(os.projectdir(), "bin", target:name(), "resource_packs", "Punchy")
+        for _, file in ipairs({"manifest.json", "animations/fabs_punchy.json", "render_controllers/fabs_punchy.json"}) do
+            local out = path.join(dest, file)
+            os.mkdir(path.directory(out))
+            os.cp(path.join(pack, file), out)
+        end
+    end)
