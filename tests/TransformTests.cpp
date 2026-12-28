@@ -51,6 +51,25 @@ int main() {
     }
     check(attached,"handle, block and flat item share palm contact through a full rotation");
     auto hand = palmPosition(armModelFrame());
+    auto viewBasis = [&](Mount mount) {
+        return glm::mat3(heldFrame(glm::mat4{1},hand,mount)*glm::inverse(native));
+    };
+    auto bladeUp = glm::normalize(viewBasis(Mount::Sword)[1]);
+    auto blockUp = glm::normalize(viewBasis(Mount::Block)[1]);
+    check(bladeUp.x > .22f && bladeUp.x < .25f && bladeUp.y > .96f,
+          "sword is upright beside the cuff");
+    check(blockUp.x < -.2f && blockUp.z < -.15f && blockUp.y > .95f,
+          "held blocks show the top and tilt inward");
+    bool stable = true;
+    auto restView = glm::scale(glm::mat4{1},{-1,1,-1});
+    for (int yaw=-180; yaw<=180; yaw+=10) for (int pitch=-90; pitch<=90; pitch+=5) {
+        auto view = glm::rotate(restView,glm::radians(float(pitch)),{1,0,0});
+        view = glm::rotate(view,glm::radians(float(yaw)),{0,1,0});
+        auto delta = view * armToWorld(view) - restView * cameraOrigin();
+        for (int i=0;i<4;++i) stable &= glm::length(delta[i]) < .00001f;
+    }
+    check(stable, "camera turns preserve the complete arm and grip frame");
+    check(armToWorld(glm::mat4{0}) == cameraOrigin(), "invalid camera uses the local bind");
     GroundMotion cycle;
     bool visible = true;
     for (int i=0;i<160;++i) {
@@ -61,7 +80,7 @@ int main() {
         // Check the broad end of the tool. The grip sits behind the palm.
         auto blade = nativeContact(Mount::Handle) + glm::vec3{0,.4485f,-.163f};
         auto sight = glm::normalize(glm::vec3(item*glm::vec4(blade,1)));
-        visible &= std::abs(glm::dot(normal,sight)) > .5f;
+        visible &= glm::dot(normal,sight) > .5f;
     }
     check(visible, "tool face stays visible from walk to full sprint");
     glm::mat4 const component{{.0030017274f,.016059747f,.03430851f,0},

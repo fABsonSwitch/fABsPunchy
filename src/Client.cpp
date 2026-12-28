@@ -208,6 +208,8 @@ struct Pass {
     bool hasPalm{};
     glm::mat4 travel{1}, offTravel{1};
     bool useArmFrame{};
+    MatrixStack* view{};
+    glm::mat4 cameraFrame{1};
 };
 thread_local Pass* current{};
 
@@ -429,6 +431,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             }
         }
     }
+    pass.view = &*screen.camera.viewMatrixStack;
     pass.travel = travel;
     pass.offTravel = offTravel;
     pass.useArmFrame = !pass.authored && !blockMain && !brace &&
@@ -493,7 +496,9 @@ LL_TYPE_INSTANCE_HOOK(ArmModel, ll::memory::HookPriority::Normal, DataDrivenMode
     auto motion = wristMatrix(current->motion) * current->travel;
     if (!isItem && current->useArmFrame && !current->stack.stack->empty()) {
         auto scope = current->stack.push(false);
-        *current->stack.getTop()._m = cameraOrigin() * motion * armModelFrame();
+        current->cameraFrame = current->view->stack->empty() ? cameraOrigin() :
+                               armToWorld(*current->view->getTop()._m);
+        *current->stack.getTop()._m = current->cameraFrame * motion * armModelFrame();
         struct Reset { ~Reset() { current->applied = false; } } reset;
         current->applied = true;
         return draw();
@@ -510,7 +515,7 @@ LL_TYPE_INSTANCE_HOOK(HeldItem, ll::memory::HookPriority::Normal, ItemInHandRend
         &*ctx.mScreenContext.camera.worldMatrixStack != &current->stack) return draw();
     if (main && !item.isNull() && item.getId() == current->mainId) {
         auto motion = current->authored ? current->matrices.item : wristMatrix(current->motion) * current->travel;
-        if (current->useArmFrame) motion = cameraOrigin() * motion;
+        if (current->useArmFrame) motion = current->cameraFrame * motion;
         if (current->hasPalm && !current->stack.stack->empty()) {
             auto scope = current->stack.push(false);
             auto& frame = *current->stack.getTop()._m;

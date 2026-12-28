@@ -10,6 +10,17 @@ inline glm::mat4 const& cameraOrigin() {
     return offset;
 }
 
+// The renderer submits first-person geometry in world axes. Remove the
+// active view rotation, retaining Bedrock's right (-X) and forward (+Z).
+// Never add the world position to this camera-relative draw.
+inline glm::mat4 armToWorld(glm::mat4 const& view) {
+    auto basis = glm::mat3(view);
+    auto determinant = glm::determinant(basis);
+    if (!std::isfinite(determinant) || std::abs(determinant) < 1.e-7f) return cameraOrigin();
+    auto inverse = glm::mat4(glm::inverse(basis));
+    return glm::scale(inverse,{-1.f,1.f,-1.f}) * cameraOrigin();
+}
+
 // Punchy 3.2d's shoulder in camera space, including the model root.
 // Inputs below the shoulder are in model pixels, with Y down and Z back.
 inline glm::mat4 const& armFrame(bool left = false) {

@@ -57,9 +57,9 @@ inline glm::vec3 palmPosition(glm::mat4 const& model) {
 // Calibrated contact points in the unanimated Bedrock first-person pass.
 // A block rests on the hand. The lower shaft of a tool passes through it.
 inline glm::vec3 nativeContact(Mount mount) {
-    if (mount == Mount::Sword) return {-.44025f,-.6359375f,.533375f};
-    if (mount == Mount::Handle) return {-.4389385f,-.54871784f,.62755837f};
-    if (mount == Mount::Block) return {-.495f,-.77f,.57f};
+    if (mount == Mount::Sword) return {-.4689121f,-.5777996f,.5331254f};
+    if (mount == Mount::Handle) return {-.4678027f,-.5460618f,.6223675f};
+    if (mount == Mount::Block) return {-.6245903f,-.6509267f,.5857862f};
     return {-.563f,-.615f,.51f};
 }
 
@@ -72,15 +72,30 @@ inline glm::mat4 heldFrame(glm::mat4 const& motion, glm::vec3 palm, Mount mount)
         return glm::scale(m,glm::vec3{.4f});
     }();
     auto frame = glm::translate(motion,palm);
-    if (mount == Mount::Sword) frame = glm::scale(frame,glm::vec3{1.28f});
+    if (mount == Mount::Sword) {
+        static auto const blade = [] {
+            auto m = glm::rotate(glm::mat4{1},glm::radians(1.f),{0,1,0});
+            m = glm::rotate(m,glm::radians(-13.5f),{0,0,1});
+            return glm::scale(m,glm::vec3{1.32864f});
+        }();
+        frame *= blade;
+    }
+    if (mount == Mount::Block) {
+        static auto const block = [] {
+            auto m = glm::rotate(glm::mat4{1},glm::radians(-10.f),{1,0,0});
+            m = glm::rotate(m,glm::radians(12.f),{0,0,1});
+            return glm::scale(m,glm::vec3{.99f});
+        }();
+        frame *= block;
+    }
     if (mount == Mount::Handle) {
         // Columns are the two texture axes and the face normal. Convert the
         // native handheld plane to the 3.2d grip once, before arm motion.
         static auto const toolFrame = [] {
             glm::mat3 const nativeAxes{{0,.422618f,-.906308f},{0,.906308f,.422618f},{1,0,0}};
-            glm::mat3 const handAxes{{-.734190f,.678265f,-.030358f},{.668176f,.713891f,-.209525f},{-.120442f,-.174115f,-.977332f}};
+            glm::mat3 const handAxes{{-.003906f,.652229f,.758012f},{-.231833f,.736775f,-.635151f},{-.972748f,-.178212f,.148331f}};
             auto m = glm::mat4(handAxes * glm::transpose(nativeAxes));
-            return glm::scale(m,glm::vec3{1.38f});
+            return glm::scale(m,glm::vec3{1.4283f});
         }();
         frame *= toolFrame;
     }
