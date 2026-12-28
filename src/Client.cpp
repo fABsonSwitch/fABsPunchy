@@ -1,6 +1,6 @@
 #include "Transform.h"
-#include "Ownership.h"
-#include <Windows.h>
+#include "Providers.h"
+#include "Timeline.h"
 
 #include "ll/api/memory/Hook.h"
 #include "ll/api/mod/RegisterHelper.h"
@@ -13,6 +13,7 @@
 #include "mc/client/renderer/game/ItemInHandRenderer.h"
 #include "mc/deps/renderer/Camera.h"
 #include "mc/legacy/ActorRuntimeID.h"
+#include "mc/world/item/Item.h"
 #include <array>
 #include <atomic>
 #include <mutex>
@@ -27,15 +28,21 @@ std::atomic_bool enabled{};
 std::mutex swingMutex;
 std::array<HandState, 4> slots{};
 
-Owner currentOwner() {
-    // Keep a reference only for the call. Never retain pointers across
-    // unloads or rely on an enable order between optional mods.
-    HMODULE mod{};
-    if (!GetModuleHandleExW(0, L"fABsEpicFight.dll", &mod)) return Owner::Standalone;
-    auto query = reinterpret_cast<QueryCombat>(GetProcAddress(mod, "EpicFight_InCombatV1"));
-    auto result = resolve(true, query);
-    FreeLibrary(mod);
-    return result;
+extern "C" __declspec(dllexport) int32_t Punchy_EpicModeV1() noexcept {
+    auto owner = epicOwner();
+    if (owner == Owner::Legacy) return PunchyEpicUnknown;
+    return owner == Owner::Combat ? PunchyEpicActive : PunchyEpicInactive;
+}
+
+// Called on the Epic Fight player tick before it publishes a handoff.
+// Avoid recursive lookups and decline items with custom render paths.
+extern "C" __declspec(dllexport) int Punchy_AcceptsViewV1(char const* main, char const* off) noexcept {
+    return enabled && main && off && gripFor(main) != Grip::Reserved && gripFor(off) != Grip::Reserved;
+}
+
+Selection selection(LocalPlayer const& player, ItemStack const& item) {
+    return {static_cast<std::uint64_t>(player.getRuntimeID().rawID), static_cast<int>(player.getDimensionId()),
+            player.getSelectedItemSlot(), item.isNull() ? -1 : item.getId()};
 }
 
 Action actionFor(ActorSwingSource source) {
@@ -56,10 +63,11 @@ LL_TYPE_INSTANCE_HOOK(ObserveSwing, ll::memory::HookPriority::Normal, LocalPlaye
     if (accepted && enabled && hand == HandSlot::Mainhand && hasRuntimeID()) {
         auto slot = static_cast<unsigned>(getClientSubId());
         if (slot < slots.size()) {
-            Swing event{static_cast<std::uint64_t>(getRuntimeID().rawID), mTickCount, actionFor(source)};
-            auto owner = currentOwner();
+            auto key = selection(*this, getCarriedItem());
+            Swing event{key.actor, mTickCount, actionFor(source)};
+            auto view = viewFor(slot, key.actor, event.tick);
             std::lock_guard lock(swingMutex);
-            if (slots[slot].enter(owner)) slots[slot].swing = event;
+            if (slots[slot].enter(view.owner, key, event.tick)) slots[slot].accept(event);
         }
     }
     return accepted;
@@ -82,33 +90,54 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         (unsigned(flags) & unsigned(ItemContextFlags::UIPass))) return draw();
     auto slot = unsigned(screen.subClientId);
     if (slot >= slots.size()) return draw();
-    auto owner = currentOwner();
+    auto* actor = ctx.mClientInstance.getLocalPlayer();
+    if (!actor || !actor->hasRuntimeID() || !actor->isAlive() || actor->isSleeping() ||
+        actor->isSpectator() || actor->isBlocking() || *actor->mSwingingHand == HandSlot::Offhand) {
+        std::lock_guard lock(swingMutex);
+        slots[slot] = {};
+        actor = nullptr;
+    }
+    if (!actor) return draw();
+    auto const& hands = *mHandAnimationState;
+    auto const& main = hands[HandSlot::Mainhand];
+    auto const& other = *hands[HandSlot::Offhand].mItem;
+    auto const& item = *main.mItem;
+    auto key = selection(*actor, item);
+    int tick = actor->mTickCount;
+    auto view = viewFor(slot, key.actor, tick);
+    int remaining = actor->getItemUseDuration();
     Swing swing;
     bool animate;
     {
         std::lock_guard lock(swingMutex);
-        animate = slots[slot].enter(owner);
+        animate = slots[slot].enter(view.owner, key, tick);
+        if (remaining > 0) slots[slot].swing = {};
         swing = slots[slot].swing;
     }
     if (!animate) return draw();
-    auto* actor = ctx.mClientInstance.getLocalPlayer();
-    if (!actor || !actor->hasRuntimeID() || !actor->isAlive() || actor->isSleeping() ||
-        actor->isSpectator() || actor->isBlocking() || actor->getItemUseDuration() > 0 ||
-        *actor->mSwingingHand == HandSlot::Offhand) return draw();
-
-    auto const& hands = *mHandAnimationState;
-    auto const& main = hands[HandSlot::Mainhand];
-    auto const& other = *hands[HandSlot::Offhand].mItem;
     if (!other.isNull() && gripFor(other.getTypeName()) == Grip::Reserved) return draw();
-    auto grip = main.mItem->isNull() ? Grip::Fist : gripFor(main.mItem->getTypeName());
+    auto grip = item.isNull() ? Grip::Fist : gripFor(item.getTypeName());
     if (grip == Grip::Reserved) return draw();
     auto const& delta = actor->getPosDelta();
     Frame frame{
-        actor->mTickCount, ctx.mFrameAlpha, std::hypot(delta.x, delta.z), actor->isSprinting(),
-        grip, swing.forFrame(actor->getRuntimeID().rawID, actor->mTickCount),
-        actor->mOAttackAnim, actor->mAttackAnim, main.mPreviousHeight, main.mHeight
+        tick, ctx.mFrameAlpha, std::hypot(delta.x, delta.z), actor->isSprinting(),
+        grip, swing.forFrame(key.actor, tick),
+        actor->mOAttackAnim, actor->mAttackAnim, main.mPreviousHeight, main.mHeight, view.sway
     };
-    Pass pass{actor, *screen.camera.worldMatrixStack, sample(frame)};
+    Pose motion{};
+    if (remaining > 0) {
+        auto const& held = actor->getCarriedItem();
+        if (item.isNull() || !item.mItem || held.isNull() || item.getId() != held.getId()) return draw();
+        using Animation = SharedTypes::Legacy::UseAnimation;
+        auto animation = item.mItem->mUseAnim;
+        auto use = animation == Animation::Drink ? Use::Drink :
+                   (animation == Animation::Eat || item.mItem->isFood()) ? Use::Eat : Use::None;
+        if (use == Use::None) return draw();
+        motion = sampleUse(use, item.mItem->getMaxUseDuration(&item), remaining, frame.partial);
+    } else {
+        motion = sampleAction(frame, swing, key.actor);
+    }
+    Pass pass{actor, *screen.camera.worldMatrixStack, motion};
     if (pass.motion == Pose{}) return draw();
     struct Reset {
         ~Reset() { current = nullptr; }
@@ -144,12 +173,12 @@ public:
         return mod;
     }
     bool load() {
-        ll::mod::NativeMod::current()->getLogger().info("fABsPunchy 0.1.0-dev.2 | first-person client");
+        ll::mod::NativeMod::current()->getLogger().info("fABsPunchy 0.1.0-dev.3 | first-person client");
         return true;
     }
     bool enable() {
         if (enabled) return true;
-        if (currentOwner() == Owner::Legacy) {
+        if (epicOwner() == Owner::Legacy) {
             ll::mod::NativeMod::current()->getLogger().info(
                 "First-person motion paused. This Epic Fight version does not report combat mode.");
         }

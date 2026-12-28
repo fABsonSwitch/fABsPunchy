@@ -1,8 +1,20 @@
 #pragma once
 #include "Motion.h"
+#include "ViewApi.h"
 
 namespace punchy {
-enum class Owner { Standalone, Build, Combat, Legacy };
+enum class Owner { Standalone, Build, Idle, Combat, Legacy, Moves };
+
+struct View {
+    Owner owner{};
+    bool sway{true};
+};
+
+struct Selection {
+    std::uint64_t actor{};
+    int dimension{}, slot{}, item{};
+    bool operator==(Selection const&) const = default;
+};
 
 using QueryCombat = int (*)();
 inline Owner resolve(bool installed, QueryCombat query) {
@@ -16,10 +28,25 @@ inline Owner resolve(bool installed, QueryCombat query) {
 struct HandState {
     Owner owner{Owner::Standalone};
     Swing swing{};
+    Selection selected{};
+    int lastTick{-1};
+    bool enter(Owner next, Selection now, int tick) {
+        if (now != selected || tick < lastTick) swing = {};
+        lastTick = tick;
+        selected = now;
+        return enter(next);
+    }
+    void accept(Swing event) {
+        auto interval = std::int64_t(event.tick) - swing.tick;
+        if (event.actor == swing.actor && event.action == Action::Mine &&
+            swing.action == Action::Mine && interval >= 0 && interval <= 8)
+            event.firstTick = swing.firstTick;
+        swing = event;
+    }
     bool enter(Owner next) {
         if (next != owner) swing = {};
         owner = next;
-        return owner == Owner::Standalone || owner == Owner::Build;
+        return owner == Owner::Standalone || owner == Owner::Build || owner == Owner::Idle;
     }
 };
 } // namespace punchy

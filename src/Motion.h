@@ -29,6 +29,7 @@ struct Swing {
     std::uint64_t actor{};
     int tick{};
     Action action{};
+    int firstTick{tick};
 
     Action forFrame(std::uint64_t owner, int now) const {
         auto age = static_cast<std::int64_t>(now) - tick;
@@ -43,6 +44,7 @@ struct Frame {
     Grip grip{};
     Action action{};
     float previousSwing{}, swing{}, previousHeight{1}, height{1};
+    bool sway{true};
 };
 
 struct Pose {
@@ -64,21 +66,25 @@ inline float phase(float old, float now, float alpha) {
     return t > 1.f ? t - 1.f : t;
 }
 
-inline Pose sample(Frame const& f) {
+inline bool validFrame(Frame const& f) {
     auto unit = [](float x) { return x >= 0 && x <= 1; };
-    if (f.grip == Grip::Reserved || f.tick < 0 || !unit(f.partial) || !std::isfinite(f.speed) ||
-        !unit(f.previousSwing) || !unit(f.swing) || !unit(f.previousHeight) || !unit(f.height)) return {};
+    return f.grip != Grip::Reserved && f.tick >= 0 && unit(f.partial) && std::isfinite(f.speed) &&
+           unit(f.previousSwing) && unit(f.swing) && unit(f.previousHeight) && unit(f.height);
+}
+
+inline Pose sample(Frame const& f) {
+    if (!validFrame(f)) return {};
 
     constexpr float tau = 2.f * std::numbers::pi_v<float>;
     // Keep partial ticks precise in long sessions. No wall clock or render
     // history is needed for pause, a repeated pass or a backwards seek.
     auto cycle = [&](int ticks) { return tau * (f.tick % ticks + f.partial) / ticks; };
-    float stride = smooth(f.speed / .19f);
+    float stride = f.sway ? smooth(f.speed / .19f) : 0.f;
     float gait = cycle(f.sprint ? 10 : 14);
     float energy = stride * (f.sprint ? 1.55f : 1.f);
     float lateral = energy * std::sin(gait);
     float bounce = energy * std::cos(2.f * gait);
-    float rest = (1.f - stride) * std::sin(cycle(60));
+    float rest = f.sway ? (1.f - stride) * std::sin(cycle(60)) : 0.f;
     float equip = smooth(1.f - std::lerp(f.previousHeight, f.height, f.partial));
     Pose out{
         .016f * lateral + .025f * equip,
