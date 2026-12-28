@@ -4,6 +4,12 @@
     "version": "${modVersion}",
     "type": "native",
     "platform": "${modPlatform}",
+    "optionalDependencies": [
+        { "name": "ModMenuBE" }
+    ],
+    "modmenu": {
+        "name": "fABs Punchy!"
+    },
     "author": "fABsonSwitch",
     "description": "First-person hand and held-item motion for the local player."
 }

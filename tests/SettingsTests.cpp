@@ -1,0 +1,179 @@
+// Build the same adapter into a tiny optional menu fixture and the test
+// executable. The test can exercise DLL lookup without loading the game.
+#define PUNCHY_SETTINGS_TEST
+#include "../src/Settings.cpp"
+#include <cassert>
+#include <cstdio>
+#include <thread>
+
+namespace punchy::settings {
+#ifdef PUNCHY_MENU_FIXTURE
+extern "C" __declspec(dllexport) Api* ModMenu_GetApi(uint32_t version) {
+    static Api api{};
+    return version == 1 ? &api : nullptr;
+}
+#else
+namespace {
+int categories{}, flags{}, numbers{}, keyCount{}, saves{}, removals{};
+bool failSaveRegistration{}, failRemoval{};
+decltype(&setItems) setExclusions{};
+decltype(&getItems) getExclusions{};
+Api::Action onSave{}, onReset{};
+Api::Setter<int> power{};
+void* powerUser{};
+
+void fixture(Api& api) {
+    api.version = 2;
+    api.size = sizeof(Api);
+    api.beginScreen = [](Text id, Text) {
+        assert(std::string_view(id) == "fABsPunchy");
+        return 1;
+    };
+    api.addCategory = [](Text, Text, Text) { ++categories; return 1; };
+    api.addBool = [](Text, Text id, Text, Text, Api::Getter<int> get, Api::Setter<int> set, void* user) {
+        ++flags;
+        if (std::string_view(id) == "enableMod") { power = set; powerUser = user; }
+        auto before = get(user);
+        set(user, !before);
+        assert(get(user) == !before);
+        set(user, before);
+        return 1;
+    };
+    api.addFloat = [](Text, Text, Text, Text, double low, double high, double, Text,
+                      Api::Getter<double> get, Api::Setter<double> set, void* user) {
+        ++numbers;
+        auto initial = get(user);
+        set(user, low - 1.);
+        assert(std::abs(get(user) - low) < .00001);
+        set(user, high + 1.);
+        assert(std::abs(get(user) - high) < .00001);
+        set(user, initial);
+        return 1;
+    };
+    api.addString = [](Text, Text, Text, Text, uint32_t, decltype(&getItems) get, Api::Setter<Text> set, void*) {
+        getExclusions = get;
+        setExclusions = set;
+        return 1;
+    };
+    api.addEnum = [](Text, Text, Text, Text, Text labels, Api::Getter<int64_t> get, Api::Setter<int64_t> set, void* user) {
+        if (std::string_view(labels) == "Keep current view") {
+            assert(get(user) == 0 || get(user) == 1);
+            return 1;
+        }
+        ++keyCount;
+        assert(std::string_view(labels) == "Unbound");
+        auto index = get(user);
+        set(user, -1);
+        assert(get(user) == index);
+        return 1;
+    };
+    api.addButton = [](Text, Text, Text, Text, Api::Action click, void*) { onReset = click; return 1; };
+    api.setOnSave = [](Text, Api::Action action, void*) {
+        ++saves;
+        onSave = action;
+        return failSaveRegistration ? 0 : 1;
+    };
+    api.unregister = [](Text) {
+        ++removals;
+        return failRemoval ? 0 : 1;
+    };
+}
+}
+
+int check() {
+    namespace fs = std::filesystem;
+    auto dir = fs::current_path() / ("case-" + std::to_string(GetCurrentProcessId()) + "-" + std::to_string(GetTickCount64()));
+    auto file = dir / "punchy_config.json";
+    assert(!fs::exists(dir));
+    assert(start(dir));
+    assert(fs::is_regular_file(file) && !registered);
+    auto defaults = read();
+    assert(defaults->enableMod && defaults->showArms && !defaults->disableArmPhysics);
+    assert(defaults->enableSway && defaults->enableCustomWalk && defaults->enableSprintArmSwing);
+    assert(defaults->enableFallArmAnimation && defaults->enableClimbAnimation);
+    assert(defaults->enableSwimAnimation && defaults->enableCrawlAnimation);
+    assert(defaults->animationSpeed == 5.5f && defaults->sprintArmSwingIntensity == 1.f);
+    assert(defaults->sprintArmSwingSpeed == 0.f && defaults->inspectKey == 'G' && defaults->inspectOldKey == 'J');
+    assert(!defaults->blocked("") && !defaults->blocked("minecraft:stick"));
+    assert(stop());
+    auto original = Json::parse(std::ifstream(file));
+    if (fs::exists("reference.json")) {
+        auto reference = Json::parse(std::ifstream("reference.json"));
+        for (auto const& [id, value] : original.items())
+            if (reference.contains(id)) assert(reference.at(id) == value);
+    }
+    original["futureOption"] = "keep";
+    std::ofstream(file) << original;
+    auto dll = LoadLibraryW((fs::current_path() / "ModMenuBE.dll").c_str());
+    assert(dll);
+    auto query = reinterpret_cast<Api*(*)(uint32_t)>(GetProcAddress(dll, "ModMenu_GetApi"));
+    assert(query);
+    auto api = query(1);
+    fixture(*api);
+    api->size = 8;
+    assert(start(dir) && !registered && stop());
+    fixture(*api);
+    assert(start(dir) && registered);
+    assert(categories == 3 && flags == 10 && numbers == 3 && keyCount == 2 && saves == 1);
+    assert(!getCamera(nullptr));
+    setCamera(nullptr, 1);
+    setCamera(nullptr, 2);
+    assert(getCamera(nullptr) == 1);
+    assert(getToggle(&general[3]) == 1);
+    setToggle(&general[3], 0);
+    assert(read()->disableArmPhysics);
+    setKey(&binds[0], keys.index('J'));
+    assert(read()->inspectKey == 'J' && read()->inspectOldKey == 'G');
+    setKey(&binds[1], 0);
+    assert(!read()->inspectOldKey && keys.index(VK_F6) < 0 && keys.index(VK_F7) < 0);
+    setExclusions(nullptr, "stick, mod:token, minecraft:stick");
+    char text[6]{};
+    getExclusions(nullptr, text, sizeof(text));
+    assert(std::string_view(text) == "stick");
+    assert(read()->blocked("minecraft:stick") && read()->blocked("mod:token") && read()->itemBlacklist.size() == 2);
+    setExclusions(nullptr, "bad:item:syntax");
+    assert(read()->blocked("mod:token"));
+    auto retained = read();
+    std::atomic<bool> go{false};
+    std::thread reader([&] {
+        go = true;
+        for (int i = 0; i < 8000; ++i) {
+            auto c = read();
+            assert(c->blocked("mod:token") && c->inspectKey == 'J');
+        }
+    });
+    while (!go) std::this_thread::yield();
+    for (int i = 0; i < 8000; ++i) power(powerUser, i % 2);
+    reader.join();
+    power(powerUser, 0);
+    assert(retained->enableMod && !read()->enableMod);
+    onSave(nullptr);
+    assert(!fs::exists(dir / "punchy_config.json.tmp"));
+    auto saved = Json::parse(std::ifstream(file));
+    assert(saved.at("futureOption") == "keep" && !saved.at("enableMod").get<bool>());
+    failRemoval = true;
+    assert(!stop());
+    failRemoval = false;
+    assert(stop() && removals == 2);
+    assert(start(dir) && !read()->enableMod && read()->disableArmPhysics && read()->blocked("mod:token"));
+    assert(read()->autoPerspective);
+    onReset(nullptr);
+    assert(!read()->autoPerspective);
+    assert(read()->enableMod && read()->itemBlacklist.empty() && read()->inspectKey == 'G');
+    assert(stop());
+    failSaveRegistration = true;
+    assert(!start(dir) && !registered && stop());
+    assert(FreeLibrary(dll));
+    std::ofstream(file) << "{broken";
+    assert(!start(dir) && stop());
+    std::string preserved;
+    std::ifstream(file) >> preserved;
+    assert(preserved == "{broken");
+    std::puts("PASS settings defaults, optional menu ABI, keys, blacklist, immutable reads, save, rollback and malformed file");
+    return 0;
+}
+#endif
+} // namespace punchy::settings
+#ifndef PUNCHY_MENU_FIXTURE
+int main() { return punchy::settings::check(); }
+#endif

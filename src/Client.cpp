@@ -1,6 +1,10 @@
 #include "Transform.h"
 #include "Providers.h"
 #include "Timeline.h"
+#include "Settings.h"
+#include "Gesture.h"
+#include "ll/api/event/EventBus.h"
+#include "ll/api/event/input/KeyInputEvent.h"
 
 #include "ll/api/memory/Hook.h"
 #include "ll/api/mod/RegisterHelper.h"
@@ -14,6 +18,7 @@
 #include "mc/deps/renderer/Camera.h"
 #include "mc/legacy/ActorRuntimeID.h"
 #include "mc/world/item/Item.h"
+#include "mc/util/MolangVariableMap.h"
 #include <array>
 #include <atomic>
 #include <mutex>
@@ -26,7 +31,23 @@ namespace punchy {
 namespace client {
 std::atomic_bool enabled{};
 std::mutex swingMutex;
-std::array<HandState, 4> slots{};
+struct PlayerSlot : HandState {
+    Gesture inspection{};
+    Vec2 angles{};
+    float yaw{}, pitch{};
+    int angleTick{-1};
+};
+std::array<PlayerSlot, 4> slots{};
+std::atomic_bool listening{};
+std::atomic_uint taps{};
+ll::event::ListenerPtr keyboard;
+void onKey(ll::event::KeyInputEvent& event) {
+    if (!enabled || !listening || !event.isDown()) return;
+    auto cfg = settings::read();
+    auto key = int(event.keyCode());
+    if (key && key == cfg->inspectKey) taps.fetch_or(1u);
+    if (key && key == cfg->inspectOldKey) taps.fetch_or(2u);
+}
 
 extern "C" __declspec(dllexport) int32_t Punchy_EpicModeV1() noexcept {
     auto owner = epicOwner();
@@ -34,10 +55,17 @@ extern "C" __declspec(dllexport) int32_t Punchy_EpicModeV1() noexcept {
     return owner == Owner::Combat ? PunchyEpicActive : PunchyEpicInactive;
 }
 
+extern "C" __declspec(dllexport) int Punchy_AutoPerspectiveV1() noexcept {
+    auto cfg = settings::read();
+    return enabled && cfg->enableMod && cfg->autoPerspective;
+}
+
 // Called on the Epic Fight player tick before it publishes a handoff.
 // Avoid recursive lookups and decline items with custom render paths.
 extern "C" __declspec(dllexport) int Punchy_AcceptsViewV1(char const* main, char const* off) noexcept {
-    return enabled && main && off && gripFor(main) != Grip::Reserved && gripFor(off) != Grip::Reserved;
+    if (!enabled || !main || !off) return 0;
+    auto cfg = settings::read();
+    return cfg->enableMod && !cfg->blocked(main) && !cfg->blocked(off) && gripFor(main) != Grip::Reserved && gripFor(off) != Grip::Reserved;
 }
 
 Selection selection(LocalPlayer const& player, ItemStack const& item) {
@@ -61,22 +89,66 @@ LL_TYPE_INSTANCE_HOOK(ObserveSwing, ll::memory::HookPriority::Normal, LocalPlaye
     &LocalPlayer::$swing, bool, ::ActorSwingSource source, ::HandSlot hand) {
     bool const accepted = origin(source, hand);
     if (accepted && enabled && hand == HandSlot::Mainhand && hasRuntimeID()) {
+        auto cfg = settings::read();
+        if (!cfg->enableMod || cfg->blocked(getCarriedItem().getTypeName()) ||
+            cfg->blocked(getOffhandSlot().getTypeName())) return accepted;
         auto slot = static_cast<unsigned>(getClientSubId());
         if (slot < slots.size()) {
             auto key = selection(*this, getCarriedItem());
             Swing event{key.actor, mTickCount, actionFor(source)};
             auto view = viewFor(slot, key.actor, event.tick);
             std::lock_guard lock(swingMutex);
+            slots[slot].inspection.cancel();
             if (slots[slot].enter(view.owner, key, event.tick)) slots[slot].accept(event);
         }
     }
     return accepted;
 }
 
+// The pack reads this variable only on the local first-person controller.
+// Never set the map flag, which can switch both arms into the map pose.
+class ArmVisibility {
+    MolangVariableMap& variables;
+    MolangVariableIndex grip{MolangVariableIndex::Unknown}, support{MolangVariableIndex::Unknown};
+    MolangVariableIndex x{MolangVariableIndex::Unknown}, y{MolangVariableIndex::Unknown}, z{MolangVariableIndex::Unknown};
+    void set(MolangVariableIndex& index, HashedString const& key, HashedString const& shortKey, float amount) {
+        if (amount == 0.f) return;
+        index = MolangVariable::getVariableIndex(key.getHash());
+        if (index == MolangVariableIndex::Unknown) index = MolangVariable::getVariableIndex(shortKey.getHash());
+        if (index != MolangVariableIndex::Unknown) variables.setMolangVariable(index, MolangScriptArg(amount));
+    }
+public:
+    explicit ArmVisibility(MolangVariableMap& map, bool show, float brace, glm::vec3 offset) : variables(map) {
+        static const HashedString full("variable.fabs_punchy_grip"), shortName("fabs_punchy_grip");
+        static const HashedString left("variable.fabs_punchy_support"), shortLeft("fabs_punchy_support");
+        set(grip, full, shortName, show ? 1.f : 0.f);
+        set(support, left, shortLeft, brace);
+        if (brace > 0) {
+            static const HashedString vx("variable.fabs_punchy_left_x"), sx("fabs_punchy_left_x");
+            static const HashedString vy("variable.fabs_punchy_left_y"), sy("fabs_punchy_left_y");
+            static const HashedString vz("variable.fabs_punchy_left_z"), sz("fabs_punchy_left_z");
+            set(x, vx, sx, offset.x);
+            set(y, vy, sy, offset.y);
+            set(z, vz, sz, offset.z);
+        }
+    }
+    ~ArmVisibility() {
+        for (auto id : {grip, support, x, y, z}) {
+            if (id != MolangVariableIndex::Unknown) variables.setMolangVariable(id, MolangScriptArg(0.f));
+        }
+    }
+};
+
 struct Pass {
     LocalPlayer* player;
     MatrixStack& stack;
     Pose motion;
+    int mainId;
+    bool show;
+    Pose other;
+    float brace;
+    glm::vec3 offset;
+    bool sprite;
     bool applied{};
 };
 thread_local Pass* current{};
@@ -98,33 +170,72 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         actor = nullptr;
     }
     if (!actor) return draw();
+    auto cfg = settings::read();
+    bool focused = slot == 0 && ctx.mClientInstance.getMouseGrabbed() &&
+                   ctx.mClientInstance.isInGameInputEnabled();
+    if (!slot) listening = focused && cfg->enableMod;
+    unsigned pressed = slot ? 0u : taps.exchange(0);
+    auto clear = [&] {
+        std::lock_guard lock(swingMutex);
+        slots[slot] = {};
+    };
+    if (!cfg->enableMod) { clear(); return draw(); }
     auto const& hands = *mHandAnimationState;
     auto const& main = hands[HandSlot::Mainhand];
     auto const& other = *hands[HandSlot::Offhand].mItem;
     auto const& item = *main.mItem;
+    if ((!item.isNull() && cfg->blocked(item.getTypeName())) ||
+        (!other.isNull() && cfg->blocked(other.getTypeName()))) { clear(); return draw(); }
     auto key = selection(*actor, item);
     int tick = actor->mTickCount;
     auto view = viewFor(slot, key.actor, tick);
     int remaining = actor->getItemUseDuration();
+    auto grip = item.isNull() ? Grip::Fist : gripFor(item.getTypeName());
+    auto secondary = other.isNull() ? Grip::Fist : gripFor(other.getTypeName());
+    auto down = [&](int key, unsigned bit) {
+        return key && ((pressed & bit) || (focused && (GetAsyncKeyState(key) & 0x8000)));
+    };
     Swing swing;
+    Inspection inspect;
+    MotionInput input{};
     bool animate;
     {
         std::lock_guard lock(swingMutex);
-        animate = slots[slot].enter(view.owner, key, tick);
+        auto& state = slots[slot];
+        if (state.selected.actor != key.actor || state.selected.dimension != key.dimension || tick < state.lastTick)
+            state = {};
+        animate = state.enter(view.owner, key, tick);
+        inspect = state.inspection.update(view.owner, key, other.isNull() ? -1 : int(other.getId()), tick,
+            grip, secondary, down(cfg->inspectKey, 1), down(cfg->inspectOldKey, 2),
+            !remaining && focused && !actor->mAttackAnim && !actor->mOAttackAnim);
+        if (state.angleTick != tick) {
+            auto const& rot = actor->getRotation();
+            bool adjacent = state.angleTick >= 0 && state.angleTick == tick - 1;
+            state.pitch = adjacent ? rot.x - state.angles.x : 0.f;
+            state.yaw = adjacent ? rot.y - state.angles.y : 0.f;
+            state.angles = rot;
+            state.angleTick = tick;
+        }
+        input.yawDelta = state.yaw;
+        input.pitchDelta = state.pitch;
         if (remaining > 0) slots[slot].swing = {};
         swing = slots[slot].swing;
     }
     if (!animate) return draw();
-    if (!other.isNull() && gripFor(other.getTypeName()) == Grip::Reserved) return draw();
-    auto grip = item.isNull() ? Grip::Fist : gripFor(item.getTypeName());
-    if (grip == Grip::Reserved) return draw();
+    if (secondary == Grip::Reserved || grip == Grip::Reserved) return draw();
     auto const& delta = actor->getPosDelta();
+    input.vertical = delta.y;
+    input.swimming = actor->isSwimming();
+    input.crawling = actor->isCrawling() && !input.swimming;
+    input.climbing = cfg->enableClimbAnimation && !input.swimming && actor->onClimbableBlock();
+    input.falling = delta.y < -.08f && !actor->isOnGround();
     Frame frame{
         tick, ctx.mFrameAlpha, std::hypot(delta.x, delta.z), actor->isSprinting(),
         grip, swing.forFrame(key.actor, tick),
         actor->mOAttackAnim, actor->mAttackAnim, main.mPreviousHeight, main.mHeight, view.sway
     };
-    Pose motion{};
+    Pose motion{}, offMotion{};
+    float brace{};
     if (remaining > 0) {
         auto const& held = actor->getCarriedItem();
         if (item.isNull() || !item.mItem || held.isNull() || item.getId() != held.getId()) return draw();
@@ -135,10 +246,30 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         if (use == Use::None) return draw();
         motion = sampleUse(use, item.mItem->getMaxUseDuration(&item), remaining, frame.partial);
     } else {
-        motion = sampleAction(frame, swing, key.actor);
+        motion = sampleHand(frame, swing, key.actor, *cfg, input, inspect, false, false);
+        if (!other.isNull() || (inspect.actor && cfg->showArms)) {
+            auto const& off = hands[HandSlot::Offhand];
+            Frame support = frame;
+            support.grip = secondary;
+            support.previousHeight = off.mPreviousHeight;
+            support.height = off.mHeight;
+            support.swing = support.previousSwing = 0;
+            offMotion = sampleHand(support, {}, key.actor, *cfg, input, inspect, true, true);
+            if (other.isNull()) {
+                Pose amount{};
+                if (inspect.seconds() > 0 && inspect.start <= tick) {
+                    float age = (float(tick - inspect.start) + frame.partial) * cfg->animationSpeed / 110.f;
+                    if (age < inspect.seconds())
+                        amount = motion_detail::inspectPose(inspect.style, age / inspect.seconds(), true);
+                }
+                brace = smooth(-amount.x / .12f);
+            }
+        }
     }
-    Pass pass{actor, *screen.camera.worldMatrixStack, motion};
-    if (pass.motion == Pose{}) return draw();
+    Pass pass{actor, *screen.camera.worldMatrixStack, motion, item.isNull() ? -1 : int(item.getId()), cfg->showArms && !item.isNull(), offMotion, brace,
+        brace > 0 ? supportOffset(motion, brace) : glm::vec3{0.f},
+        grip == Grip::Blade || grip == Grip::Pick || grip == Grip::Hammer || grip == Grip::Shovel};
+    ArmVisibility playerVisible(*actor->mMolangVariables, pass.show, brace, pass.offset);
     struct Reset {
         ~Reset() { current = nullptr; }
     } reset;
@@ -150,8 +281,14 @@ LL_TYPE_INSTANCE_HOOK(ArmModel, ll::memory::HookPriority::Normal, DataDrivenMode
     &DataDrivenModel::render, void, std::shared_ptr<::DataDrivenRenderer> renderer,
     ::ActorRenderData& data, ::Vec3 const& position, ::Vec3 const& camera) {
     auto draw = [&] { origin(std::move(renderer), data, position, camera); };
-    if (!current || data.mIsInUI || data.mActor != current->player || data.mItemStack)
-        return draw();
+    if (!current || data.mIsInUI || current->applied) return draw();
+    bool isItem = bool(data.mItemStack);
+    if (isItem) {
+        if ((data.mActor && data.mActor != current->player) || data.mItemStack->isNull() ||
+            data.mItemStack->getId() != current->mainId) return draw();
+    } else if (data.mActor != current->player) return draw();
+    bool separate = !isItem && &data.mVariables != &*current->player->mMolangVariables;
+    ArmVisibility visible(data.mVariables, separate && current->show, separate ? current->brace : 0.f, current->offset);
     drawWithMotion(current->stack, current->motion, current->applied, draw);
 }
 
@@ -159,10 +296,18 @@ LL_TYPE_INSTANCE_HOOK(HeldItem, ll::memory::HookPriority::Normal, ItemInHandRend
     &ItemInHandRenderer::renderItem, void, ::BaseActorRenderContext& ctx, ::Actor& actor,
     ::ItemStack const& item, bool json, ::ItemContextFlags flags, bool asIs, bool main) {
     auto draw = [&] { origin(ctx, actor, item, json, flags, asIs, main); };
-    if (!current || !main || &actor != current->player ||
+    if (!current || &actor != current->player ||
         (unsigned(flags) & unsigned(ItemContextFlags::UIPass)) ||
         &*ctx.mScreenContext.camera.worldMatrixStack != &current->stack) return draw();
-    drawWithMotion(current->stack, current->motion, current->applied, draw);
+    auto pose = main ? current->motion : current->other;
+    if (main && current->show && current->sprite && !item.isNull() && item.getId() == current->mainId &&
+        item.getTypeName().starts_with("minecraft:")) {
+        auto shift = wristMatrix(pose) * glm::vec4{.06f, .088f, .10f, 0.f};
+        pose.x -= shift.x;
+        pose.y += shift.y;
+        pose.z -= shift.z;
+    }
+    drawWithMotion(current->stack, pose, current->applied, draw, !main);
 }
 
 class Mod {
@@ -173,11 +318,13 @@ public:
         return mod;
     }
     bool load() {
-        ll::mod::NativeMod::current()->getLogger().info("fABsPunchy 0.1.0-dev.3 | first-person client");
+        ll::mod::NativeMod::current()->getLogger().info("fABsPunchy 0.1.0-dev.6 | first-person client");
         return true;
     }
     bool enable() {
         if (enabled) return true;
+        if (!settings::start(ll::mod::NativeMod::current()->getConfigDir()))
+            ll::mod::NativeMod::current()->getLogger().warn("Some settings are unavailable");
         if (epicOwner() == Owner::Legacy) {
             ll::mod::NativeMod::current()->getLogger().info(
                 "First-person motion paused. This Epic Fight version does not report combat mode.");
@@ -186,6 +333,7 @@ public:
             (arm = arm || ArmModel::hook() >= 0) &&
             (held = held || HeldItem::hook() >= 0) &&
             (first = first || FirstPerson::hook() >= 0)) {
+            keyboard = ll::event::EventBus::getInstance().emplaceListener<ll::event::KeyInputEvent>(onKey);
             enabled = true;
             return true;
         }
@@ -195,13 +343,16 @@ public:
     }
     bool disable() {
         enabled = false;
+        listening = false;
+        taps = 0;
+        if (keyboard && ll::event::EventBus::getInstance().removeListener(keyboard)) keyboard.reset();
         if (first && FirstPerson::unhook()) first = false;
         if (held && HeldItem::unhook()) held = false;
         if (arm && ArmModel::unhook()) arm = false;
         if (swing && ObserveSwing::unhook()) swing = false;
         std::lock_guard lock(swingMutex);
         slots = {};
-        return !first && !held && !arm && !swing;
+        return settings::stop() && !keyboard && !first && !held && !arm && !swing;
     }
 };
 } // namespace client

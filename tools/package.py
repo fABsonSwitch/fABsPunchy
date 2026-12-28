@@ -26,8 +26,12 @@ def package(root):
     pe = unpack_from("<I", raw, 60)[0]
     if (raw[pe:pe+6] != b"PE\0\0\x64\x86" or b"ll_mod_load\0" not in raw
             or (NAME + " " + version + " |").encode() not in raw
-            or b"Motion samples views" in raw):
+            or b"Motion samples views" in raw or b"CHECK grip" in raw or b"tune.txt" in raw):
         raise ValueError("Expected a matching x64 client without diagnostic counters")
+    for path in ("manifest.json", "render_controllers/fabs_punchy.json", "animations/fabs_punchy.json"):
+        asset = f"resource_packs/Punchy/{path}"
+        files[asset] = (root / asset).read_bytes()
+        json.loads(files[asset])
     archive = BytesIO()
     with ZipFile(archive, "w", compression=ZIP_DEFLATED) as out:
         for name, data in files.items():

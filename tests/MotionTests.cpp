@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
+#include <string>
 
 using namespace punchy;
 
@@ -22,6 +23,17 @@ bool bounded(Pose const& p) {
 }
 
 int main() {
+    bool weapons = true;
+    for (auto tier : {"wooden", "stone", "golden", "iron", "diamond", "netherite"}) {
+        std::string base = std::string("epicfight:") + tier + "_";
+        for (auto name : {"greatsword", "longsword", "tachi"}) weapons &= gripFor(base + name) == Grip::Blade;
+        for (auto name : {"dagger", "spear"}) weapons &= gripFor(base + name) == Grip::General;
+    }
+    check(weapons && gripFor("epicfight:bokken") == Grip::Blade &&
+          gripFor("epicfight:uchigatana") == Grip::Blade, "eligible Epic Fight weapons");
+    check(gripFor("epicfight:glove") == Grip::Reserved && gripFor("epicfight:iron_staff") == Grip::Reserved &&
+          gripFor("other:iron_dagger") == Grip::Reserved && gripFor("epicfight:extra_tachi") == Grip::Reserved,
+          "unsupported families stay with their own renderer");
     HandState hand;
     check(hand.enter(resolve(false, nullptr)), "standalone owns motion");
     hand.swing = {23, 100, Action::Mine};

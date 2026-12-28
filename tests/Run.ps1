@@ -14,7 +14,7 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "Fixture $kind did not compile" }
     }
     Copy-Item build/fixtures/legacy/fABsEpicFight.dll build/fixtures/legacy/fABsPunchyMoves.dll -Force
-    foreach ($test in 'MotionTests','TransformTests','ProviderTests','TimelineTests') {
+    foreach ($test in 'MotionTests','TransformTests','ProviderTests','TimelineTests','GestureTests') {
         & cl.exe /nologo /std:c++20 /EHsc /W4 /WX /Isrc "/external:I$includePath" /external:W0 "/Fo:build/$test.obj" "/Fe:build/$test.exe" "tests/$test.cpp"
         if ($LASTEXITCODE -ne 0) { throw "$test did not compile" }
         & "./build/$test.exe"

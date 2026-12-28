@@ -1,0 +1,41 @@
+{
+  "format_version": "1.8.0",
+  "animations": {
+    "animation.player.first_person.empty_hand": {
+      "loop": true,
+      "bones": {
+        "rightarm": {
+          "position": [
+            13.5,
+            -10,
+            12
+          ],
+          "rotation": [
+            "95 + 7.5 * v.is_using_vr",
+            "7.5 * v.is_using_vr - 45",
+            "115 - 2.5 * v.is_using_vr"
+          ]
+        },
+        "rightitem": {
+          "position": [
+            "0.35 * (v.fabs_punchy_grip ?? 0)",
+            "q.get_default_bone_pivot('rightarm',1) - 7 - q.get_default_bone_pivot('rightitem',1) + 0.75 * (v.fabs_punchy_grip ?? 0)",
+            "-q.get_default_bone_pivot('rightitem',2) - 1.45 * (v.fabs_punchy_grip ?? 0)"
+          ]
+        },
+        "leftarm": {
+          "position": [
+            "(v.fabs_punchy_left_x ?? 0)",
+            "(v.fabs_punchy_left_y ?? 0)",
+            "(v.fabs_punchy_left_z ?? 0)"
+          ],
+          "rotation": [
+            "(v.fabs_punchy_support ?? 0) > 0 ? 95 : 0",
+            "(v.fabs_punchy_support ?? 0) * 48",
+            "(v.fabs_punchy_support ?? 0) > 0 ? -115 : 0"
+          ]
+        }
+      }
+    }
+  }
+}

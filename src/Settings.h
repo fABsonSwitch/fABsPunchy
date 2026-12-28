@@ -1,0 +1,34 @@
+#pragma once
+
+#include <filesystem>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace punchy::settings {
+struct Config {
+    bool enableMod{true};
+    bool autoPerspective{};
+    bool showArms{true};
+    bool enableSway{true};
+    bool disableArmPhysics{};
+    bool enableCustomWalk{true};
+    bool enableSprintArmSwing{true};
+    bool enableFallArmAnimation{true};
+    bool enableClimbAnimation{true};
+    bool enableSwimAnimation{true};
+    bool enableCrawlAnimation{true};
+    float animationSpeed{5.5f};
+    float sprintArmSwingIntensity{1.f};
+    float sprintArmSwingSpeed{}; // Zero is the normal pace.
+    int inspectKey{'G'}, inspectOldKey{'J'}; // Windows virtual keys, 0 is unbound.
+    std::vector<std::string> itemBlacklist;
+    bool blocked(std::string_view id) const noexcept;
+};
+
+// Keep a single immutable snapshot for all decisions in a render pass.
+std::shared_ptr<Config const> read() noexcept;
+bool start(std::filesystem::path const& configDir) noexcept;
+bool stop() noexcept;
+} // namespace punchy::settings

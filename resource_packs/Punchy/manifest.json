@@ -1,0 +1,29 @@
+{
+  "format_version": 2,
+  "header": {
+    "name": "fABs Punchy!",
+    "description": "First-person hands",
+    "version": [
+      0,
+      1,
+      6
+    ],
+    "min_engine_version": [
+      1,
+      21,
+      100
+    ],
+    "uuid": "4353811c-aabc-4d1d-ab59-040039275fdd"
+  },
+  "modules": [
+    {
+      "type": "resources",
+      "version": [
+        0,
+        1,
+        6
+      ],
+      "uuid": "a6dedbf8-79f5-4907-bf29-3f16c8171088"
+    }
+  ]
+}

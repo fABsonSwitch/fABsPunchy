@@ -2,15 +2,19 @@
 
 First-person hand and item animations for Minecraft Bedrock on Windows, built for LeviLamina.
 
-**Development preview** · Source only. No playable release is available yet.
+**Development preview** Â· Source only. No playable release is available yet.
 
-The first build adds motion to bare-hand swings, swords, axes, pickaxes, shovels and held blocks. It uses the local player's swing and equip progress. Attack timing, damage and block breaking stay with the game.
+Punchy! animates your hands and held items as you walk, sprint, climb, swim, mine, eat and drink. It leaves attack timing, damage and block breaking to the game. Bows, shields, maps and other specialised items keep their own poses.
 
-The client leaves active item use and specialised poses such as bows, maps and shields to Bedrock. In-game testing is in progress.
+## Controls
 
-## Epic Fight
+Press **G** to inspect a sword or **J** for the classic inspection. Use **F8 → fABs Punchy!** with ModMenuBE to rebind either key, adjust motion, hide the extra arms or exclude specific items. If another mod uses G, choose a free key under **Sword inspection**.
 
-Punchy! yields both hands to Epic Fight in combat and resumes in build mode when the Epic Fight client provides its combat mode through `EpicFight_InCombatV1`. The published Epic Fight 1.0.1 client lacks this signal. With that version installed, Punchy! pauses in both modes to prevent overlapping animations.
+## Playing with Epic Fight
+
+Install the two clients separately. Epic Fight 1.0.2 adds the handoff for locally hosted worlds. Punchy! handles supported items at rest. Epic Fight takes over for attacks, weapon trails, guards and special stances. With Epic Fight 1.0.1 installed, Punchy! pauses to prevent overlapping animations.
+
+Under **Combat camera**, choose **Keep current view** to stay in first person when attacking from first person, or **Third person in combat** to switch to a rear view automatically. The second option restores the previous view when you leave combat. Pressing F5 overrides that automatic return.
 
 ## Building the client
 
@@ -21,7 +25,7 @@ xmake f -p windows -a x64 -m release --target_type=client
 xmake -j 2
 ```
 
-The build produces `bin/fABsPunchy/`. The native entry point is `fABsPunchy.dll`. There is no dedicated-server component.
+Run `python tools/package.py` to package the compiled client and bundled resource pack. The build produces `bin/fABsPunchy/`. The native entry point is `fABsPunchy.dll`. There is no dedicated-server component.
 
 ## Development checks
 

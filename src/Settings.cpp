@@ -1,0 +1,370 @@
+#include "Settings.h"
+
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <nlohmann/json.hpp>
+#ifndef PUNCHY_SETTINGS_TEST
+#include "ll/api/mod/NativeMod.h"
+#endif
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstdint>
+#include <fstream>
+#include <mutex>
+#include <span>
+#include <stdexcept>
+
+namespace punchy::settings {
+bool Config::blocked(std::string_view id) const noexcept {
+    return !id.empty() && std::binary_search(itemBlacklist.begin(), itemBlacklist.end(), id);
+}
+
+namespace {
+using Json = nlohmann::ordered_json;
+using Text = char const*;
+constexpr char mod[] = "fABsPunchy";
+std::atomic<std::shared_ptr<Config const>> snapshot{std::make_shared<Config const>()};
+
+void warn(Text message) noexcept {
+#ifndef PUNCHY_SETTINGS_TEST
+    try {
+        if (auto self = ll::mod::NativeMod::current()) self->getLogger().warn("Punchy settings. {}", message);
+    } catch (...) {}
+#else
+    OutputDebugStringA(message);
+#endif
+}
+
+struct Toggle {
+    Text id, label, tip;
+    bool Config::* field;
+    bool inverse{};
+};
+Toggle general[]{
+    {"enableMod", "Enable Punchy!", "Enable first-person hand and item motion.", &Config::enableMod},
+    {"showArms", "Show arms", "Show the hand with a supported held item.", &Config::showArms},
+    {"enableSway", "Hand sway", "Allow gentle motion while idle.", &Config::enableSway},
+    {"disableArmPhysics", "Arm physics", "Let arms lag and settle when you move.", &Config::disableArmPhysics, true},
+};
+Toggle movement[]{
+    {"enableCustomWalk", "Walking motion", "Use Punchy's walking animation.", &Config::enableCustomWalk},
+    {"enableSprintArmSwing", "Sprint arm swing", "Swing the arms while sprinting.", &Config::enableSprintArmSwing},
+    {"enableFallArmAnimation", "Falling", "Animate the arms while falling.", &Config::enableFallArmAnimation},
+    {"enableClimbAnimation", "Climbing", "Animate the arms on ladders and vines.", &Config::enableClimbAnimation},
+    {"enableSwimAnimation", "Swimming", "Animate the arms while swimming.", &Config::enableSwimAnimation},
+    {"enableCrawlAnimation", "Crawling", "Animate the arms while crawling.", &Config::enableCrawlAnimation},
+};
+struct Slider {
+    Text id, label, tip;
+    float Config::* field;
+    double low, high;
+};
+Slider sliders[]{
+    {"animationSpeed", "Animation speed", "5.5 is the normal pace.", &Config::animationSpeed, .1, 11.},
+    {"sprintArmSwingIntensity", "Sprint swing intensity", "Negative values reverse the swing.",
+     &Config::sprintArmSwingIntensity, -4., 4.},
+    {"sprintArmSwingSpeed", "Sprint swing speed", "Zero is the normal pace.",
+     &Config::sprintArmSwingSpeed, -.9, 2.},
+};
+
+struct Keys {
+    std::vector<int> codes{0};
+    std::string choices{"Unbound\0", 8};
+    void add(int key, std::string const& label) {
+        codes.push_back(key);
+        choices += label;
+        choices += '\0';
+    }
+    Keys() {
+        for (int k = 'A'; k <= 'Z'; ++k) {
+            std::string label(1, char(k));
+            if (k == 'K' || k == 'Y') label += " (Epic Fight)";
+            add(k, label);
+        }
+        for (int i = 0; i < 10; ++i) add(VK_NUMPAD0 + i, "Numpad " + std::to_string(i));
+        for (int i = 9; i <= 12; ++i) add(VK_F1 + i - 1, "F" + std::to_string(i));
+    }
+    int64_t index(int code) const {
+        auto it = std::find(codes.begin(), codes.end(), code);
+        return it == codes.end() ? -1 : it - codes.begin();
+    }
+};
+Keys const keys;
+struct Binding {
+    Text id, label;
+    int Config::* field;
+};
+Binding binds[]{
+    {"inspectKey", "Inspect sword", &Config::inspectKey},
+    {"inspectOldKey", "Inspect sword (classic)", &Config::inspectOldKey},
+};
+
+constexpr uint32_t textLimit = 4096;
+std::vector<std::string> parseIds(std::string_view text) {
+    std::vector<std::string> ids;
+    constexpr std::string_view separators = ", \t\n\r";
+    while (!text.empty()) {
+        auto first = text.find_first_not_of(separators);
+        if (first == text.npos) break;
+        text.remove_prefix(first);
+        auto next = text.find_first_of(separators);
+        std::string id(text.substr(0, next));
+        if (id.find(':') == id.npos) id.insert(0, "minecraft:");
+        auto colon = id.find(':');
+        if (!colon || colon + 1 == id.size() || colon != id.rfind(':') ||
+            id.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_:./-") != id.npos)
+            throw std::invalid_argument("Use lowercase item IDs such as minecraft:map.");
+        ids.push_back(std::move(id));
+        if (next == text.npos) break;
+        text.remove_prefix(next);
+    }
+    std::sort(ids.begin(), ids.end());
+    ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+    return ids;
+}
+std::string asText(std::vector<std::string> const& ids) {
+    std::string text;
+    for (auto const& id : ids) {
+        if (!text.empty()) text += ", ";
+        text += id;
+    }
+    return text;
+}
+
+Config decode(Json const& data) {
+    if (!data.is_object()) throw std::invalid_argument("Expected a JSON object.");
+    Config c;
+    c.autoPerspective = data.value("autoPerspective", false);
+    for (auto group : {std::span<Toggle>(general), std::span<Toggle>(movement)})
+        for (auto const& t : group) c.*t.field = data.value(t.id, c.*t.field);
+    for (auto const& s : sliders) c.*s.field = float(std::clamp(data.value(s.id, double(c.*s.field)), s.low, s.high));
+    for (auto const& b : binds) {
+        if (!data.contains(b.id)) continue;
+        auto const& raw = data.at(b.id);
+        if (!raw.is_number_integer() || raw < 0 || raw > 255 || keys.index(raw.get<int>()) < 0)
+            throw std::invalid_argument("Unsupported inspection key.");
+        c.*b.field = raw.get<int>();
+    }
+    if (c.inspectKey == c.inspectOldKey) c.inspectOldKey = 0;
+    if (data.contains("itemBlacklist"))
+        c.itemBlacklist = parseIds(asText(data.at("itemBlacklist").get<std::vector<std::string>>()));
+    return c;
+}
+void encode(Json& data, Config const& c) {
+    for (auto group : {std::span<Toggle>(general), std::span<Toggle>(movement)})
+        for (auto const& t : group) data[t.id] = c.*t.field;
+    for (auto const& s : sliders) data[s.id] = std::round(double(c.*s.field) * 10000.) / 10000.;
+    for (auto const& b : binds) data[b.id] = c.*b.field;
+    data["autoPerspective"] = c.autoPerspective;
+    data["itemBlacklist"] = c.itemBlacklist;
+}
+
+// Only menu changes and file I/O use this mutex. The render and swing
+// hooks read a shared immutable snapshot and never hold an I/O lock.
+std::mutex editor;
+std::filesystem::path path;
+Json document;
+std::string draft;
+bool dirty{}, writable{};
+
+bool saveLocked() {
+    if (!dirty || !writable) return true;
+    encode(document, *read());
+    auto temp = path;
+    temp += L".tmp";
+    std::filesystem::create_directories(path.parent_path());
+    std::ofstream output(temp, std::ios::binary | std::ios::trunc);
+    output << document.dump(2) << '\n';
+    output.close();
+    if (!output || !MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+        return false;
+    dirty = false;
+    return true;
+}
+void save(void*) noexcept {
+    try {
+        std::lock_guard lock(editor);
+        if (saveLocked()) return;
+    } catch (...) {}
+    warn("Could not save punchy_config.json. The previous file was kept.");
+}
+
+template<class Change>
+void edit(Change change) noexcept {
+    try {
+        std::lock_guard lock(editor);
+        auto next = std::make_shared<Config>(*read());
+        change(*next);
+        snapshot.store(std::move(next));
+        dirty = true;
+    } catch (...) { warn("Setting ignored. Check the value and try again."); }
+}
+int getToggle(void* p) {
+    auto& t = *static_cast<Toggle*>(p);
+    return (*read()).*t.field != t.inverse;
+}
+void setToggle(void* p, int value) {
+    auto& t = *static_cast<Toggle*>(p);
+    edit([&](Config& c) { c.*t.field = bool(value) != t.inverse; });
+}
+double getNumber(void* p) { return (*read()).*static_cast<Slider*>(p)->field; }
+void setNumber(void* p, double value) {
+    auto& s = *static_cast<Slider*>(p);
+    if (std::isfinite(value)) edit([&](Config& c) { c.*s.field = float(std::clamp(value, s.low, s.high)); });
+}
+int64_t getCamera(void*) { return read()->autoPerspective ? 1 : 0; }
+void setCamera(void*, int64_t index) {
+    if (index == 0 || index == 1) edit([=](Config& c) { c.autoPerspective = index == 1; });
+}
+int64_t getKey(void* p) { return keys.index((*read()).*static_cast<Binding*>(p)->field); }
+void setKey(void* p, int64_t index) {
+    if (index < 0 || size_t(index) >= keys.codes.size()) return;
+    auto field = static_cast<Binding*>(p)->field;
+    edit([&](Config& c) {
+        auto& other = field == &Config::inspectKey ? c.inspectOldKey : c.inspectKey;
+        auto key = keys.codes[size_t(index)];
+        if (key && key == other) other = c.*field;
+        c.*field = key;
+    });
+}
+void getItems(void*, char* out, uint32_t capacity) {
+    if (!out || !capacity) return;
+    std::lock_guard lock(editor);
+    out[draft.copy(out, capacity - 1)] = '\0';
+}
+void setItems(void*, Text value) {
+    if (!value || std::string_view(value).size() >= textLimit) return;
+    edit([&](Config& c) {
+        draft = value;
+        c.itemBlacklist = parseIds(draft);
+    });
+}
+void reset(void*) { edit([](Config& c) { c = {}; draft.clear(); }); }
+
+// ModMenuBE C ABI, version 1 prefix. Only the controls used by Punchy
+// are required. Newer tables can add entries after unregister.
+struct Api {
+    using Action = void(*)(void*);
+    template<class T> using Getter = T(*)(void*);
+    template<class T> using Setter = void(*)(void*, T);
+    uint32_t version, size;
+    int (*beginScreen)(Text, Text);
+    int (*addCategory)(Text, Text, Text);
+    int (*addHeader)(Text, Text);
+    int (*addBool)(Text, Text, Text, Text, Getter<int>, Setter<int>, void*);
+    int (*addInt)(Text, Text, Text, Text, int64_t, int64_t, Getter<int64_t>, Setter<int64_t>, void*);
+    int (*addFloat)(Text, Text, Text, Text, double, double, double, Text, Getter<double>, Setter<double>, void*);
+    int (*addString)(Text, Text, Text, Text, uint32_t, decltype(&getItems), Setter<Text>, void*);
+    int (*addEnum)(Text, Text, Text, Text, Text, Getter<int64_t>, Setter<int64_t>, void*);
+    int (*addButton)(Text, Text, Text, Text, Action, void*);
+    int (*setOnSave)(Text, Action, void*);
+    int (*setExternalScreen)(Text, Action, void*);
+    int (*setMetadata)(Text, Text);
+    int (*unregister)(Text);
+};
+bool registered{};
+struct Menu {
+    HMODULE dll{};
+    Api const* lookup() {
+        if (!GetModuleHandleExW(0, L"ModMenuBE.dll", &dll)) return nullptr;
+        using Query = Api const*(*)(uint32_t);
+        auto query = reinterpret_cast<Query>(GetProcAddress(dll, "ModMenu_GetApi"));
+        auto api = query ? query(1) : nullptr;
+        if (!api || !api->version || api->size < sizeof(Api) || !api->unregister) return nullptr;
+        return api;
+    }
+    ~Menu() { if (dll) FreeLibrary(dll); }
+};
+
+bool configure(Api const& api) {
+    if (!api.beginScreen || !api.addCategory || !api.addBool || !api.addFloat || !api.addString ||
+        !api.addEnum || !api.addButton || !api.setOnSave || !api.beginScreen(mod, "fABs Punchy!")) return false;
+    registered = true;
+    auto switches = [&](std::span<Toggle> group) {
+        for (auto& t : group)
+            if (!api.addBool(mod, t.id, t.label, t.tip, getToggle, setToggle, &t)) return false;
+        return true;
+    };
+    auto slider = [&](Slider& s) {
+        return api.addFloat(mod, s.id, s.label, s.tip, s.low, s.high, .1, "%.1f", getNumber, setNumber, &s);
+    };
+    if (!api.addCategory(mod, "general", "General") || !switches(general) || !slider(sliders[0]) ||
+        !api.addEnum(mod, "autoPerspective", "Combat camera",
+                     "With a compatible Epic Fight client, switch to rear view for combat and return afterward.",
+                     "Keep current view\0Third person in combat\0", getCamera, setCamera, nullptr) ||
+        !api.addString(mod, "itemBlacklist", "Excluded items", "Use comma-separated IDs such as minecraft:map, minecraft:stick.",
+                       textLimit, getItems, setItems, nullptr) ||
+        !api.addButton(mod, "reset", "Restore defaults", "Reset motion, exclusions and both inspection keys.", reset, nullptr) ||
+        !api.addCategory(mod, "movement", "Movement") || !switches(movement) ||
+        !slider(sliders[1]) || !slider(sliders[2]) ||
+        !api.addCategory(mod, "keys", "Sword inspection")) return false;
+    for (auto& b : binds)
+        if (!api.addEnum(mod, b.id, b.label, "Choose Unbound to disable. Reusing the other inspection key swaps them.",
+                         keys.choices.c_str(), getKey, setKey, &b)) return false;
+    return api.setOnSave(mod, save, nullptr) != 0;
+}
+
+bool load(std::filesystem::path const& dir) {
+    std::lock_guard lock(editor);
+    dirty = writable = false;
+    draft.clear();
+    snapshot.store(std::make_shared<Config const>());
+    path = dir / L"punchy_config.json";
+    document = Json::object();
+    if (std::filesystem::exists(path)) {
+        std::ifstream input(path, std::ios::binary);
+        if (!input) return false;
+        document = Json::parse(input);
+        auto c = decode(document);
+        draft = asText(c.itemBlacklist);
+        snapshot.store(std::make_shared<Config const>(std::move(c)));
+    } else dirty = true;
+    writable = true;
+    return saveLocked();
+}
+} // namespace
+
+std::shared_ptr<Config const> read() noexcept { return snapshot.load(); }
+
+bool start(std::filesystem::path const& dir) noexcept {
+    if (registered) return true;
+    try {
+        if (!load(dir)) {
+            warn("Cannot access punchy_config.json. Check the config directory.");
+            return false;
+        }
+    } catch (...) {
+        warn("Could not load punchy_config.json. Using defaults and leaving the original untouched.");
+        return false;
+    }
+    try {
+        Menu menu;
+        if (auto api = menu.lookup()) {
+            if (configure(*api)) return true;
+            if (registered && api->unregister(mod)) registered = false;
+            warn("ModMenuBE registration failed. File settings remain active.");
+            return false;
+        }
+        return true;
+    } catch (...) {
+        warn("ModMenuBE unavailable. File settings remain active.");
+        return false;
+    }
+}
+
+bool stop() noexcept {
+    try {
+        if (registered) {
+            Menu menu;
+            auto api = menu.lookup();
+            if (menu.dll && (!api || !api->unregister(mod))) return false;
+            registered = false;
+        }
+        save(nullptr);
+        return true;
+    } catch (...) { return false; }
+}
+} // namespace punchy::settings

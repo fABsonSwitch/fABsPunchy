@@ -53,12 +53,34 @@ int main() {
     check(!applied && stack.frames.size() == 1 && stack.frames.back() == base, "matrix restored");
     drawWithMotion(stack, p, applied, [&] {
         check(stack.frames.back() == arm, "separate item draw has identical grip");
-        auto const wrist = glm::vec4{.38f, -.36f, -.56f, 1.f};
+        auto const wrist = glm::vec4{-.675f, -.55f, .96f, 1.f};
         auto const point = glm::inverse(base) * wrist;
         auto moved = arm * point;
-        check(glm::length(moved - wrist - glm::vec4{p.x, p.y, p.z, 0.f}) < .00001f,
+        check(glm::length(moved - wrist - glm::vec4{-p.x, p.y, -p.z, 0.f}) < .00001f,
               "wrist pivot stays attached through scaled model rotation");
     });
+    auto left = forSide(p, true);
+    drawWithMotion(stack, left, applied, [&] {
+        auto const wrist = glm::vec4{.675f, -.55f, .96f, 1.f};
+        auto moved = stack.frames.back() * (glm::inverse(base) * wrist);
+        check(glm::length(moved - wrist - glm::vec4{-left.x, left.y, -left.z, 0.f}) < .00001f,
+              "offhand rotation uses the left wrist pivot");
+        auto mirror = glm::scale(glm::mat4{1.f}, glm::vec3{-1.f, 1.f, 1.f});
+        auto expected = mirror * arm * mirror;
+        bool matches = true;
+        for (int i = 0; i < 4; ++i)
+            matches &= glm::length(stack.frames.back()[i] - expected[i]) < .00001f;
+        check(matches, "mirrored rotations and translations preserve blade alignment");
+    }, true);
+    check(!applied && stack.frames.size() == 1 && stack.frames.back() == base, "offhand restores stack");
+    for (float brace : {.01f, .5f, 1.f}) {
+        auto local = supportOffset(p, brace);
+        auto anchor = wristMatrix(p) * glm::vec4{-(5.f + local.x) * .05859375f,
+            (local.y - 2.f) * .05859375f - .205f, local.z * .05859375f, 1.f};
+        check(std::abs(anchor.y + 1.48f - .57f * brace) < .00001f &&
+              std::abs(anchor.x - .38f + .2f * brace) < .00001f,
+              "inspection keeps free shoulder below the frame");
+    }
     bool threw = false;
     try {
         drawWithMotion(stack, p, applied, [] { throw 1; });

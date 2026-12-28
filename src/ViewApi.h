@@ -18,6 +18,10 @@ enum PunchyMovesView {
 };
 typedef uint32_t (*PunchyMovesViewFn)(uint32_t subclient, uint64_t actor, int32_t tick);
 
+// Optional Punchy_AutoPerspectiveV1 returns 1 for rear-view combat,
+// 0 to preserve perspective. The combat provider owns the switch.
+typedef int (*PunchyAutoPerspectiveFn)(void);
+
 // fABsPunchy.dll exports Punchy_EpicModeV1. A body or camera provider can
 // consult this independent query without calling its own view function.
 // Negative means the Epic Fight provider is present without a usable signal.

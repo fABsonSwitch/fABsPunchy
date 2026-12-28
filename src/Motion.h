@@ -13,6 +13,19 @@ enum class Action { Swing, Mine, Place, Interact, Throw };
 
 constexpr Grip gripFor(std::string_view id) {
     if (id.empty() || id == "minecraft:air") return Grip::Fist;
+    if (id.starts_with("epicfight:")) {
+        id.remove_prefix(10);
+        if (id == "bokken" || id == "uchigatana") return Grip::Blade;
+        auto split = id.find('_');
+        if (split == id.npos) return Grip::Reserved;
+        auto tier = id.substr(0, split);
+        if (tier != "wooden" && tier != "stone" && tier != "golden" && tier != "iron" &&
+            tier != "diamond" && tier != "netherite") return Grip::Reserved;
+        auto family = id.substr(split + 1);
+        if (family == "greatsword" || family == "longsword" || family == "tachi") return Grip::Blade;
+        if (family == "dagger" || family == "spear") return Grip::General;
+        return Grip::Reserved;
+    }
     if (!id.starts_with("minecraft:")) return Grip::Reserved;
     id.remove_prefix(10);
     if (id == "filled_map" || id == "map" || id == "empty_map" || id == "spyglass" ||
@@ -53,6 +66,27 @@ struct Pose {
     bool operator==(Pose const&) const = default;
 };
 
+inline Pose operator+(Pose a, Pose b) {
+    return {a.x + b.x, a.y + b.y, a.z + b.z, a.pitch + b.pitch, a.yaw + b.yaw, a.roll + b.roll};
+}
+inline Pose operator*(Pose p, float weight) {
+    return {p.x * weight, p.y * weight, p.z * weight, p.pitch * weight, p.yaw * weight, p.roll * weight};
+}
+inline Pose forSide(Pose p, bool left) {
+    if (left) { p.x = -p.x; p.yaw = -p.yaw; p.roll = -p.roll; }
+    return p;
+}
+
+struct MotionInput {
+    float vertical{}, yawDelta{}, pitchDelta{}; // blocks per tick and degrees per tick
+    bool falling{}, climbing{}, swimming{}, crawling{};
+};
+
+struct MotionTuning {
+    float rate{1.f}, sprintIntensity{1.f}, sprintRate{1.f};
+    bool idle{true}, walk{true}, sprint{true}, opposite{};
+};
+
 inline float smooth(float t) {
     t = std::clamp(t, 0.f, 1.f);
     return t * t * (3.f - 2.f * t);
@@ -72,19 +106,24 @@ inline bool validFrame(Frame const& f) {
            unit(f.previousSwing) && unit(f.swing) && unit(f.previousHeight) && unit(f.height);
 }
 
-inline Pose sample(Frame const& f) {
+inline float cycleAngle(Frame const& f, double ticks, double rate) {
+    // Reduce the integer tick before converting to float. This keeps the
+    // partial frame significant in very long-running worlds.
+    double phase = std::fmod((double(f.tick) + f.partial) * rate, ticks);
+    return float(2. * std::numbers::pi * phase / ticks);
+}
+
+inline Pose sample(Frame const& f, MotionTuning const& tuning) {
     if (!validFrame(f)) return {};
 
-    constexpr float tau = 2.f * std::numbers::pi_v<float>;
-    // Keep partial ticks precise in long sessions. No wall clock or render
-    // history is needed for pause, a repeated pass or a backwards seek.
-    auto cycle = [&](int ticks) { return tau * (f.tick % ticks + f.partial) / ticks; };
-    float stride = f.sway ? smooth(f.speed / .19f) : 0.f;
-    float gait = cycle(f.sprint ? 10 : 14);
-    float energy = stride * (f.sprint ? 1.55f : 1.f);
+    float moving = smooth(f.speed / .19f);
+    float stride = f.sway && (f.sprint ? tuning.sprint : tuning.walk) ? moving : 0.f;
+    float gait = cycleAngle(f, f.sprint ? 10. : 14., tuning.rate * (f.sprint ? tuning.sprintRate : 1.f));
+    float energy = stride * (f.sprint ? 1.55f * tuning.sprintIntensity : 1.f);
+    if (tuning.opposite) energy = -energy;
     float lateral = energy * std::sin(gait);
-    float bounce = energy * std::cos(2.f * gait);
-    float rest = f.sway ? (1.f - stride) * std::sin(cycle(60)) : 0.f;
+    float bounce = std::abs(energy) * std::cos(2.f * gait);
+    float rest = f.sway && tuning.idle ? (1.f - moving) * std::sin(cycleAngle(f, 60., tuning.rate)) : 0.f;
     float equip = smooth(1.f - std::lerp(f.previousHeight, f.height, f.partial));
     Pose out{
         .016f * lateral + .025f * equip,
@@ -94,6 +133,15 @@ inline Pose sample(Frame const& f) {
         1.1f * lateral,
         1.8f * lateral - 9.f * equip
     };
+    if (f.sprint) {
+        // Shoulder travel drives the forearm. Its rotation trails the
+        // forward stroke while the torso rises twice per gait cycle.
+        float forearm = energy * std::sin(gait - .35f);
+        out.z += .020f * forearm;
+        out.y -= .007f * std::abs(lateral);
+        out.pitch += 3.7f * forearm;
+        out.roll += 1.4f * lateral;
+    }
 
     float t = phase(f.previousSwing, f.swing, f.partial);
     // Independent anticipation, contact and follow-through envelopes.
@@ -131,4 +179,5 @@ inline Pose sample(Frame const& f) {
     }
     return out;
 }
+inline Pose sample(Frame const& f) { return sample(f, {}); }
 } // namespace punchy

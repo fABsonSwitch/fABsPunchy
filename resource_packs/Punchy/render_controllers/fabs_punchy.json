@@ -1,0 +1,33 @@
+{
+  "format_version": "1.8.0",
+  "render_controllers": {
+    "controller.render.player.first_person": {
+      "geometry": "Geometry.default",
+      "textures": [
+        "Texture.default"
+      ],
+      "materials": [
+        {
+          "*": "Material.default"
+        }
+      ],
+      "part_visibility": [
+        {
+          "*": false
+        },
+        {
+          "rightArm": "(v.fabs_punchy_grip ?? 0) || v.mainhand_map_or_photo || !q.is_item_equipped('main_hand')"
+        },
+        {
+          "rightSleeve": "(v.fabs_punchy_grip ?? 0) || v.mainhand_map_or_photo || !q.is_item_equipped('main_hand')"
+        },
+        {
+          "leftArm": "(v.fabs_punchy_support ?? 0) > 0 || v.two_handed_map || (!q.item_is_charged && (v.offhand_map_or_photo || (v.item_use_normalized > 0 && v.item_use_normalized < 1)))"
+        },
+        {
+          "leftSleeve": "(v.fabs_punchy_support ?? 0) > 0 || v.two_handed_map || (!q.item_is_charged && (v.offhand_map_or_photo || (v.item_use_normalized > 0 && v.item_use_normalized < 1)))"
+        }
+      ]
+    }
+  }
+}

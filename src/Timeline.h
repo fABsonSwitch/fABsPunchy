@@ -17,15 +17,16 @@ constexpr Timing mineTiming(Grip grip) {
     }
 }
 
-inline Pose sampleAction(Frame const& frame, Swing const& event, std::uint64_t actor) {
-    Pose p = sample(frame);
+inline Pose sampleAction(Frame const& frame, Swing const& event, std::uint64_t actor, MotionTuning const& tuning) {
+    Pose p = sample(frame, tuning);
     if (!event.actor || actor != event.actor || event.firstTick > event.tick || frame.tick < event.tick ||
         !validFrame(frame)) return p;
     float age = (float(std::int64_t(frame.tick) - event.tick) + frame.partial) * .05f;
     if (event.action == Action::Swing && frame.grip == Grip::Fist) {
         // A single extended recoil, with no second forward strike.
         constexpr float release = 1.2083f;
-        float weight = smooth((age - .12f) / .15f) * smooth((release - age) / (release - .27f));
+        float t = age * tuning.rate;
+        float weight = smooth((t - .12f) / .15f) * smooth((release - t) / (release - .27f));
         p.x += .014f * weight;
         p.y -= .016f * weight;
         p.roll += 3.f * weight;
@@ -34,9 +35,11 @@ inline Pose sampleAction(Frame const& frame, Swing const& event, std::uint64_t a
         // Eight ticks allow a continuous mining sequence across the
         // individual vanilla swings. Missed repeats ease out from here.
         constexpr float gap = 8.f / 20.f;
-        if (age >= gap + timing.release) return p;
-        double elapsed = (double(std::int64_t(frame.tick) - event.firstTick) + frame.partial) / 20.;
-        float blend = smooth(float(elapsed) / timing.lead) * smooth((gap + timing.release - age) / timing.release);
+        // The repeat threshold follows input ticks, even when clips are sped up.
+        float tail = std::max(age - gap, 0.f) * tuning.rate;
+        if (tail >= timing.release) return p;
+        double elapsed = (double(std::int64_t(frame.tick) - event.firstTick) + frame.partial) * tuning.rate / 20.;
+        float blend = smooth(float(elapsed) / timing.lead) * smooth(1.f - tail / timing.release);
         double loop = std::max(0., elapsed - timing.lead) / timing.loop;
         float turn = float(std::sin(2. * std::numbers::pi * loop));
         p.x -= .018f * blend;
@@ -45,6 +48,9 @@ inline Pose sampleAction(Frame const& frame, Swing const& event, std::uint64_t a
         p.yaw += blend * (1.7f + 1.1f * turn);
     }
     return p;
+}
+inline Pose sampleAction(Frame const& frame, Swing const& event, std::uint64_t actor) {
+    return sampleAction(frame, event, actor, {});
 }
 
 enum class Use { None, Eat, Drink };
