@@ -591,6 +591,14 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     int tick = actor->mTickCount;
     auto view = viewFor(slot,key.actor,tick);
     int remaining = actor->getItemUseDuration();
+    // The camera and the renderer's copy of a hotbar slot can change on
+    // different frames. Keep both phases of native spyglass zoom intact.
+    if (SpecialRoute::nativeZoom(actor->isScoping(),
+            remaining>0 && !actor->mItemInUse->mItem->isNull()
+                ? std::string_view{actor->mItemInUse->mItem->getTypeName()} : std::string_view{})) {
+        clear();
+        return draw();
+    }
     bool rangedUse{};
     if (remaining>0 && displacedConsume(*actor,key.slot)) remaining=0;
     if (remaining>0) {
@@ -796,6 +804,8 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         bool offGuard=secondaryStack.getTypeName()=="minecraft:shield" && !other.isNull() &&
             secondaryStack.getId()==other.getId() && (remaining>0 ? offUsing : blocking && !mainGuard);
         bool released=selected.isNull() && item.getTypeName()=="minecraft:trident" && !remaining;
+        auto* interaction=ctx.mClientInstance.getInput();
+        bool useHeld=interaction && interaction->mInteractActive;
         if (!consume.active && animate && cfg->showArms && bankForEquip && !blockMain && !blockOff && !binding &&
             !inspect.actor && (key==carried || offGuard || released) && !actor->mDestroyingBlock &&
             !(state.attackEvent && state.swing.actor == key.actor && state.swing.tick >= tick-1)) {
@@ -808,11 +818,16 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             route.id = held.isNull() ? std::string_view{} : std::string_view{id};
             route.off = off.isNull() ? std::string_view{} : std::string_view{offId};
             route.offId = off.isNull() ? -1 : int(off.getId());
-            route.blocked = (!mainGuard && route.offId != (other.isNull() ? -1 : int(other.getId()))) ||
+            route.blocked = SpecialRoute::liveMap(item.getTypeName()) ||
+                (!mainGuard && route.offId != (other.isNull() ? -1 : int(other.getId()))) ||
                 (!offGuard && grip == Grip::Reserved && !SpecialRoute::supports(id) && id != "minecraft:spyglass") ||
                 (secondary == Grip::Reserved && offId != "minecraft:shield");
             route.blocking = blocking;
             route.sneaking = actor->isSneaking();
+            route.useHeld = useHeld && ctx.mClientInstance.isInGameInputEnabled();
+            if (!cfg->disableArmPhysics && (id=="minecraft:shield" || offId=="minecraft:shield"))
+                route.shieldHit = actor->getStatusFlag(ActorFlags::BlockedUsingShield) ||
+                                  actor->getStatusFlag(ActorFlags::BlockedUsingDamagedShield);
             route.usingItem = remaining > 0;
             if (route.usingItem) {
                 auto const& active = *actor->mItemInUse;
@@ -839,8 +854,6 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         bool attackingNow=state.swing.actor==key.actor && state.swing.tick>=tick-1 &&
                           (state.swing.action==Action::Swing || state.swing.action==Action::Mine);
         std::optional<bool> activeHornLeft;
-        auto* interaction=ctx.mClientInstance.getInput();
-        bool useHeld=interaction && interaction->mInteractActive;
         if (remaining>0 && !consume.active) {
             auto const& active=*actor->mItemInUse;
             auto const& hand=offUsing?secondaryStack:selected;
@@ -1739,7 +1752,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     std::optional<Pass::Cast> cast;
     if (pass.modelsEnabled && pass.useArmFrame && !pass.binding && !pass.hideMain && !pass.handoff &&
         !item.isNull() && item.getTypeName()==fishing::rod && !actual.isNull() && actual.sameItemAndAuxAndBlockData(item) &&
-        actual.hasSameUserData(item) && actor->mLevel) {
+        actual.hasSameUserData(item) && actor->mLevel && !screen.camera.projectionMatrixStack->stack->empty()) {
         if (auto point=fishing::tip.load()) {
             auto* hook=actor->getLevel().fetchEntity(*actor->mFishingHookID,false);
             if (hook && !hook->mRemoved && hook->getEntityTypeId()==ActorType::FishingHook &&
@@ -1747,7 +1760,10 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
                 auto p=hook->getInterpolatedPosition(ctx.mFrameAlpha);
                 auto const& eye=ctx.mImpl->mCameraPosition.get();
                 glm::vec3 offset{p.x-eye.x,p.y-eye.y+.125f,p.z-eye.z};
-                cast.emplace(Pass::Cast{*projection._m,offset,fishing::adjust(*point,tuned.line)});
+                // The projection argument is the hand lens (66 degrees on the
+                // reference client). The line material uses the world camera
+                // on the stack. Projecting twice pulls the tip towards centre.
+                cast.emplace(Pass::Cast{screen.camera.getProjectionMatrix(),offset,fishing::adjust(*point,tuned.line)});
                 pass.cast=&*cast;
             }
         }

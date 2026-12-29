@@ -74,6 +74,15 @@ inline std::optional<glm::vec3> project(glm::vec3 point,glm::mat4 const& model,g
     auto clip=hand*basis*model*glm::vec4(point,1.f);
     auto transform=world*basis;
     if (!(clip.w>1.e-6f) || !(std::abs(glm::determinant(transform))>=1.e-8f)) return {};
+    // When the material and item already share the same projection,
+    // preserve the captured point exactly, even for a very short near plane.
+    if (hand==world) {
+        glm::vec4 item=model*glm::vec4(point,1.f);
+        if (!(item.w>1.e-6f)) return {};
+        glm::vec3 p=glm::vec3(item)/item.w;
+        if (!finite(p)) return {};
+        return p;
+    }
     auto result=glm::inverse(transform)*clip;
     if (!(result.w>1.e-6f)) return {};
     glm::vec3 p=glm::vec3(result)/result.w;

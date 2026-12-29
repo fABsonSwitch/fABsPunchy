@@ -105,8 +105,106 @@ void integration(clips::Bank& bank) {
     in.key.item++;
     check(frame(52).hideHands,"zoom stays native");
 }
+void shieldAndView(clips::Bank& bank) {
+    for (bool off:{false,true}) {
+        SpecialRoute route;
+        SpecialRoute::Input in;
+        in.key=player;
+        in.id=off ? "minecraft:iron_sword" : shield;
+        in.off=off ? shield : Name{};
+        in.offId=off ? 42 : -1;
+        in.useHeld=true;
+        auto at=[&](int tick) { return route.update(&bank,in,tick,.5f,1); };
+        check(!at(0).active,"holding Use cannot start an unconfirmed guard");
+        in.blocking=true;
+        auto raised=at(1);
+        check(raised.action==Guard && raised.left==off,"confirmed block owns the shield hand");
+        in.blocking=false;
+        if (off) ++in.key.slot;
+        check(at(4).action==Guard && at(8).weight==1 && at(10).left==off,
+              "held Use preserves the same guard through timer gaps");
+        in.useHeld=false;
+        check(at(11).active && at(14).weight<1 && !at(16).active,"guard releases in five ticks");
+        in.useHeld=in.blocking=true;
+        check(at(17).action==Guard,"second block begins");
+        in.blocking=false;
+        if (off) in.off={};
+        else ++in.key.slot;
+        check(!at(18).active,"held Use cannot carry a guard into a new slot");
+    }
+    SpecialRoute route;
+    SpecialRoute::Input in;
+    in.key=player;
+    in.off=shield;
+    in.offId=42;
+    in.blocking=true;
+    auto frame=[&](int tick){return route.update(&bank,in,tick,0,1);};
+    in.id="minecraft:empty_map";
+    check(frame(0).action==Guard,"empty map model can accompany a shield");
+    in.id="minecraft:filled_map";
+    check(!frame(1).active,"live map keeps native drawing when blocking");
+    in.id="minecraft:map";
+    check(!frame(2).active,"map alias keeps native drawing");
+    in.id="minecraft:spyglass";
+    in.blocking=false;
+    auto idle=frame(3);
+    check(!idle.active && !idle.hideHands && !SpecialRoute::nativeZoom(false,{}) &&
+          !SpecialRoute::nativeZoom(false,bow),"idle spyglass and other items do not engage zoom");
+    check(SpecialRoute::nativeZoom(true,{}) && SpecialRoute::nativeZoom(false,in.id),
+          "camera scope and active spyglass independently retain the native zoom pass");
+}
+void shieldImpact(clips::Bank& bank) {
+    for (bool off:{false,true}) {
+        SpecialRoute route,plain;
+        SpecialRoute::Input in;
+        in.key=player;
+        in.id=off ? "minecraft:iron_sword" : shield;
+        in.off=off ? shield : Name{};
+        in.offId=off ? 42 : -1;
+        in.blocking=true;
+        auto hit=[&](int tick,float partial,bool flag) {
+            in.shieldHit=false;
+            auto base=plain.update(&bank,in,tick,partial,1);
+            in.shieldHit=flag;
+            auto p=route.update(&bank,in,tick,partial,1);
+            if (!same(base.hand.arm,p.hand.arm) || p.left!=base.left || p.action!=base.action)
+                check(false,"shield impact must leave the player's actual arm and active hand unchanged");
+            auto frame=base.hand.arm*armFrame(off);
+            return glm::inverse(frame)*p.hand.item*glm::inverse(base.hand.item)*frame;
+        };
+        auto neutral=glm::mat4{1};
+        check(same(hit(1,0,false),neutral) && same(hit(5,0,true),neutral),
+              "guard and first impact instant are neutral");
+        auto rising=hit(5,.75f,true);
+        auto half=hit(6,0,true);
+        if (off) ++in.key.slot;
+        auto peak=hit(7,0,true);
+        float weight=-peak[3].z/(16.f*.12f);
+        check(weight>=.95f && weight<=1.05f && std::abs(half[3].z)<1.02f &&
+              std::abs(rising[3].z)<std::abs(half[3].z) && std::abs(rising[3].z)>.5f,
+              "shield impact rises over two ticks with partial time and bounded jitter");
+        auto expected=glm::translate(neutral,glm::vec3{0,-.02f,-.12f}*16.f*weight);
+        expected=glm::rotate(expected,glm::radians(-18.f*weight),{1,0,0});
+        expected=glm::rotate(expected,glm::radians((off?-4.f:4.f)*weight),{0,0,1});
+        check(same(peak,expected) && same(peak,hit(7,0,true)),
+              "impact is applied once before the shield display with mirrored roll");
+        check(!same(hit(9,.5f,true),neutral) && same(hit(10,0,true),neutral) &&
+              same(hit(12,.5f,true),neutral),"a latched hit flag cannot repeat the five-tick impact");
+        check(same(hit(13,0,false),neutral) && !same(hit(14,.8f,true),neutral),
+              "next genuine hit retriggers after the native flag clears");
+        if (off) ++in.offId;
+        else ++in.key.slot;
+        check(same(hit(15,0,true),neutral),"replacement shield cannot inherit an earlier impact");
+        in.blocking=false;
+        in.useHeld=true;
+        check(same(hit(16,0,false),neutral) && same(hit(17,.5f,true),neutral),
+              "input-only retention cannot confirm a fresh hit");
+    }
+}
 void run(clips::Bank& bank) {
     integration(bank);
+    shieldAndView(bank);
+    shieldImpact(bank);
     S state;
     constexpr S::Input use{true,true};
     auto at=[&](Name id,int tick,S::Input input={},Selection key=player,float rate=1.f) {

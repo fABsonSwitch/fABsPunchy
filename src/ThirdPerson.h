@@ -84,6 +84,20 @@ inline bool finite(glm::mat4 const& m) {
     return true;
 }
 
+// A stack can refer to a block even when Bedrock displays its inventory
+// sprite in the hand. Validate the sprite offset and uniform 3/8 scale
+// before discarding that display transform. A cube still uses its own bind.
+inline bool blockSprite(glm::mat4 const& display, bool left) {
+    // Stock 26.60.5 uses the same basis in both hands, with a shorter
+    // X offset on the left. A different basis may belong to a custom rig.
+    glm::mat4 expected{{.176192f,.305174f,-.128258f,0},
+                       {-.0641287f,-.111074f,-.352385f,0},
+                       {-.32476f,.1875f,0,0},{left ? 3.f/16 : 5.f/16,3.f/16,-3.f/16,1}};
+    for (int i=0;i<4;++i)
+        if (!glm::all(glm::lessThan(glm::abs(display[i]-expected[i]),glm::vec4{.001f}))) return false;
+    return true;
+}
+
 // Client 26.60.5 supplies a player root in blocks and item-bone translations
 // in model pixels. Accept the known stock sprite and cube offsets only.
 // A different root, owner-adjusted frame, or a custom socket stays native.
@@ -132,7 +146,8 @@ inline std::optional<glm::mat4> socketFrame(glm::mat4 const& root, glm::mat4 con
                 close(translation,glm::vec3{-1.6f,4.24f,0.f}/16.f);
     bool rod = hand == Hand::Main && !block && id=="minecraft:fishing_rod" &&
                close(translation,glm::vec3{1.6f,-.745744f,1.23509f}/16.f);
-    if (!tool && !rod && !close(translation,expected/16.f)) return {};
+    if (!tool && !rod && !close(translation,expected/16.f) &&
+        !(block && blockSprite(display,hand==Hand::Off))) return {};
     // ItemInHandLayer uses the arm itself, before the native item animation.
     auto shoulder=arm;
     for (int i=0;i<3;++i) shoulder[3][i]/=16.f;
@@ -229,7 +244,7 @@ inline std::optional<Display> socket(Rig kind, bool left, bool block,
     auto local=glm::vec3(display[3]);
     bool tool=!block && !left && close(local,glm::vec3{-1.6f,4.24f,0}/16.f);
     glm::vec3 offset=block ? glm::vec3{0,3,-5} : left ? glm::vec3{3.5f,2,-4} : glm::vec3{5,3,-3};
-    if (!tool && !close(local,offset/16.f)) return {};
+    if (!tool && !close(local,offset/16.f) && !(block && blockSprite(display,left))) return {};
 
     // SkeletonModel moves the shoulder before rotation. VexModel applies
     // its own scale and offset before the shared ItemInHandLayer transform.

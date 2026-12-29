@@ -102,6 +102,24 @@ int main() {
         java=glm::translate(java,{-side,2,-10});
         java=root*glm::scale(glm::mat4{1},glm::vec3{1.f/16})*java;
         for(int i=0;i<4;++i) assert(glm::length(java[i]-(*actual)[i])<.00001f);
+        if (!block) {
+            // Bedrock 26.60.5, F5 lantern and golden dandelion. The item
+            // stack still carries a block while the hand uses a sprite.
+            glm::mat4 sprite{{.176192f,.305174f,-.128258f,0},
+                             {-.0641287f,-.111074f,-.352385f,0},
+                             {-.32476f,.1875f,0,0},{0,0,0,1}};
+            auto check=[&](glm::mat4 transform) {
+                return socketFrame(root,transform,itemBone,h,true,arm,body,rest,n,"minecraft:lantern");
+            };
+            auto top=glm::translate(root*native,glm::vec3{left ? 3.f : 5.f,3,-3}/16.f)*sprite;
+            auto mesh=check(top);
+            assert(mesh);
+            for(int i=0;i<4;++i) assert(glm::length(java[i]-(*mesh)[i])<.00001f);
+            assert(!check(glm::scale(top,{1.f,1.1f,1.f})));
+            assert(!check(glm::translate(top,{0,.05f,0})));
+            top[0]+=top[1]*.08f;
+            assert(!check(top));
+        }
         auto tool=glm::translate(root*native,glm::vec3{-1.60001f,4.24f,-.0000038147f}/16.f);
         auto toolPose=socketFrame(root,tool,itemBone,h,block,arm,body,rest,n);
         assert(bool(toolPose)==(!left&&!block));

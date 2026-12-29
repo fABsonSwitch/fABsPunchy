@@ -72,6 +72,16 @@ int main() {
             assert(!calculate(top,glm::translate(item,{0,.02f,0})));
             assert(!calculate(top,glm::rotate(item,.02f,{0,1,0})));
             assert(!calculate(glm::scale(top,vec3{0}),item));
+            if (mode==0) {
+                mat4 display{{.176192f,.305174f,-.128258f,0},
+                             {-.0641287f,-.111074f,-.352385f,0},
+                             {-.32476f,.1875f,0,0},{left ? .1875f : .3125f,.1875f,-.1875f,1}};
+                auto sprite=root*normalized*display;
+                auto lantern=socket(rig.rig,left,true,root,sprite,item,arm,body,rest);
+                assert(lantern && lantern->left==left);
+                for(int i=0;i<4;++i) assert(glm::length(ref[i]-lantern->pose[i])<.00001f);
+                assert(!socket(rig.rig,left,true,root,glm::scale(sprite,vec3{2}),item,arm,body,rest));
+            }
             assert(!socket(rig.rig,!left,block,root,top,item,arm,body,rest));
             assert(!socket(rig.rig,left,!block,root,top,item,arm,body,rest));
             assert(!socket(rig.rig,left,block,root,top,item,arm,body,rest+vec3{2,0,0}));

@@ -12,6 +12,41 @@ class SpecialRoute {
     bool wasCast{};
     int crossbowStack{};
     int last{-1};
+    struct Impact {
+        Selection owner{};
+        int start{-1};
+        bool left{},latched{};
+        S::Pose apply(S::Pose p,Selection key,bool guarding,bool hit,int tick,float partial) {
+            bool edge=hit && !latched;
+            latched=hit;
+            if (p.action!=S::Action::Guard) {
+                start=-1;
+                return p;
+            }
+            if (edge && guarding) {
+                owner=key;
+                left=p.left;
+                start=tick;
+            }
+            if (start<0) return p;
+            if (owner!=key || left!=p.left || tick<start || tick-start>=5) {
+                start=-1;
+                return p;
+            }
+            // ShieldImpactPhysics applies after translateToHand, before
+            // the item rotations. Use a repeatable per-hit jitter phase.
+            float u=(tick-start+partial)/5.f;
+            auto seed=(key.actor+std::uint64_t(start)*137u)%360u;
+            float phase=glm::radians(float(seed))+u*6.283185307f;
+            float amplitude=smooth(u<.4f?u/.4f:(1.f-u)/.6f)*(1.f+.05f*std::sin(phase));
+            auto frame=p.hand.arm*armFrame(left);
+            auto delta=glm::translate(frame,glm::vec3{0,-.02f,-.12f}*(16.f*amplitude));
+            delta=glm::rotate(delta,glm::radians(-18.f*amplitude),{1,0,0});
+            delta=glm::rotate(delta,glm::radians((left?-4.f:4.f)*amplitude),{0,0,1});
+            p.hand.item=delta*glm::inverse(frame)*p.hand.item;
+            return p;
+        }
+    } impact;
 public:
     struct Input {
         Selection key{};
@@ -20,7 +55,14 @@ public:
         bool blocked{},usingItem{},offUse{},blocking{},sneaking{};
         bool cast{},charged{},loyalty{},riptide{};
         int elapsed{},quickCharge{},crossbowStack{};
+        bool useHeld{},shieldHit{};
     };
+    static constexpr bool nativeZoom(bool scoping,Name active) {
+        return scoping || active=="minecraft:spyglass";
+    }
+    static constexpr bool liveMap(Name id) {
+        return id=="minecraft:filled_map" || id=="minecraft:map";
+    }
     // Treat distinct server stack IDs as a replacement signal.
     // Temporary client request IDs cannot identify a stack.
     static constexpr bool replaced(int oldId,int newId) {
@@ -44,7 +86,10 @@ public:
     }
     void cancel() { *this={}; }
     S::Pose update(clips::Bank const* bank,Input const& in,int tick,float partial,float rate) {
-        if (!bank || in.blocked || !in.key.actor) { cancel(); return {}; }
+        if (!bank || in.blocked || !in.key.actor || liveMap(in.id) || liveMap(in.off)) {
+            cancel();
+            return {};
+        }
         if (tick<last || (last>=0 && tick-last>4)) cancel();
         bool observed=last>=0 && in.key==previous;
         if (observed && replaced(crossbowStack,in.crossbowStack)) right.cancel();
@@ -67,7 +112,9 @@ public:
         bool mainGuard=mainShield && (mainUse || (!offUse && in.blocking));
         S::Input q;
         q.usingItem=mainUse;
-        q.held=mainUse || (mainShield && in.sneaking);
+        // Keep an already confirmed block through brief native use gaps.
+        // The held input alone can never start a guard.
+        q.held=mainUse || (mainShield && (in.sneaking || in.useHeld));
         q.blocked=offUse || offGuard;
         q.elapsedTicks=in.elapsed;
         q.triggerTick=castChanged ? tick : -1;
@@ -80,7 +127,7 @@ public:
         auto main=right.update(bank,in.key,in.id,tick,partial,rate,q);
         if (!offShield || main.active || main.hideHands || mainUse) {
             left.cancel();
-            return main;
+            return impact.apply(main,in.key,mainGuard,in.shieldHit,tick,partial);
         }
         auto other=in.key;
         // The support hand has one slot. Scrolling the main hotbar must
@@ -91,8 +138,9 @@ public:
         guard.left=true;
         guard.blocking=offGuard;
         guard.usingItem=offUse;
-        guard.held=in.sneaking || offUse;
-        return left.update(bank,other,in.off,tick,partial,rate,guard);
+        guard.held=in.sneaking || offUse || in.useHeld;
+        auto support=left.update(bank,other,in.off,tick,partial,rate,guard);
+        return impact.apply(support,other,offGuard,in.shieldHit,tick,partial);
     }
     static glm::mat4 itemFrame(S::Pose const& p,Name id,bool mesh) {
         if (id=="minecraft:bow")

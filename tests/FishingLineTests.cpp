@@ -59,6 +59,21 @@ int main(int argc,char** argv) {
         assert(worst<.0001f);
         ++samples;
     }
+    {
+        // A cast with the 66-degree hand argument and a 70-degree active
+        // camera used to shift the attachment on an ultrawide window.
+        auto lens=glm::perspective(glm::radians(70.f),1720.f/664.f,.05f,500.f);
+        auto supplied=glm::perspective(glm::radians(66.f),1720.f/664.f,.05f,500.f);
+        auto actual=armToWorld(M{1})*bind;
+        auto contact=actual*glm::vec4(*p,1.f);
+        auto restored=project(*p,actual,M{1},lens,lens);
+        auto shifted=project(*p,actual,M{1},lens,supplied);
+        assert(restored && shifted && *restored==V(contact));
+        auto pixels=[&](V a){auto c=lens*glm::vec4(a,1); return glm::vec2(c)/c.w*glm::vec2{860,332};};
+        auto drift=glm::length(pixels(*shifted)-pixels(V(contact)));
+        assert(drift>15.f && glm::length(pixels(*restored)-pixels(V(contact)))<.01f);
+        std::cout<<"PASS matching camera on cast, previous drift "<<drift<<" pixels"<<std::endl;
+    }
     assert(!project(*p,M{1},M{1},M{1},M{0}));
     assert(!project(*p,M{1},M{1},M{0},M{1}));
     std::cout<<"PASS "<<samples<<" camera projections, maximum screen error "<<worst
