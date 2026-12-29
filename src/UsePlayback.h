@@ -50,7 +50,11 @@ public:
         if (id == "minecraft:egg" || id == "minecraft:snowball" || id == "minecraft:ender_pearl" ||
             id == "minecraft:ender_eye" || id == "minecraft:experience_bottle" ||
             id == "minecraft:splash_potion" || id == "minecraft:lingering_potion" ||
-            id == "minecraft:wind_charge") return "throw_item";
+            id == "minecraft:wind_charge") {
+            // Mounting or feeding an animal while carrying a projectile
+            // is an interaction. Only a separate use can launch the stack.
+            return kind==UseKind::Entity ? "interact" : "throw_item";
+        }
         return "interact";
     }
 private:

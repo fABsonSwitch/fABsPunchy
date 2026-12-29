@@ -73,12 +73,18 @@
 #include "mc/deps/renderer/Camera.h"
 #include "mc/legacy/ActorRuntimeID.h"
 #include "mc/entity/components/MoveInputComponent.h"
+#include "mc/deps/shared_types/legacy/Side.h"
 #include "mc/world/item/Item.h"
 #include "mc/util/MolangVariableMap.h"
 #include <array>
 #include <atomic>
 #include <mutex>
 
+#include "mc/client/renderer/Tessellator.h"
+#include "mc/client/renderer/SupplementaryFieldAutoGenerationMode.h"
+#include "mc/deps/minecraft_renderer/renderer/Mesh.h"
+#include "mc/deps/minecraft_renderer/renderer/MeshData.h"
+#include "FishingLine.h"
 #include "HandEditor.h"
 
 #ifndef LL_PLAT_C
@@ -173,7 +179,8 @@ extern "C" __declspec(dllexport) int Punchy_AutoPerspectiveV1() noexcept {
 extern "C" __declspec(dllexport) int Punchy_AcceptsViewV1(char const* main, char const* off) noexcept {
     if (!enabled || !main || !off) return 0;
     auto cfg = settings::read();
-    return cfg->enableMod && !cfg->blockedHand(main, off) && gripFor(main) != Grip::Reserved && gripFor(off) != Grip::Reserved;
+    return cfg->enableMod && !cfg->blockedHand(main, off) &&
+           acceptsEpicHands(cfg->showArms, gripFor(main), gripFor(off));
 }
 
 int crossbowStackId(ItemStack const& item) {
@@ -384,8 +391,28 @@ struct Pass {
     uint64_t actor{};
     uint32_t subclient{};
     int32_t tick{};
+    struct Cast {
+        glm::mat4 world;
+        glm::vec3 hook,tip;
+        std::optional<glm::vec3> anchor;
+        bool submitted{};
+    };
+    Cast* cast{};
 };
 thread_local Pass* current{};
+
+// Restrict this observer to a live local rod draw. High priority runs
+// before Physics Pro's normal-priority hook on the same strip.
+LL_TYPE_INSTANCE_HOOK(RodLine,ll::memory::HookPriority::High,Tessellator,&Tessellator::end,mce::Mesh,
+    ::Tessellator::UploadMode upload,std::string_view name,::SupplementaryFieldAutoGenerationMode extra) {
+    if (current && current->cast && !current->cast->submitted && current->cast->anchor &&
+        mMeshData->mMode==mce::PrimitiveMode::LineStrip &&
+        name=="Untagged Tessellator Mesh" && mMeshData->mPositions->size()==17) {
+        auto& cast=*current->cast;
+        cast.submitted=fishing::align(*mMeshData->mPositions,cast.hook,*cast.anchor);
+    }
+    return origin(upload,name,extra);
+}
 
 bool supportedInWater(LocalPlayer& player) {
     auto const& box = player.getAABB();
@@ -791,6 +818,12 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             if (animate && bankForEquip && cfg->showArms) {
                 sampleWorld(state,*actor,side,forward,wet,support,immersed,grounded,delta.y,fall,
                             input.swimming,cfg->enableSwimAnimation && overlay);
+                auto& ride=state.environment.ride;
+                if (movement && ride.kind==RidePlayback::Kind::Boat) {
+                    auto const& paddles=*movement->mIsPaddling;
+                    ride.paddles(paddles[unsigned(SharedTypes::Side::Left)],
+                                 paddles[unsigned(SharedTypes::Side::Right)]);
+                }
             } else state.environment={};
             Traversal::Input motionInput{
                 forward,side,delta.y,grounded,jump,input.climbing && cfg->enableClimbAnimation,
@@ -1002,12 +1035,13 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         q.disablePhysics=cfg->disableArmPhysics;
         q.water.mainBusy=q.ride.mainBusy=blockMain || occupied || low[0].active;
         q.water.offBusy=q.ride.offBusy=blockOff || occupied || low[1].active;
-        q.water.offItem=q.ride.offItem=!other.isNull();
-        q.ride.mainItem=!item.isNull();
+        q.water.offItem=!other.isNull();
         auto const mainType=item.isNull()?std::string{}:item.getTypeName();
         q.water.mainId=mainType;
         auto const offType=other.isNull()?std::string{}:other.getTypeName();
         q.water.offId=offType;
+        q.ride.mainItem=RidePlayback::Input::occupiesGrip(mainType);
+        q.ride.offItem=RidePlayback::Input::occupiesGrip(offType);
         q.dive=state.traversal.current.mode==Traversal::Dive;
         q.flight.swimTrack=q.dive;
         q.flight.offChanging=change.offActive;
@@ -1397,6 +1431,10 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     if (pass.useArmFrame && !pass.authored && !pass.inspectMesh && !inspect.actor && !pass.binding) {
         pass.hideMain=world.hideMain;
         pass.hideOff=world.hideOff;
+        if (world.offDrop>0) {
+            offArm[3].y-=world.offDrop;
+            pass.offTravel[3].y-=world.offDrop;
+        }
         if (lanternMain) {
             auto const* pose=&lights->arms[0];
             if (change.mainActive) Change::pin(pass.travel,pass.itemTravel,LanternMotion::hook(false,pose));
@@ -1528,6 +1566,22 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         ~Reset() { current = nullptr; }
     } reset;
     pass.playerVisibility=&playerVisible;
+    std::optional<Pass::Cast> cast;
+    if (pass.modelsEnabled && pass.useArmFrame && !pass.binding && !pass.hideMain && !pass.handoff &&
+        !item.isNull() && item.getTypeName()==fishing::rod && !actual.isNull() && actual.sameItemAndAuxAndBlockData(item) &&
+        actual.hasSameUserData(item) && actor->mLevel) {
+        if (auto point=fishing::tip.load()) {
+            auto* hook=actor->getLevel().fetchEntity(*actor->mFishingHookID,false);
+            if (hook && !hook->mRemoved && hook->getEntityTypeId()==ActorType::FishingHook &&
+                hook->getOwner()==actor && hook->getDimensionId()==actor->getDimensionId()) {
+                auto p=hook->getInterpolatedPosition(ctx.mFrameAlpha);
+                auto const& eye=ctx.mImpl->mCameraPosition.get();
+                glm::vec3 offset{p.x-eye.x,p.y-eye.y+.25f,p.z-eye.z};
+                cast.emplace(Pass::Cast{*projection._m,offset,fishing::adjust(*point,tuned.line)});
+                pass.cast=&*cast;
+            }
+        }
+    }
     current = &pass;
     draw();
     // The old stack may still be empty or batched into the player. Only
@@ -1794,6 +1848,12 @@ LL_TYPE_INSTANCE_HOOK(HeldItem, ll::memory::HookPriority::Normal, ItemInHandRend
                         frame = motion * hand;
                         auto tint=potion ? models::potionRgb(state.aux) : 0xffffffu;
                         if (models::draw(ctx,it->second,current->tick,tint)) {
+                            if (current->cast && state.cast && it->first==fishing::castModel &&
+                                !ctx.mScreenContext.camera.projectionMatrixStack->stack->empty()) {
+                                auto& cast=*current->cast;
+                                cast.anchor=fishing::project(cast.tip,frame,*current->view->getTop()._m,
+                                    ctx.mScreenContext.camera.getProjectionMatrix(),cast.world);
+                            }
                             if (id=="minecraft:mace" && item.isEnchanted()) {
                                 auto layer=[&](char const* key) {
                                     auto entry=bank->find(key);
@@ -1847,7 +1907,7 @@ LL_TYPE_INSTANCE_HOOK(HeldItem, ll::memory::HookPriority::Normal, ItemInHandRend
 
 class Mod {
     uses::Hooks useHooks;
-    bool swing{}, arm{}, held{}, first{}, environment{},worldBow{};
+    bool swing{}, arm{}, held{}, first{}, environment{},worldBow{},rodLine{};
 public:
     static Mod& instance() {
         static Mod mod;
@@ -1877,6 +1937,13 @@ public:
             if (std::filesystem::exists(path)) {
                 auto data = std::make_shared<models::Library>(models::read(path));
                 mod.getLogger().info("Loaded {} held item models", data->size());
+                if (auto rod=data->find(fishing::castModel); rod!=data->end() && data->contains(fishing::rod)) {
+                    if (auto point=fishing::modelTip(rod->second)) {
+                        rodLine=rodLine || RodLine::hook()>=0;
+                        if (rodLine) fishing::tip.store(std::make_shared<glm::vec3 const>(*point));
+                        else mod.getLogger().warn("Keeping native fishing line placement");
+                    }
+                }
                 meshes.store(std::move(data));
             }
         } catch (std::exception const& e) {
@@ -1910,6 +1977,8 @@ public:
     bool disable() {
         enabled = false;
         bool usesStopped=useHooks.disable();
+        fishing::tip.store(nullptr);
+        if (rodLine && RodLine::unhook()) rodLine=false;
         library.store(nullptr);
         meshes.store(nullptr);
         thirdMeshes.store(nullptr);
@@ -1927,7 +1996,7 @@ public:
         reactions = {};
         for (auto& prop : props) prop.clear();
         bool editorStopped = editor::stop();
-        return settings::stop() && usesStopped && editorStopped && !keyboard && !first && !held && !arm && !swing && !environment && !worldBow;
+        return settings::stop() && usesStopped && editorStopped && !keyboard && !first && !held && !arm && !swing && !environment && !worldBow && !rodLine;
     }
 };
 } // namespace client

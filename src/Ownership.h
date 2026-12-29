@@ -11,6 +11,13 @@ constexpr bool sameEquipProvider(Owner a,Owner b) {
     return a==b || (a==Owner::Build && b==Owner::Idle) || (a==Owner::Idle && b==Owner::Build);
 }
 
+// Epic Fight releases both wrists together. Keep its held-item rig
+// when Punchy's held hands are disabled. Bare fists still animate.
+constexpr bool acceptsEpicHands(bool showArms, Grip main, Grip off) {
+    if (main == Grip::Reserved || off == Grip::Reserved) return false;
+    return showArms || (main == Grip::Fist && off == Grip::Fist);
+}
+
 struct View {
     Owner owner{};
     bool sway{true};

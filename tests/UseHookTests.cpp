@@ -314,6 +314,12 @@ int main(int argc,char** argv){
         stack={"minecraft:goat_horn",26,7,&instrument};
         air=[] {return false;};
         assert(!client.perform(stack,side) && !poll(off));
+        next();air=[&]{p.duration=1;return false;};
+        assert(!client.perform(stack,side));
+        p.duration=0;
+        auto tap=frame(p,true,nullptr,std::nullopt,false);
+        assert(tap.pose.name=="use_horn" && tap.left==off);
+        dispatch.cancel();
         next();air=[&]{p.duration=12;return true;};
         assert(client.perform(stack,side));
         auto horn=frame(p,true,nullptr,off);

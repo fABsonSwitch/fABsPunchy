@@ -16,11 +16,24 @@ public:
         bool mainBusy{},offBusy{},mainItem{},offItem{},leftMain{};
         bool hasPaddles{},paddleLeft{},paddleRight{};
         float phaseLeft{-1},phaseRight{-1}; // Optional fractional paddle cycles.
+
+        float pitch{},headYaw{}; // Degrees relative to the controlled boat.
+
+        // BoatPaddles.onForearm leaves the paddle grip free for a worn
+        // shield. Active guarding still belongs to the action controller.
+        static bool occupiesGrip(std::string_view id) {
+            return !id.empty() && id!="minecraft:shield";
+        }
+        void paddles(bool left,bool right) {
+            hasPaddles=left || right;
+            paddleLeft=left;
+            paddleRight=right;
+        }
     };
     struct Pose {
         clips::Hand main{},off{};
         bool animateMain{},animateOff{},oars{},stowOff{},mounting{};
-        float phase{},motion{},leftReach{},rightReach{},reverse{};
+        float phase{},motion{},leftReach{},rightReach{},reverse{},offDrop{};
     };
 private:
     using Clip=clips::Clip;
@@ -38,7 +51,7 @@ private:
     };
     struct Frame {
         double phase{};
-        float motion{},pace{},drive[2]{};
+        float motion{},pace{},drive[2]{},pitch{},headYaw{};
         Spring reach[2]{},reverse{},twist{};
     } before{}, now{};
     Selection owner{};
@@ -65,6 +78,37 @@ private:
         auto inv=glm::inverse(bind);
         return bind*Traversal::blend(inv*a*bind,inv*b*bind,u)*inv;
     }
+    // BoatDriver swaps item and oar at the bottom of ArmHandoff's
+    // three-tick dip. Raising the new grip takes another four ticks.
+    int dip{7};
+    bool offOar{};
+    void stow(Input const& q,float effort) {
+        bool previous=stowed;
+        if (!q.mainItem || !q.offItem || q.offBusy) {
+            stowed=false;
+            settled=0;
+        } else if (!stowed && effort>.3f) {
+            stowed=true;
+            settled=0;
+        } else if (stowed && effort<.06f) {
+            if (++settled>=14) stowed=false;
+        } else settled=0;
+        if (q.offBusy || !q.offItem) dip=7;
+        else if (previous!=stowed) {
+            // Catch a reversal before the swap without hiding a visible
+            // stack. A hand already on the oar needs no second handoff.
+            dip=offOar==stowed ? 7 : last<started ? 3 : 0;
+        } else if (dip<7) ++dip;
+        offOar=!q.offBusy && (!q.offItem || (dip<3 ? !stowed : stowed));
+    }
+    float drop(float partial) const {
+        if (dip>=7) return 0;
+        float t=float(dip)+partial;
+        if (t<3) return .85f*(t/3)*(t/3);
+        float remaining=(7-t)/4;
+        return .85f*remaining*remaining*remaining;
+    }
+
     void step(Input const& q) {
         before=now;
         if (kind==Kind::Horse) {
@@ -73,6 +117,9 @@ private:
             now.phase+=.05;
             return;
         }
+        now.pitch=std::isfinite(q.pitch) ? std::clamp(q.pitch,-90.f,90.f) : 0.f;
+        now.headYaw=std::isfinite(q.headYaw) ? std::remainder(q.headYaw,360.f) : 0.f;
+        if (last<started) before=now;
         bool back=q.forward<0;
         bool drive[2]{q.paddleLeft,q.paddleRight};
         if (back) {
@@ -103,13 +150,9 @@ private:
             f=follow(f,wanted,f*wanted<0?.12f:std::abs(wanted)>std::abs(f)?.08f:.26f);
         }
         float effort=std::max(std::abs(now.drive[0]),std::abs(now.drive[1]));
-        if (!q.mainItem || !q.offItem || q.offBusy) stowed=false;
-        else if (!stowed && effort>.3f) { stowed=true; settled=0; }
-        else if (stowed && effort<.06f) {
-            if (++settled>=14) stowed=false;
-        } else settled=0;
+        stow(q,effort);
         bool freeMain=!q.mainBusy && !q.mainItem;
-        bool freeOff=!q.offBusy && (!q.offItem || stowed);
+        bool freeOff=offOar;
         bool free[2]{q.leftMain?freeMain:freeOff,q.leftMain?freeOff:freeMain};
         for (int i=0;i<2;++i) {
             bool pulls=free[i] && (drive[i] || (moving && !free[1-i]));
@@ -118,6 +161,35 @@ private:
         }
         now.twist.step(freeMain && freeOff ? 1.f : 0.f,10);
     }
+    // HorseRidingStateMachine blends raw v2 channels. The rotations
+    // pivot about each shoulder before its rest rotation is applied.
+    struct RidingKey {
+        glm::vec3 position{0},angles{0},scale{1};
+        static RidingKey at(clips::Channels const& c,float t) {
+            return {curve::sampleValidated(c.position,t,glm::vec3{0}),
+                    curve::sampleValidated(c.rotation,t,glm::vec3{0}),
+                    curve::sampleValidated(c.scale,t,glm::vec3{1})};
+        }
+        static RidingKey blend(RidingKey const& a,RidingKey const& b,float w) {
+            auto turn=b.angles-a.angles;
+            for (int i=0;i<3;++i) {
+                turn[i]=std::fmod(turn[i],360.f);
+                if (std::abs(turn[i])>180) turn[i]-=std::copysign(360.f,turn[i]);
+            }
+            return {glm::mix(a.position,b.position,w),a.angles+turn*w,glm::mix(a.scale,b.scale,w)};
+        }
+        glm::mat4 frame(glm::vec3 pivot) const {
+            // The v2 loader negates position Y. Bedrock camera space
+            // then flips model Y and Z and converts pixels to blocks.
+            auto p=position*glm::vec3{1,1,-1}/16.f;
+            auto r=glm::radians(angles);
+            auto m=glm::translate(glm::mat4{1},pivot+p);
+            m=glm::rotate(m,-r.z,{0,0,1});
+            m=glm::rotate(m,-r.y,{0,1,0});
+            m=glm::rotate(m, r.x,{1,0,0});
+            return glm::translate(glm::scale(m,scale),-pivot);
+        }
+    };
     Pose horse(clips::Bank const& bank,Input const& q,float elapsed,float alpha) const {
         auto idle=find(bank,"newhorse_riding_idle"),loop=find(bank,"newhorse_riding_loop");
         auto mount=find(bank,"newhorse_riding_mount");
@@ -126,18 +198,31 @@ private:
         p.motion=smooth(std::lerp(before.motion,now.motion,alpha));
         p.phase=elapsed;
         p.mounting=mount && elapsed<mount->length+.18f;
+        glm::mat4 camera{1};
+        float time{},entry{},release{};
+        if (p.mounting) {
+            // The mount uses raw seconds. Only idle and loop use speed.
+            time=std::min(elapsed,mount->length);
+            entry=smooth(elapsed/.14f);
+            release=smooth((elapsed-mount->length)/.18f);
+            auto root=RidingKey::at(mount->tracks[clips::Camera],time);
+            camera=RidingKey::blend({},root,entry*(1-release)).frame(glm::vec3{0});
+        }
         auto arm=[&](bool left) {
-            auto sample=[&](Clip const& clip,float t) {
-                auto raw=bank.sample(clip,t,left);
-                return clips::rebase(raw,bank.rig.sides[left],left).arm;
+            auto side=left ? clips::LeftArm : clips::RightArm;
+            auto sample=[&](Clip const* c) {
+                return c ? RidingKey::at(c->tracks[side],c->time(elapsed)) : RidingKey{};
             };
-            auto base=idle?sample(*idle,idle->time(elapsed)):glm::mat4{1};
-            if (loop) base=mix(base,sample(*loop,loop->time(elapsed)),p.motion,left);
+            auto pose=RidingKey::blend(sample(idle),sample(loop),p.motion);
             if (p.mounting) {
-                auto pose=sample(*mount,std::min(elapsed,mount->length));
-                if (elapsed<mount->length) base=mix(glm::mat4{1},pose,smooth(elapsed/.14f),left);
-                else base=mix(pose,base,smooth((elapsed-mount->length)/.18f),left);
+                auto const& c=mount->tracks[side];
+                // The stock mount only keys the left arm. The right arm
+                // keeps following the running idle/loop underneath.
+                bool keyed=!c.position.empty() || !c.rotation.empty() || !c.scale.empty();
+                if (keyed) pose=RidingKey::blend(RidingKey::at(c,time),pose,release);
+                if (entry<1) pose=RidingKey::blend({},pose,entry);
             }
+            auto base=camera*pose.frame(glm::vec3(armFrame(left)[3]));
             return clips::Hand{base,base};
         };
         p.animateMain=!q.mainBusy;
@@ -146,6 +231,27 @@ private:
         if (p.animateOff) p.off=arm(!q.leftMain);
         return p;
     }
+    // RowingRig.turnWithPitch softens the pitch around a point in eye
+    // space, then follows the player's yaw relative to the boat. Java eye
+    // space has the opposite X and Z axes from this renderer.
+    static glm::mat4 eye(float pitch,float yaw) {
+        constexpr glm::vec3 pivot{0,-.188f,.01f},x{1,0,0},y{0,1,0};
+        float a=std::abs(pitch);
+        float soft=a<=24 ? pitch : std::copysign(24.f+12.f*std::tanh((a-24.f)/12.f),pitch);
+        glm::mat4 result{1};
+        if (std::abs(yaw)>=.001f) {
+            result=glm::rotate(result,-glm::radians(pitch),x);
+            result=glm::rotate(result,glm::radians(yaw),y);
+            result=glm::rotate(result,glm::radians(pitch),x);
+        }
+        if (std::abs(1.88f*soft)>=.001f) {
+            result=glm::translate(result,pivot);
+            result=glm::rotate(result,-glm::radians(1.88f*soft),x);
+            result=glm::translate(result,-pivot);
+        }
+        return result;
+    }
+
     Pose boat(clips::Bank const& bank,Input const& q,float elapsed,float alpha) const {
         auto row=find(bank,"oar_row"), back=find(bank,"oar_row_back"), rest=find(bank,"oar_rest");
         auto oneLeft=find(bank,"oar_row_left"),oneRight=find(bank,"oar_row_right");
@@ -157,10 +263,13 @@ private:
         p.reverse=value(before.reverse,now.reverse);
         p.leftReach=value(before.reach[0],now.reach[0]);
         p.rightReach=value(before.reach[1],now.reach[1]);
-        p.stowOff=stowed;
+        p.stowOff=q.offItem && !q.offBusy && (dip<3 ? !stowed : stowed);
+        if (q.offItem && !q.offBusy) p.offDrop=drop(alpha);
         p.animateMain=!q.mainBusy && !q.mainItem;
-        p.animateOff=!q.offBusy && (!q.offItem || stowed);
+        p.animateOff=!q.offBusy && (!q.offItem || p.stowOff);
         p.oars=p.animateMain || p.animateOff;
+        auto view=eye(std::lerp(before.pitch,now.pitch,alpha),
+                      before.headYaw+alpha*std::remainder(now.headYaw-before.headYaw,360.f));
         auto arm=[&](bool left) {
             auto sample=[&](Clip const& clip,float phase) {
                 return Traversal::at(clip,phase*clip.length,left).arm;
@@ -174,6 +283,7 @@ private:
                 auto both=mix(lower,upper,p.leftReach,left);
                 result=mix(result,both,value(before.twist,now.twist),left);
             }
+            result=view*result;
             return clips::Hand{result,result};
         };
         if (p.animateMain) p.main=arm(q.leftMain);

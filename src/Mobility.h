@@ -19,6 +19,7 @@ struct Mobility {
         LanternMotion::Pose lantern[2]{};
         float tuning[2]{1,1};
         bool hideMain{},hideOff{};
+        float offDrop{};
     };
     WaterPlayback water{};
     RidePlayback ride{};
@@ -88,7 +89,10 @@ struct Mobility {
                 (left?p.hideOff:p.hideMain)=!pose.itemVisible;
             }
         }
-        p.hideOff|=mount.animateOff && mount.stowOff;
+        if (!reaction.active && !q.water.offBusy) {
+            p.hideOff|=mount.animateOff && mount.stowOff;
+            p.offDrop=mount.offDrop;
+        }
         return p;
     }
 };

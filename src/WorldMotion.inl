@@ -82,10 +82,14 @@ void sampleWorld(PlayerSlot& state,LocalPlayer& actor,float side,float forward,b
             q.ride.kind=K::Horse;
             break;
         case ActorType::BoatRideable: case ActorType::ChestBoatRideable:
-            // Bedrock does not expose named paddle fields in this SDK.
-            // Only derive rowing intent for the actual controlling rider.
-            if (actor.hasUniqueID() && vehicle->getControllingPlayer()==actor.getOrCreateUniqueID())
+            // Only the controlling rider can contribute paddle input.
+            // The caller reads MoveInputComponent after this ownership gate.
+            if (actor.hasUniqueID() && vehicle->getControllingPlayer()==actor.getOrCreateUniqueID()) {
                 q.ride.kind=K::Boat;
+                auto const& view=actor.getRotation();
+                q.ride.pitch=view.x;
+                q.ride.headYaw=view.y-vehicle->getRotation().y;
+            }
             break;
         default: break;
         }

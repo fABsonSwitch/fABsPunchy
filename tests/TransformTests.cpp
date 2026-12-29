@@ -181,7 +181,8 @@ int main() {
         glm::vec4 w{-.675f,-.55f,.96f,1.f};
         auto target = fit.arm * w;
         framed &= target.x >= -.816f && target.x <= .066f && target.z >= .839f && target.z <= 1.271f;
-        framed &= glm::length((fit.item * w - target) - (grip * w - arm * w)) < .00001f;
+        auto const hold=glm::vec4{palmPosition(armModelFrame()),1};
+        framed &= glm::length((fit.item * hold - fit.arm * hold) - (grip * hold - arm * hold)) < .00001f;
         framed &= glm::mat3(fit.item) == glm::mat3(grip);
         auto baseBone = clips::firstPersonFrame() * glm::mat3(glm::scale(glm::mat4(1), {1,-1,1})) *
                         clips::boneBasis({95,-45,115});

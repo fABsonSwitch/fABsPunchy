@@ -100,7 +100,11 @@ struct Panel {
         box(5,5,a-6,18,light);text(5,10,a-6,"HAND EDITOR",border,true);
         if(button(9,27,43,"Main",!off)&&off){off=false;scope=Scope::Item;target=held[off].id=="minecraft:air"?Target::Arm:Target::Item;resetScroll();}
         if(button(53,27,40,"Off",off)&&!off){off=true;scope=Scope::Item;target=held[off].id=="minecraft:air"?Target::Arm:Target::Item;resetScroll();}
-        auto cell=(a-99)/2;
+        auto cfg=settings::read();
+        bool line=fishing::editable(held[off].id,off,
+            cfg->items3D && cfg->showArms && !cfg->blocked(held[off].id),bool(fishing::tip.load()));
+        if (!line && target==Target::Line) {target=Target::Item;resetScroll();}
+        auto cell=(a-99)/(line?3:2);
         auto tab=[&](int i,Target t,std::string s,bool ok){
             if(button(96+i*cell,27,cell-1,s,target==t,ok)){
                 target=t;if(t==Target::Line)scope=Scope::Item;
@@ -109,6 +113,7 @@ struct Panel {
         };
         tab(0,Target::Item,"Item",held[off].id!="minecraft:air");
         tab(1,Target::Arm,"Arm",true);
+        if (line) tab(2,Target::Line,"Line",true);
 
         auto filter=[&](int i,Scope s,std::string name,bool ok){
             auto col=(a-15)/4;
@@ -118,9 +123,9 @@ struct Panel {
             }
         };
         filter(0,Scope::Item,"Item",true);
-        filter(1,Scope::Tag,"Tag",!held[off].tags.empty());
-        filter(2,Scope::Group,"Group",true);
-        filter(3,Scope::All,"All",true);
+        filter(1,Scope::Tag,"Tag",target!=Target::Line && !held[off].tags.empty());
+        filter(2,Scope::Group,"Group",target!=Target::Line);
+        filter(3,Scope::All,"All",target!=Target::Line);
         auto name=std::string(key());
         auto limit=size_t((a-20)/6);
         if(name.size()>limit)name="..."+name.substr(name.size()-limit+3);

@@ -22,6 +22,15 @@ HMODULE fixture(wchar_t const* path) {
 }
 
 int main() {
+    auto blade = gripFor("epicfight:iron_longsword"), dagger = gripFor("epicfight:iron_dagger");
+    auto bare = gripFor("minecraft:air");
+    check(acceptsEpicHands(true, blade, dagger) && acceptsEpicHands(true, blade, bare),
+          "supported idle weapons can use Punchy hands");
+    check(!acceptsEpicHands(false, blade, dagger) && !acceptsEpicHands(false, blade, bare) &&
+          !acceptsEpicHands(false, bare, dagger), "Show arms off keeps held wrists with Epic Fight");
+    check(acceptsEpicHands(false, bare, gripFor("")), "Show arms affects held items only");
+    check(!acceptsEpicHands(true, gripFor("epicfight:glove"), bare) &&
+          !acceptsEpicHands(true, blade, gripFor("minecraft:shield")), "special wrists stay together");
     check(viewFor(1, 44, 22).owner == Owner::Standalone, "both optional modules absent");
     auto moves = fixture(L"fABsPunchyMoves.dll");
     auto body = viewFor(1, 44, 20);

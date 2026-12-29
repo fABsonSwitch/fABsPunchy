@@ -35,6 +35,7 @@ void samples(clips::Bank const& bank) {
         {"minecraft:shears","shears_right",Entity,2.4f,false,true},
         {"minecraft:shears","shears_left",Block,2.4f,true,true},
         {"minecraft:snowball","throw_item",Air,5.5f},
+        {"minecraft:splash_potion","interact",Entity,2.1f},
         {"minecraft:ender_eye","throw_item",Block,5.5f},
     };
     for (auto const& q : cases) {

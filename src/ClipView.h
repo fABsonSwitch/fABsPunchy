@@ -47,7 +47,13 @@ inline Hand frameInspection(Hand pose) {
         reach(delta.z, delta.z > 0 ? .31f : .12f)
     };
     auto shift = glm::translate(glm::mat4(1), target - source);
-    return {anchorSleeve(shift * pose.arm), shift * pose.item, pose.itemVisible};
+    auto arm = shift * pose.arm;
+    auto sleeve = anchorSleeve(arm);
+    // The sleeve turns around the wrist, so the palm moves with it. Move
+    // the item by the same amount to keep the clip's grip on the hilt.
+    static auto const palm = glm::vec4{palmPosition(armModelFrame()),1.f};
+    auto follow = glm::translate(glm::mat4{1}, glm::vec3(sleeve * palm - arm * palm));
+    return {sleeve, follow * shift * pose.item, pose.itemVisible};
 }
 // Player sprites are children of rightitem. Resolve the grip rotation
 // relative to the arm in the first-person render controller's bone space.

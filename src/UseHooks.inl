@@ -104,7 +104,11 @@ struct Capture {
         bool airUse=event.input.kind==UseKind::Air;
         bool shot=event.input.kind==UseKind::Block && (blockHit || effect) &&
                   UsePlayback::select(event.id,event.input.kind,event.input.left)=="throw_item";
-        if ((airUse || shot) && effect) accepted=true;
+        // A short horn tap can finish before the first render. The native
+        // callback can decline the stack change but still start the note.
+        // Capture already checked idle state, stack identity and cooldown.
+        bool horn=airUse && event.id=="minecraft:goat_horn";
+        if (((airUse || shot) && effect) || (horn && heldUse(*local))) accepted=true;
         if (!accepted && !airUse && !shot) {
             if (!blockHit || event.input.kind!=UseKind::Block || event.id!="minecraft:bone_meal") return;
             event.input.fallback=true;
@@ -120,7 +124,6 @@ struct Capture {
         }
         // The horn starts a single V2 clip when Bedrock accepts the use.
         // A held horn stays latched by the pre-action heldUse check.
-        bool horn=event.input.kind==UseKind::Air && event.id=="minecraft:goat_horn";
         if (horn && (event.before!=event.after || event.aux!=event.resultAux)) return;
         mailbox.record(std::move(event),!horn && heldUse(*local));
     }
