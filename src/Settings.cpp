@@ -175,6 +175,9 @@ std::string asText(Config const& c, bool compact = false) {
     return text;
 }
 
+void updateEmptyHand(Config& c) {
+    c.emptyHandVanilla=std::find(c.itemBlacklist.begin(),c.itemBlacklist.end(),"minecraft:air")!=c.itemBlacklist.end();
+}
 Config decode(Json const& data) {
     if (!data.is_object()) throw std::invalid_argument("Expected a JSON object.");
     Config c;
@@ -201,6 +204,7 @@ Config decode(Json const& data) {
     if (c.inspectReworkKey == c.inspectKey || c.inspectReworkKey == c.inspectOldKey) c.inspectReworkKey = 0;
     if (c.editorKey == c.inspectKey || c.editorKey == c.inspectOldKey || c.editorKey == c.inspectReworkKey) c.editorKey = 0;
     if (data.contains("itemBlacklist")) data.at("itemBlacklist").get_to(c.itemBlacklist);
+    updateEmptyHand(c);
     if (data.contains("blacklistApplyDualHanded")) data.at("blacklistApplyDualHanded").get_to(c.blacklistApplyDualHanded);
     return c;
 }
@@ -299,6 +303,7 @@ void setItems(void*, Text value) {
     edit([&](Config& c) {
         if (draft.size() >= textLimit) throw std::invalid_argument("Edit the full list in punchy_config.json.");
         c.itemBlacklist = parseIds(value, &c.blacklistApplyDualHanded);
+        updateEmptyHand(c);
         draft = value;
     });
 }

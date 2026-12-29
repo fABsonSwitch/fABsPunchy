@@ -398,6 +398,7 @@ struct Pass {
     bool hasPalm{};
     glm::mat4 travel{1}, offTravel{1}, itemTravel{1};
     bool useArmFrame{};
+    bool nativeEmpty{};
     bool inspectMesh{};
     std::shared_ptr<ThirdBanks const> offBank{};
     glm::mat4 offModel{1};
@@ -672,6 +673,8 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     auto offRule = other.isNull() ? Scope::None : cfg->exclusion(other.getTypeName());
     bool blockMain = rule != Scope::None;
     bool blockOff = offRule != Scope::None;
+    bool vanillaEmpty=cfg->emptyHandVanilla && item.isNull() && actual.isNull();
+    bool vanillaLeft=cfg->emptyHandVanilla && !cfg->showEmptyOffhand && other.isNull();
     if (rule == Scope::Both || offRule == Scope::Both || (blockMain && (blockOff || other.isNull()))) {
         clear();
         return draw();
@@ -1005,10 +1008,12 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
                             input.swimming,cfg->enableSwimAnimation && overlay);
                 auto& ride=state.environment.ride;
                 if (cfg->disableBoatFirstPersonAnimations) ride.disableRowing();
-                if (movement && ride.kind==RidePlayback::Kind::Boat) {
-                    auto const& paddles=*movement->mIsPaddling;
-                    ride.paddles(paddles[unsigned(SharedTypes::Side::Left)],
-                                 paddles[unsigned(SharedTypes::Side::Right)]);
+                if (movement && ride.kind!=RidePlayback::Kind::None) {
+                    if (ride.kind==RidePlayback::Kind::Boat) {
+                        auto const& paddles=*movement->mIsPaddling;
+                        ride.paddles(paddles[unsigned(SharedTypes::Side::Left)],
+                                     paddles[unsigned(SharedTypes::Side::Right)]);
+                    }
                     using F=::MoveInputState::Flag;
                     bool unlocked=ctx.mClientInstance.isInGameInputEnabled() &&
                         !movement->mFlagValues->test(unsigned(::MoveInputComponent::Flag::MoveInputStateLocked));
@@ -1078,7 +1083,8 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         }
         if (busy || blockMain || special.active || use.active || switching) state.swing = {};
         swing = state.swing;
-        bool bare = animate && !use.active && !special.active && !blockMain && !busy && item.isNull() && !inspect.actor;
+        bool bare = animate && !use.active && !special.active && !blockMain && !busy && item.isNull() &&
+                    !vanillaEmpty && !inspect.actor;
         punch = state.punch.update(bankForEquip.get(),bare ? swing : Swing{},key.actor,tick,
                                    ctx.mFrameAlpha,motion_detail::tuning(*cfg,false).rate);
         // Bedrock emits repeated Mine swings during one destruction gesture.
@@ -1086,7 +1092,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         bool digging = focused && actor->mDestroyingBlock;
         bool miningEvent = swing.actor == key.actor && swing.action == Action::Mine;
         bool attacking = state.attackEvent && swing.actor == key.actor && swing.action == Action::Swing;
-        bool canMine = animate && !switching && !use.active && !special.active && focused && !blockMain && !busy && !inspect.actor &&
+        bool canMine = animate && !vanillaEmpty && !switching && !use.active && !special.active && focused && !blockMain && !busy && !inspect.actor &&
                        (item.isNull() || cfg->showArms) && grip != Grip::Reserved &&
                        secondary != Grip::Reserved && (miningEvent || digging || (attacking && grip == Grip::Blade) ||
                            ((state.mining.playing() || state.strike.playing()) && !swing.actor)) &&
@@ -1645,14 +1651,14 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             auto contact = glm::vec4(palmPosition(armModelFrame()),1.f);
             pass.itemTravel[3] += pass.travel*contact - pass.itemTravel*contact;
         }
-        if (!change.offActive && !hit.active && low[1].active && stroke[1].weight == 0 && !blockOff) {
+        if (!change.offActive && !hit.active && low[1].active && stroke[1].weight == 0 && !blockOff && !vanillaLeft) {
             offArm = pass.offTravel = armFrame(true) * low[1].arm * glm::inverse(armFrame(true));
             if (other.isNull()) {
                 if (!freeLeft) pass.offTravel[3].y -= low[1].drop/16.f;
                 pass.sleeve = travelSleeve(wristMatrix(pass.motion)*pass.travel,wristMatrix(left,true)*pass.offTravel);
                 pass.brace = brace = 1.f;
             }
-        } else if (!change.offActive && !hit.active && stroke[1].weight > 0 && !blockOff) {
+        } else if (!change.offActive && !hit.active && stroke[1].weight > 0 && !blockOff && !vanillaLeft) {
             auto const& gripFrame = stroke[1].hand;
             auto base=freeLeft ? emptyArmTravel(offTravel,emptyLeftWeight,true) : offTravel;
             auto support = Traversal::blend(base,gripFrame.arm,stroke[1].weight);
@@ -1910,7 +1916,18 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     // The baked mesh and the skin already share the sampled wrist motion.
     // Keep Bedrock's additional attack rotation out of this draw alone.
     pass.ownsAttack = pass.useArmFrame && (change.mainActive || hit.active || mine.active || punch.active || special.active || use.active || consume.active);
-    ArmVisibility playerVisible(*actor->mMolangVariables, pass.show, brace, pass.sleeve, pass.gripPose, pass.ownsAttack, pass.offGripPose);
+    // The literal air exclusion keeps empty-hand punches and idle native.
+    // Dedicated two-hand actions and handovers still own both wrists.
+    if (vanillaEmpty && !pass.authored && !inspect.actor && !pass.handoff && !pass.changingMain &&
+        !pass.transfer && !pass.consumeVisual && !pass.prop && !ready.active &&
+        !(use.active && use.dual) && !(special.active && special.dual) && !(consume.active && consume.dual)) {
+        if (!pass.useArmFrame || brace<.999f) return draw();
+        pass.nativeEmpty=true;
+        pass.supportArm=wristMatrix(pass.other,true)*offArm;
+        pass.show=pass.ownsAttack=false;
+        pass.effects.hands[0]={};
+    }
+    ArmVisibility playerVisible(*actor->mMolangVariables, pass.show, pass.nativeEmpty ? 0.f : brace, pass.sleeve, pass.gripPose, pass.ownsAttack, pass.offGripPose);
     struct Reset {
         ~Reset() { current = nullptr; }
     } reset;
@@ -2006,7 +2023,15 @@ LL_TYPE_INSTANCE_HOOK(ArmModel, ll::memory::HookPriority::Normal, DataDrivenMode
             }
         }
     }
-    ArmVisibility visible(data.mVariables, separate && current->show, separate ? current->brace : 0.f,
+    bool const preserveMain=!isItem && current->nativeEmpty;
+    glm::mat4 nativeFrame;
+    if (preserveMain) {
+        if (current->stack.stack->empty()) return draw();
+        nativeFrame=*current->stack.getTop()._m;
+        auto cameraFrame=current->view->stack->empty() ? cameraOrigin() : armToWorld(*current->view->getTop()._m);
+        if (!nativeSleeve(nativeFrame,cameraFrame,current->supportArm,sleeve)) return draw();
+    }
+    ArmVisibility visible(data.mVariables, separate && current->show, (separate || preserveMain) ? current->brace : 0.f,
                           sleeve, itemPose, separate && current->ownsAttack,
                           separate ? current->offGripPose : clips::ItemBonePose{});
     if (current->authored) {
@@ -2030,7 +2055,7 @@ LL_TYPE_INSTANCE_HOOK(ArmModel, ll::memory::HookPriority::Normal, DataDrivenMode
         auto scope = current->stack.push(false);
         current->cameraFrame = current->view->stack->empty() ? cameraOrigin() :
                                armToWorld(*current->view->getTop()._m);
-        *current->stack.getTop()._m = current->cameraFrame * motion * armModelFrame();
+        *current->stack.getTop()._m = preserveMain ? nativeFrame : current->cameraFrame * motion * armModelFrame();
         struct Reset { ~Reset() { current->applied = false; } } reset;
         current->applied = true;
         // This client batches attachables into the player draw. Let the

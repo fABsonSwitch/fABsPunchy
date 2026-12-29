@@ -35,6 +35,8 @@ struct Config {
     // Windows virtual keys. Leave the reworked sword action unbound to avoid G conflicts.
     int inspectKey{'I'}, inspectOldKey{'J'}, inspectReworkKey{}, editorKey{'P'};
     std::vector<std::string> itemBlacklist;
+    // Derived from the exact minecraft:air sentinel, outside wildcard matching.
+    bool emptyHandVanilla{};
     using Dual = std::map<std::string, bool, std::less<>>;
     Dual blacklistApplyDualHanded;
     enum class Scope { None, Hand, Both };

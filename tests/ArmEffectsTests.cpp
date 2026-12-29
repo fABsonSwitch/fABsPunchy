@@ -118,6 +118,42 @@ void pose() {
         matched &= same(actual,off*armFrame(true)) && same(main*E::frame(false,{},{}),main*armFrame());
     }
     check(matched,"256 final sleeve and main-arm transforms match authored wrist frames");
+    for (auto rightScale:{.6f,1.f,1.6f}) for (auto leftScale:{.6f,1.f,1.6f}) {
+        auto main=glm::scale(glm::rotate(glm::mat4{1},.42f,{1,0,0}),glm::vec3{rightScale});
+        auto off=glm::scale(glm::rotate(glm::mat4{1},-.65f,{0,1,0}),glm::vec3{leftScale});
+        auto sleeve=travelSleeve(main,off);
+        auto actual=main*E::frame(true,sleeve.turn,sleeve.shift,sleeve.scale);
+        matched &= same(actual,off*armFrame(true));
+        matched &= same(main*E::frame(false,{},{},sleeve.scale),main*armFrame());
+    }
+    check(matched,"independent editor scales keep both overlays on their sleeves");
+    bool native=true;
+    clips::ItemBonePose solved;
+    for(int i=0;i<128;++i) {
+        auto view=glm::rotate(glm::mat4{1},i*.042f,{0,1,0});
+        auto camera=armToWorld(view);
+        auto off=emptyArmTravel(glm::mat4{1},float(i%21)/20.f,true);
+        auto target=camera*off*armFrame(true);
+        for(float unit:{.04f,.05859375f,.0625f,.125f}) {
+            auto world=glm::translate(camera,glm::vec3{-.13f,.38f,.24f});
+            world=glm::rotate(world,i*.037f,glm::normalize(glm::vec3{1,-3,7}));
+            world=glm::scale(world,glm::vec3{unit});
+            auto saved=world;
+            if (!nativeSleeve(world,camera,off,solved)) { native=false; continue; }
+            auto pivot=glm::vec3{5,2,0}+solved.shift*glm::vec3{1,-1,1};
+            auto rot=(solved.turn+glm::vec3{95,48,-115})*glm::vec3{-1,1,-1};
+            auto model=glm::translate(world,pivot)*glm::mat4(clips::boneBasis(rot));
+            native &= saved==world && same(glm::scale(model,glm::vec3{solved.scale}),target);
+        }
+    }
+    check(native,"512 independent offhand poses leave the native empty main arm unchanged");
+    auto identity=glm::mat4{1};
+    auto invalid=identity;
+    invalid[3].x=std::numeric_limits<float>::quiet_NaN();
+    check(!nativeSleeve(invalid,identity,identity,solved) &&
+          !nativeSleeve(glm::mat4{0},identity,identity,solved) &&
+          !nativeSleeve(glm::scale(identity,glm::vec3{1,2,1}),identity,identity,solved),
+          "unsupported native arm matrices decline the replacement");
 }
 void exported(char const* source) {
     auto art=models::read(source);

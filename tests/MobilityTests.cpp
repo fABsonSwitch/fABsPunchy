@@ -20,6 +20,22 @@ void flightSupport(clips::Bank& bank) {
     Selection key{3,0,1,28};
     in.dt=.025f;
     auto& f=in.flight;
+    {
+        Mobility glide;
+        Mobility::Input air;
+        air.flight.gliding=true;
+        air.flight.speed=1.75f;
+        Traversal::Layer arms[2]{};
+        for (auto weight:{.001f,.1f,.25f,.5f}) {
+            glide.last=0;
+            glide.previous=key;
+            glide.from.glide=glide.to.glide=weight;
+            auto p=glide.update(&bank,key,-1,0,.5f,air,arms,{});
+            auto expected=weight<=.001f ? 1.f : weight==.1f ? .53242491f : weight==.25f ? .0974592f : 0.f;
+            check(close(p.tuning[0],expected) && close(p.tuning[1],expected),
+                  "both arm offsets follow the Java flight pose easing");
+        }
+    }
     auto frame=[&](int tick,float partial=0.f) {
         Traversal::Layer arms[2]{};
         m.update(&bank,key,-1,tick,partial,in,arms,{});

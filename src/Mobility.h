@@ -79,6 +79,9 @@ struct Mobility {
         auto mount=ride.update(bank,key,tick,partial,q.ride);
         auto bare=flight.emptyArm(*bank,tick,partial,q.flight,q.water.offItem || q.ride.vehicle,
                                   q.water.offBusy || reaction.active);
+        // PunchyArmRenderer fades arm offsets against the eased flight
+        // pose, which reaches full extension before the raw blend settles.
+        float flightTuning=1.f-flight.poseAmount();
         for (int i=0;i<2;++i) {
             bool left=i!=0;
             bool busy=left?q.water.offBusy:q.water.mainBusy;
@@ -93,7 +96,7 @@ struct Mobility {
                 tuning[i]=std::lerp(tuning[i],target,speed);
                 if (std::abs(tuning[i]-target)<.001f) tuning[i]=target;
             }
-            p.tuning[i]=tuning[i]*(1.f-flight.blend);
+            p.tuning[i]=tuning[i]*flightTuning;
             if (glow && !q.disablePhysics)
                 p.lantern[i]=lantern[i].sample(tick,partial,q.dt,q.motion);
             else lantern[i]={};

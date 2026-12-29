@@ -82,7 +82,7 @@ void draw(Pass& pass,glm::mat4 const& motion) {
         auto const& hand=pass.effects.hands[left];
         if (!hand.visible() || (left && pass.brace<.999f)) continue;
         auto scope=pass.stack.push(false);
-        *pass.stack.getTop()._m=pass.cameraFrame*motion*ArmEffects::frame(left,pass.sleeve.turn,pass.sleeve.shift);
+        *pass.stack.getTop()._m=pass.cameraFrame*motion*ArmEffects::frame(left,pass.sleeve.turn,pass.sleeve.shift,pass.sleeve.scale);
         char prefix[]{pass.effects.skin==ArmEffects::Skin::Slim?'s':'w',left?'l':'r',0};
         auto render=[&](std::string const& id,float alpha) {
             if (!(alpha>.001f)) return;

@@ -165,8 +165,7 @@ struct Traversal {
 
 // Both sleeves share one Bedrock player draw. Express the left shoulder
 // relative to the moving right arm, then undo the pack's rest rotation.
-inline clips::ItemBonePose travelSleeve(glm::mat4 const& main, glm::mat4 const& support) {
-    auto local = glm::inverse(main * armModelFrame()) * support * armFrame(true);
+inline clips::ItemBonePose sleeveFromLocal(glm::mat4 const& local) {
     auto angles = clips::boneAngles(glm::mat3(local)) * glm::vec3{-1,1,-1};
     auto shift = (glm::vec3(local[3])-glm::vec3{5,2,0}) * glm::vec3{1,-1,1};
     // The support sleeve is a bone on the main-hand model. Compensate
@@ -174,5 +173,26 @@ inline clips::ItemBonePose travelSleeve(glm::mat4 const& main, glm::mat4 const& 
     auto scale = glm::length(glm::vec3(local[0]));
     if (std::abs(scale-1.f)<1.e-5f) scale=1.f;
     return {angles-glm::vec3{95,48,-115},shift,scale};
+}
+inline clips::ItemBonePose travelSleeve(glm::mat4 const& main, glm::mat4 const& support) {
+    return sleeveFromLocal(glm::inverse(main * armModelFrame()) * support * armFrame(true));
+}
+// Both arms are on one actor. When the main arm stays native, solve only
+// the left sleeve from Bedrock's actual draw matrix, without moving the actor.
+inline bool nativeSleeve(glm::mat4 const& actor,glm::mat4 const& camera,glm::mat4 const& support,
+                         clips::ItemBonePose& sleeve) {
+    auto det=glm::determinant(glm::mat3(actor));
+    if (!(det>1.e-8f) || !std::isfinite(det)) return false;
+    auto local=glm::inverse(actor)*camera*support*armFrame(true);
+    for (int i=0;i<4;++i)
+        if (!std::isfinite(glm::dot(local[i],local[i]))) return false;
+    auto length=glm::length(glm::vec3(local[0]));
+    if (!(length>.0001f)) return false;
+    auto basis=glm::mat3(local)/length;
+    auto identity=glm::transpose(basis)*basis;
+    for (int i=0;i<3;++i)
+        if (!(glm::length(identity[i]-glm::mat3{1}[i])<.001f)) return false;
+    sleeve=sleeveFromLocal(local);
+    return true;
 }
 } // namespace punchy

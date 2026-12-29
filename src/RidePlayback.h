@@ -19,6 +19,7 @@ public:
 
         float pitch{},headYaw{}; // Degrees relative to the controlled boat.
         float ridingBase[2]{1,1};
+        bool horseKey{};
 
         // Keep the vehicle ID for water and flight suppression. Only the
         // first-person paddle pose and its boarding transition are optional.
@@ -48,6 +49,12 @@ public:
         // MovementIntent resolves each axis separately, falling back to
         // the processed button state when the vehicle consumes an axis.
         void steer(bool up,bool down,bool left,bool right) {
+            // HorseRidingStateMachine uses MovementIntent.any(). Opposite
+            // buttons can both be down even if an axis was consumed.
+            if (kind==Kind::Horse && vehicle) {
+                horseKey=up || down || left || right;
+                return;
+            }
             if (kind!=Kind::Boat || !vehicle) return;
             if (std::abs(forward)<=.001f) forward=up ? 1.f : down ? -1.f : 0.f;
             if (std::abs(side)<=.001f) side=float(left)-float(right);
@@ -156,7 +163,8 @@ private:
     void step(Input const& q) {
         before=now;
         if (kind==Kind::Horse) {
-            bool moving=q.speed*q.speed>.0004f || q.forward!=0 || q.side!=0;
+            bool moving=q.speed*q.speed>.0004f || q.horseKey ||
+                        std::abs(q.forward)>.001f || std::abs(q.side)>.001f;
             now.motion=follow(now.motion,moving?1.f:0.f,moving?.16f:.22f);
             for (int i=0;i<2;++i)
                 now.ridingBase[i]=follow(now.ridingBase[i],q.ridingBase[i],.12f);

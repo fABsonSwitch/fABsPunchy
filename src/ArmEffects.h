@@ -23,7 +23,7 @@ struct ArmEffects {
         float alpha{},burn{};
         bool visible() const { return mud || (frost && alpha>.001f) || burn>.001f; }
     };
-    static glm::mat4 frame(bool left,glm::vec3 turn,glm::vec3 shift) {
+    static glm::mat4 frame(bool left,glm::vec3 turn,glm::vec3 shift,float scale=1.f) {
         if (!left) return armFrame();
         // Undo travelSleeve using the exact final support pose, including
         // any hand editor adjustment. Only called for fully visible arms.
@@ -31,7 +31,10 @@ struct ArmEffects {
         auto m=glm::translate(armModelFrame(),glm::vec3{5,2,0}+shift*glm::vec3{1,-1,1});
         m=glm::rotate(m,angles.z,{0,0,1});
         m=glm::rotate(m,angles.y,{0,1,0});
-        return glm::rotate(m,angles.x,{1,0,0});
+        m=glm::rotate(m,angles.x,{1,0,0});
+        // The support sleeve inherits the main arm's transform. Match the
+        // relative bone scale used by the pack after the Hand Editor.
+        return scale==1.f ? m : glm::scale(m,glm::vec3{scale});
     }
     struct Pose {
         Skin skin{};

@@ -274,6 +274,17 @@ int check() {
     assert(!rules->blocked("minecraft:iron_pickaxe"));
     assert(matchesItemPattern("  M?D  ", "mod:blade") && !matchesItemPattern("*", "Minecraft:AIR"));
     assert(!matchesItemPattern("*", "") && !matchesItemPattern("stick", "minecraft:stick"));
+    for (auto name:{"minecraft:*","minecraft:a?r","*","mod:air"}) {
+        setExclusions(nullptr,name);
+        assert(!read()->emptyHandVanilla);
+    }
+    setExclusions(nullptr,"air, mod:blade");
+    assert(read()->emptyHandVanilla && read()->blocked("mod:blade"));
+    onSave(nullptr);
+    assert(stop() && start(dir) && read()->emptyHandVanilla);
+    assert(!Json::parse(std::ifstream(file)).contains("emptyHandVanilla"));
+    setExclusions(nullptr,"minecraft:*_axe, !Minecraft:iron_axe, !mod:, tool?:s*");
+    assert(!read()->emptyHandVanilla);
     onSave(nullptr);
     assert(stop() && start(dir));
     assert(read()->blockedHand("minecraft:stick", "mod:blade"));

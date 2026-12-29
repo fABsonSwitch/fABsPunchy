@@ -26,6 +26,20 @@ glm::mat4 horsePart(glm::vec3 pivot,glm::vec3 pos,glm::vec3 angles) {
     return glm::translate(m,-pivot)*glm::inverse(pixels);
 }
 void horsePoses(clips::Bank const& bank) {
+    {
+        R test;
+        R::Input q{Horse,7};
+        q.side=.001f;
+        q.forward=-.0005f;
+        check(!test.update(&bank,key,0,1,q).motion,"horse ignores resting stick noise");
+        q.steer(false,false,true,true);
+        check(test.update(&bank,key,1,1,q).motion>0,"horse detects consumed axis buttons");
+        q.steer(false,false,false,false);
+        test.cancel();
+        check(!test.update(&bank,key,2,1,q).motion,"horse forgets released buttons");
+        q.side=-.00101f;
+        check(test.update(&bank,key,3,1,q).motion>0,"horse accepts a real analog direction");
+    }
     R state;
     R::Input horse{Horse,1};
     auto at=[&](int tick,float alpha=0) {return state.update(&bank,key,tick,alpha,horse);};

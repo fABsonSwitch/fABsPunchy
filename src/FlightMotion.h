@@ -75,10 +75,14 @@ struct FlightMotion {
         auto wanted=target(in);
         blend=std::clamp(blend+(wanted-blend)*(dt/(wanted>blend?.52f:.24f)),0.f,1.f);
     }
-    glm::mat4 local(int tick,Input const& in,bool left) const {
-        if (blend<=.001f) return glm::mat4{1};
+    float poseAmount() const {
+        if (blend<=.001f) return 0;
         float u=std::clamp(blend*1.12f,0.f,1.f)-1.f;
-        float amount=std::clamp(1.f+2.9f*u*u*u+1.9f*u*u,0.f,1.f);
+        return std::clamp(1.f+2.9f*u*u*u+1.9f*u*u,0.f,1.f);
+    }
+    glm::mat4 local(int tick,Input const& in,bool left) const {
+        float amount=poseAmount();
+        if (!(amount>0)) return glm::mat4{1};
         float speed=speedFactor(in);
         float smooth=speed*speed*(3.f-2.f*speed);
         float wave=amount*smooth*smooth*smooth;
