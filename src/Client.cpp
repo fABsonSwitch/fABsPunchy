@@ -2591,7 +2591,7 @@ public:
             (arm = arm || ArmModel::hook() >= 0) &&
             (held = held || HeldItem::hook() >= 0) &&
             (first = first || FirstPerson::hook() >= 0)) {
-            keyboard = ll::event::EventBus::getInstance().emplaceListener<ll::event::KeyInputEvent>(onKey);
+            keyboard = ll::event::EventBus::getInstance().emplaceListener<ll::event::KeyInputEvent>(onKey,ll::event::EventPriority::Low);
             enabled = true;
             return true;
         }

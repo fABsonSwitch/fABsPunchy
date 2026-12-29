@@ -13,13 +13,16 @@ struct FlightMotion {
         float speed{};
         bool gliding{}, grounded{}, wet{}, swimming{}, swimTrack{}, suppressWalkSway{}, disabled{};
         bool wings{},flying{},offChanging{};
+        float vertical{};
     };
     float blend{};
     bool bare{};
+    int contactTick{-1};
     double landing{-1};
     EquipBlend support{};
     void hide() {
         bare=false;
+        contactTick=-1;
         landing=-1;
         support.valid=support.active=false;
     }
@@ -34,16 +37,28 @@ struct FlightMotion {
             hide();
             return {};
         }
-        if (active) { bare=true; landing=-1; }
+        if (active) { bare=true; contactTick=-1; landing=-1; }
         if (!bare) return {};
         if (!in.grounded) {
-            if (landing>=0) { hide(); return {}; }
+            if (landing>=0 || contactTick>=0) { hide(); return {}; }
             if (busy) return {};
             auto delta=travel(tick,in,true);
             support.remember({delta,delta});
             return support.last;
         }
-        if (in.gliding || in.flying || busy || !support.valid) { hide(); return {}; }
+        if (in.flying || busy || !support.valid || !std::isfinite(in.vertical) || in.vertical>0) {
+            hide();
+            return {};
+        }
+        // Bedrock may still report gliding on the first solid contact tick.
+        // Keep the last pose until Java's grounded, no-flight gate opens.
+        if (in.gliding) {
+            if (contactTick<0) contactTick=tick;
+            if (contactTick==tick && landing<0) return support.last;
+            hide();
+            return {};
+        }
+        contactTick=-1;
         auto it=bank.clips.find("hand_out");
         if (it==bank.clips.end()) { hide(); return {}; }
         auto const& clip=it->second;

@@ -135,6 +135,7 @@ void sampleWorld(PlayerSlot& state,LocalPlayer& actor,float side,float forward,b
     auto const& v=actor.getPosDelta();
     q.flight={std::hypot(v.x,v.y,v.z),w.gliding,grounded,actor.isInWater(),swimming};
     q.flight.flying=w.flying;
+    q.flight.vertical=v.y;
     if (w.gliding || state.mobility.flight.bare) {
         auto const& chest=actor.getArmor(SharedTypes::Legacy::ArmorSlot::Torso);
         q.flight.wings=!chest.isNull() && chest.getTypeName()=="minecraft:elytra";

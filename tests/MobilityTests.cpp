@@ -14,6 +14,70 @@ bool same(glm::mat4 const& a,glm::mat4 const& b) {
     for (int i=0;i<4;++i) if (!(glm::length(a[i]-b[i])<.0001f)) return false;
     return true;
 }
+void glideLanding(clips::Bank const& bank) {
+    Mobility m;
+    Mobility::Input in;
+    auto& f=in.flight;
+    auto frame=[&](int tick,float partial=.301f) {
+        Traversal::Layer arms[2]{};
+        m.update(&bank,{3,0,1,28},-1,tick,partial,in,arms,{});
+        return arms[1];
+    };
+    f.gliding=f.wings=true;
+    f.speed=2.598f;
+    f.vertical=-2.598f;
+    auto air=frame(5000);
+    auto gliding=m;
+    f.grounded=true;
+    f.speed=f.vertical=0;
+    auto contact=in;
+    check(air.weight==1 && frame(5001).weight==1 && m.flight.landing<0 &&
+          same(frame(5001,.95f).hand.arm,air.hand.arm),
+          "grounded elytra contact holds the last support pose for one trailing glide tick");
+    auto pending=m;
+    f.gliding=false;
+    f.speed=.078f;
+    f.vertical=-.078f;
+    auto first=frame(5002);
+    check(first.weight==1 && same(first.hand.arm,air.hand.arm) && m.flight.landing>=0 &&
+          same(frame(5002).hand.arm,first.hand.arm) && !same(frame(5003).hand.arm,first.hand.arm) &&
+          frame(5004).weight==1 && !frame(5005).weight && !frame(5006).weight,
+          "after glide clears, a single hand_out completes from the held support pose");
+    m=pending;
+    in=contact;
+    check(!frame(5002).weight && !m.flight.bare,"a stuck glide bit cannot keep a grounded hand alive");
+    m=gliding;
+    f.vertical=f.speed=1.978f;
+    check(!frame(5001).weight && !m.flight.bare,"upward bounce skips the landing hold");
+    m=pending;
+    f.grounded=f.gliding=false;
+    check(!frame(5002).weight && !m.flight.bare,"leaving the ground cancels a pending landing");
+    m=pending;
+    f.gliding=true;
+    check(frame(5002).weight==1 && m.flight.landing<0,"resuming a real glide restores flight support");
+    for (int i=0;i<9;++i) {
+        for (int stage=0;stage<2;++stage) {
+            m=stage ? pending : gliding;
+            in=contact;
+            f.gliding=!stage;
+            switch (i) {
+            case 0: f.wet=true; break;
+            case 1: f.swimming=true; break;
+            case 2: f.flying=true; break;
+            case 3: f.wings=false; break;
+            case 4: f.offChanging=true; break;
+            case 5: in.water.offBusy=true; break;
+            case 6: in.water.offItem=true; break;
+            case 7: f.vertical=std::numeric_limits<float>::quiet_NaN(); break;
+            case 8: f.vertical=.42f; break;
+            }
+            frame(5001+stage);
+            if (m.flight.bare || m.flight.landing>=0 || m.flight.support.valid)
+                check(false,"a blocked landing retained flight support");
+        }
+    }
+    check(true,"water, swimming, flight, removed wings, busy hands and upward motion cancel either stage");
+}
 void flightSupport(clips::Bank& bank) {
     int samples{};
     for (unsigned bits=0;bits<256;++bits) {
@@ -389,5 +453,6 @@ int main(int argc,char** argv) {
     submerged(bank);
     clocks(bank);
     world(bank);
+    glideLanding(bank);
     flightSupport(bank);
 }
