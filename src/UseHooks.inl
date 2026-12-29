@@ -1,5 +1,5 @@
 // Include inside punchy::client, after selection(). This layer observes
-// the client's accepted action only. It never dispatches a second action.
+// the client result. It never dispatches a second action.
 namespace uses {
 inline ItemStack const& equipped(LocalPlayer const& player, bool left) {
     return left ? player.getOffhandSlot() : player.getCarriedItem();
@@ -23,7 +23,7 @@ struct Capture {
     LocalPlayer* local{};
     Event event;
     Capture(Player& player, HandSlot hand, UseKind kind, ItemStack const* argument, bool first=true) {
-        if (!depth.outer || !first || !enabled || !player.isLocalPlayer() ||
+        if (!depth.outer || !enabled || !player.isLocalPlayer() ||
             (hand!=HandSlot::Mainhand && hand!=HandSlot::Offhand) ||
             player.mRemoved || !player.hasRuntimeID() || !player.isAlive() || player.isSpectator()) return;
         auto& p=static_cast<LocalPlayer&>(player);
@@ -33,15 +33,21 @@ struct Capture {
         if (!cfg->enableMod) return;
         bool left=hand==HandSlot::Offhand;
         auto const& stack=equipped(p,left);
+        // A held build action can place more than one block. Ignore
+        // continuation callbacks for ordinary interactions and drops.
+        bool placing=kind==UseKind::Block && !stack.isNull() && stack.mBlock;
+        if (!first && !placing) return;
         if (argument && (stack.isNull()!=argument->isNull() ||
             (!stack.isNull() && (stack.getId()!=argument->getId() ||
                                   stack.getAuxValue()!=argument->getAuxValue())))) return;
-        if (kind==UseKind::Air && (stack.isNull() || sustained(stack))) return;
+        if (kind==UseKind::Air && (stack.isNull() ||
+            (sustained(stack) && stack.getTypeName()!="minecraft:goat_horn"))) return;
         // Observe manually dropped main-hand items only. Do not reinterpret
         // a menu discard, death scatter, or a replacement from another slot.
         if (kind==UseKind::Drop && (left || stack.isNull() || !p.mClient.isInGameInputEnabled())) return;
         auto id=stack.isNull()?std::string{}:stack.getTypeName();
-        if (UsePlayback::select(id,kind,left).empty()) return;
+        auto clip=UsePlayback::select(id,kind,left);
+        if (clip.empty()) return;
         auto const& other=equipped(p,!left);
         if (cfg->blockedHand(id,other.isNull()?std::string{}:other.getTypeName())) return;
         auto before=selection(p,stack);
@@ -53,18 +59,28 @@ struct Capture {
         event.input={tick,kind,left,false};
         event.id=std::move(id);
         event.aux=stack.isNull()?-1:stack.getAuxValue();
+        event.lastStack=!stack.isNull() && stack.mCount==1 &&
+            (placing || (kind==UseKind::Air && clip=="throw_item"));
         event.subclient=slot;
         local=&p;
     }
-    void finish(bool accepted, bool swing=false) {
-        if (!local || !accepted || !enabled || local->mRemoved || !local->hasRuntimeID() ||
+    void finish(bool accepted, bool swing=false, bool blockHit=false) {
+        if (!local || !enabled || local->mRemoved || !local->hasRuntimeID() ||
             unsigned(local->getClientSubId())!=event.subclient || int(local->mTickCount)!=event.input.triggerTick) return;
+        if (!accepted) {
+            if (!blockHit || event.input.kind!=UseKind::Block || event.id!="minecraft:bone_meal") return;
+            event.input.fallback=true;
+        }
         event.accepted=accepted;
         event.swing=swing;
         auto const& result=equipped(*local,event.input.left);
         event.after=selection(*local,result);
         event.resultAux=result.isNull()?-1:result.getAuxValue();
-        mailbox.record(std::move(event),heldUse(*local));
+        // The horn starts a single V2 clip when Bedrock accepts the use.
+        // A held horn stays latched by the pre-action heldUse check.
+        bool horn=event.input.kind==UseKind::Air && event.id=="minecraft:goat_horn";
+        if (horn && (event.before!=event.after || event.aux!=event.resultAux)) return;
+        mailbox.record(std::move(event),!horn && heldUse(*local));
     }
 };
 
@@ -81,7 +97,7 @@ LL_TYPE_INSTANCE_HOOK(Prefix##Block,ll::memory::HookPriority::Normal,Mode,&Mode:
     ::HandSlot hand, ::Block const* block, bool first) { \
     Capture capture(mPlayer,hand,UseKind::Block,&stack,first); \
     auto result=origin(stack,pos,face,hit,hand,block,first); \
-    capture.finish(result.mSuccess,result.mSwing); \
+    capture.finish(result.mSuccess,result.mSwing,first && block && face<6); \
     return result; \
 } \
 LL_TYPE_INSTANCE_HOOK(Prefix##Entity,ll::memory::HookPriority::Normal,Mode,&Mode::$interact, \

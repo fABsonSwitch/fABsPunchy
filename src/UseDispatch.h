@@ -18,7 +18,9 @@ struct Dispatch {
     Event source{};
     int last{-1};
     void cancel() {
-        playback.cancel();
+        // This dispatch owns single-delivery events. Keeping the previous
+        // selection here would reject a new event first rendered a tick late.
+        playback={};
         source={};
         last=-1;
     }
@@ -29,10 +31,14 @@ struct Dispatch {
     }
     Frame update(clips::Bank const* bank, unsigned slot, Owner owner, int tick, float partial,
                  float rate, Hand const& main, Hand const& off, bool allowed,
-                 bool (*potionModel)(std::string_view,bool)=nullptr) {
+                 bool (*potionModel)(std::string_view,bool)=nullptr,
+                 std::optional<bool> activeHornLeft=std::nullopt) {
         auto event=take(slot,main.held,tick);
         auto other=take(slot,off.held,tick,true);
-        if (other && (!event || other->input.triggerTick>event->input.triggerTick)) event=std::move(other);
+        // Punchy consumes the most recent confirmed use first. Client
+        // ticks can contain both hands, so retain callback order on ties.
+        if (other && (!event || (other->input.fallback!=event->input.fallback ?
+            !other->input.fallback : other->order>event->order))) event=std::move(other);
         if (!allowed || !bank || (owner!=Owner::Standalone && owner!=Owner::Build && owner!=Owner::Idle)) {
             if (last>=0) cancel();
             return {};
@@ -43,9 +49,10 @@ struct Dispatch {
                 playback={};
             source=std::move(*event);
         } else if (last<0) return {};
-        observeDropResult(source,main.held,tick);
         bool left=source.input.left;
-        if (source.subclient!=slot || !matches(left?off:main,source)) {
+        observeEmptyResult(source,left?off.held:main.held,tick);
+        if (source.subclient!=slot || !matches(left?off:main,source) ||
+            (activeHornLeft && (left!=*activeHornLeft || source.id!="minecraft:goat_horn"))) {
             cancel();
             return {};
         }

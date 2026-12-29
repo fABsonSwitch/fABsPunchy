@@ -2,6 +2,7 @@
 #include "UsePlayback.h"
 #include <array>
 #include <atomic>
+#include <cstdint>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -14,17 +15,19 @@ struct Event {
     unsigned subclient{};
     int aux{-1}, resultAux{-1};
     Owner owner{};
-    bool accepted{}, swing{};
+    bool accepted{}, swing{}, lastStack{};
+    std::uint64_t order{};
 };
 
 inline bool sameHand(Selection const& a, Selection const& b) {
     return a.actor && a.actor==b.actor && a.dimension==b.dimension && a.slot==b.slot;
 }
 
-// Player::drop can return success before removal reaches the client hand.
-// Admit only the same slot going empty shortly after that accepted drop.
-inline void observeDropResult(Event& event,Selection hand,int tick) {
-    if (event.input.kind==UseKind::Drop && event.accepted && !event.input.left &&
+// A drop, last projectile or last placed block can leave the client hand
+// a few ticks after success. Never accept a replacement item or slot.
+inline void observeEmptyResult(Event& event,Selection hand,int tick) {
+    bool drop=event.input.kind==UseKind::Drop && !event.input.left;
+    if ((drop || event.lastStack) && event.accepted &&
         event.before==event.after && event.aux==event.resultAux && sameHand(hand,event.before) &&
         hand.item==-1 && tick>=event.input.triggerTick && tick-event.input.triggerTick<=3) {
         event.after=hand;
@@ -42,12 +45,19 @@ class Mailbox {
     };
     std::array<std::array<Entry,2>,4> events{};
     std::atomic_uint ready{};
+    std::uint64_t order{};
     std::mutex lock;
     static constexpr unsigned bit(unsigned slot,bool left){return 1u << (slot*2+unsigned(left));}
 public:
     bool record(Event event, bool continuous) {
         auto const& input=event.input;
-        if (!event.accepted || continuous || event.subclient>=events.size() || input.triggerTick<0 ||
+        // The base pack keeps one pre-use bone meal snapshot for a block
+        // hit even when the client returns no success. No other failed
+        // action may play, and this visual exception cannot change stacks.
+        bool meal=input.fallback && input.kind==UseKind::Block && event.id=="minecraft:bone_meal" &&
+                  event.before.item!=-1 && event.before==event.after && event.aux==event.resultAux;
+        if ((input.fallback ? !meal : !event.accepted) || continuous ||
+            event.subclient>=events.size() || input.triggerTick<0 ||
             !sameHand(event.before,event.after) ||
             (event.id.empty() && (input.kind==UseKind::Air || input.kind==UseKind::Drop)) ||
             UsePlayback::select(event.id,input.kind,input.left,input.fallback).empty()) return false;
@@ -59,7 +69,9 @@ public:
             (event.after!=event.before || event.resultAux!=event.aux)) return false;
         std::lock_guard guard(lock);
         auto& entry=events[event.subclient][input.left];
-        if (entry.tick==input.triggerTick && sameHand(entry.last,event.before)) return false;
+        if (entry.tick==input.triggerTick && sameHand(entry.last,event.before) &&
+            !(entry.pending && entry.pending->input.fallback && !input.fallback)) return false;
+        event.order=++order;
         entry.tick=input.triggerTick;
         entry.last=event.before;
         auto present=bit(event.subclient,input.left);
@@ -77,7 +89,7 @@ public:
             return {};
         }
         if (!entry.pending) return {};
-        observeDropResult(*entry.pending,hand,tick);
+        observeEmptyResult(*entry.pending,hand,tick);
         if (tick-entry.tick>3 || (entry.pending->before!=hand && entry.pending->after!=hand)) {
             entry.pending.reset();
             return {};

@@ -1,4 +1,5 @@
 #include "UsePlayback.h"
+#include "Offhand.h"
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
@@ -52,13 +53,34 @@ void samples(clips::Bank const& bank) {
                     "lingering_potion","wind_charge"})
         ok &= UsePlayback::select(std::string("minecraft:")+id,Air)=="throw_item";
     check(ok,"throw group");
+    auto original=offhand::attach({.72000027f,0,-.18f,0,0,0,0,.13999999f,0,.01f});
+    check(nearMatrix(UsePlayback::flintSocket(true),original),"original support flint placement");
+    auto mirror=glm::scale(glm::mat4{1},glm::vec3{-1,1,1});
+    auto localLeft=glm::inverse(inspection::socket(true))*original;
+    auto localRight=glm::inverse(inspection::socket(false))*UsePlayback::flintSocket(false);
+    check(nearMatrix(localRight,mirror*localLeft*mirror),"mirrored right support flint placement");
+    check(UsePlayback::select("minecraft:stone",Drop)=="interact" &&
+          UsePlayback::select("minecraft:egg",Drop)=="throw_item" &&
+          UsePlayback::select("minecraft:shears",Drop)=="shears_right",
+          "drop uses the pre-removal item profile");
     check(UsePlayback::select("minecraft:bone_meal",Block,false,true)=="interact" &&
           UsePlayback::select(stone,Block,false,true).empty() &&
           UsePlayback::select("minecraft:bone_meal",Entity,false,true).empty(),"fallback restricted");
     ok = true;
-    for (auto id : {"bow","crossbow","trident","iron_spear","fishing_rod","goat_horn","shield","filled_map"})
+    for (auto id : {"bow","crossbow","trident","iron_spear","fishing_rod","shield","filled_map"})
         ok &= UsePlayback::select(std::string("minecraft:")+id,Air).empty();
     check(ok && UsePlayback::select("epicfight:bokken",Block).empty(),"reserved hands and owners");
+    for (bool left : {false,true}) {
+        auto const& horn=bank.clips.at("use_horn");
+        UsePlayback use;
+        auto pose=use.update(&bank,player,"minecraft:goat_horn",110,.5f,1,{100,Air,left});
+        auto expected=clips::rebase(bank.sample(horn,.7875f,left),bank.rig.sides[left],left);
+        check(horn.v2 && pose.active && pose.name=="use_horn" && same(pose.hand,expected) &&
+              std::abs(pose.time-.7875f)<.00005f && UsePlayback::select("minecraft:goat_horn",Drop,left).empty(),
+              left?"accepted offhand horn V2":"accepted main hand horn V2");
+        check(!use.update(&bank,player,"minecraft:goat_horn",160,0,1,{100,Air,left}).active,
+              "horn expires without retrigger");
+    }
 }
 void transition(clips::Bank& bank) {
     UsePlayback s;

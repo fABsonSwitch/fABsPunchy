@@ -22,6 +22,8 @@ struct ItemStack {
     std::string name;
     int id{},aux{};
     Item* mItem{};
+    int mCount{1};
+    Block const* mBlock{};
     bool isNull() const {return !id;}
     auto getTypeName() const {return name;}
     int getId() const {return id;}
@@ -166,12 +168,13 @@ int main(int argc,char** argv){
     assert(d.perform(d.main,false)&&dropPoll()&&dropCalls==7);
     std::cout<<"PASS drop preselection, single item, whole stack, random, refusal, foreign, UI, dedup"<<std::endl;
     Dispatch dispatch;
-    auto frame=[&](Player& player,bool allowed=true,ItemStack const* rendered=nullptr) {
+    auto frame=[&](Player& player,bool allowed=true,ItemStack const* rendered=nullptr,
+                   std::optional<bool> activeHornLeft=std::nullopt) {
         auto state=[&](ItemStack const& stack,ItemStack const& drawn){
             return Dispatch::Hand{selection(player,stack),selection(player,drawn),stack.isNull()?-1:stack.getAuxValue()};
         };
         return dispatch.update(&bank,player.subclient,ownerMode,player.mTickCount,.25f,1.f,
-            state(player.main,rendered?*rendered:player.main),state(player.off,player.off),allowed);
+            state(player.main,rendered?*rendered:player.main),state(player.off,player.off),allowed,nullptr,activeHornLeft);
     };
     dropped=[&]{d.main={};return true;};++d.mTickCount;
     assert(d.perform(d.main,false));
@@ -204,6 +207,83 @@ int main(int argc,char** argv){
     air=[] {return true;};
     next();assert(client.perform(p.main,hand));mailbox.discard(p.subclient);assert(!frame(p).pose.active);
     std::cout<<"PASS hooks into playback, air, entity, block, drop, changed result, fire support, shears timing, owner and selection"<<std::endl;
+    Block targetBlock;
+    ItemStack stone{"minecraft:stone",15,0,&ordinary,1,&targetBlock};
+    ItemStack meal{"minecraft:bone_meal",16,0,&ordinary};
+    p.off={};p.main=stone;dispatch.cancel();
+    auto hit=[&](bool first=true,uchar face=1){return base.perform(p.main,{},face,{},hand,&targetBlock,first);};
+    blockCall=[] {return InteractionResult{true,true};};
+    next();assert(hit().mSuccess && frame(p).pose.name=="interact");
+    next();assert(hit(false).mSuccess && frame(p).pose.name=="interact");
+    assert(dispatch.source.input.triggerTick==p.mTickCount && dispatch.source.lastStack);
+    p.main={};next();assert(frame(p).pose.name=="interact");
+    next();p.main=initial;assert(!frame(p).pose.active);
+    p.main=stone;next();blockCall=[] {return InteractionResult{false,true};};
+    assert(!hit(false).mSuccess && !poll());
+    p.main=meal;next();assert(!on().mSuccess && !poll());
+    next();assert(!hit(false).mSuccess && !poll());
+    next();assert(!hit(true,6).mSuccess && !poll());
+    next();assert(!hit().mSuccess);
+    assert(frame(p).pose.name=="interact" && dispatch.source.input.fallback && !dispatch.source.accepted);
+    next();assert(!hit().mSuccess);
+    blockCall=[] {return InteractionResult{true,false};};
+    assert(hit().mSuccess);auto confirmed=poll();
+    assert(confirmed && confirmed->accepted && !confirmed->input.fallback && !poll());
+    next();blockCall=[&] {p.main=initial;return InteractionResult{false,true};};
+    assert(!hit().mSuccess && !poll());
+    std::cout<<"PASS repeated successful placements and bounded bone meal exception\n";
+    dispatch.cancel();p.main=initial;
+    for(bool off:{false,true})for(int delay=1;delay<=4;++delay)for(bool renderBefore:{false,true}){
+        dispatch.cancel();next();p.main={};p.off={};
+        auto& stack=off?p.off:p.main;
+        stack=initial;
+        assert(client.perform(stack,off?HandSlot::Offhand:HandSlot::Mainhand));
+        if(renderBefore)assert(frame(p).pose.name=="throw_item");
+        stack={};p.mTickCount+=delay;
+        auto current=frame(p);
+        if (current.pose.active!=(delay<=3))
+            std::cerr<<"off="<<off<<" delay="<<delay<<" priorFrame="<<renderBefore<<"\n";
+        assert(current.pose.active==(delay<=3));
+        if(current.pose.active)assert(current.left==off && current.pose.name=="throw_item");
+    }
+    p.main=initial;p.main.mCount=2;dispatch.cancel();next();assert(client.perform(p.main,hand));
+    p.main={};next();assert(!frame(p).pose.active);
+    p.main=initial;next();assert(client.perform(p.main,hand));
+    p.main=stone;next();assert(!frame(p).pose.active);
+    std::cout<<"PASS 16 delayed last throws, same-slot weapon swaps, multi-item stacks\n";
+    p.main=initial;p.off={"minecraft:flint_and_steel",19,0,&ordinary};
+    next();assert(client.perform(p.main,hand));
+    assert(interact.perform(target,{},HandSlot::Offhand));
+    auto newest=frame(p);
+    assert(newest.left && newest.pose.name=="set_fire_left" && newest.pose.supportItem=="minecraft:flint");
+    next();assert(interact.perform(target,{},HandSlot::Offhand));
+    assert(client.perform(p.main,hand));assert(frame(p).pose.name=="throw_item");
+    next();p.off=meal;blockCall=[] {return InteractionResult{false,true};};
+    assert(client.perform(p.main,hand));
+    assert(!base.perform(p.off,{},1,{},HandSlot::Offhand,&targetBlock,true).mSuccess);
+    assert(frame(p).pose.name=="throw_item");
+    std::cout<<"PASS same-tick hand order, confirmed use priority, left ignition support\n";
+    Item instrument{Anim::GoatHorn};
+    for(bool off:{false,true}){
+        dispatch.cancel();next();p.main={};p.off={};
+        auto& stack=off?p.off:p.main;
+        auto side=off?HandSlot::Offhand:HandSlot::Mainhand;
+        stack={"minecraft:goat_horn",26,7,&instrument};
+        air=[] {return false;};
+        assert(!client.perform(stack,side) && !poll(off));
+        next();air=[&]{p.duration=12;return true;};
+        assert(client.perform(stack,side));
+        auto horn=frame(p,true,nullptr,off);
+        assert(horn.pose.name=="use_horn" && horn.left==off);
+        next();assert(client.perform(stack,side) && !poll(off));
+        assert(frame(p,true,nullptr,off).pose.time>horn.pose.time);
+        next();assert(!frame(p,true,nullptr,!off).pose.active);
+        p.duration=0;next();assert(client.perform(stack,side));
+        stack=initial;next();assert(!frame(p).pose.active);
+        p.duration=0;
+    }
+    std::cout<<"PASS accepted horn on either hand, held repeat, denied result, hand and item change\n";
+    p.main=initial;p.off={};air=[] {return true;};
     next();assert(client.perform(p.main,hand));assert(registration.disable()&&hooks==0&&!poll());
     std::cout<<"PASS nested result, single delivery, pre/post consumption, offhand, block success, empty interact, owner, continuous use, stale, teardown\n";
 }

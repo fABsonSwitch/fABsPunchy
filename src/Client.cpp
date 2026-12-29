@@ -324,6 +324,7 @@ struct Pass {
     ItemInHandRenderer* renderer{};
     BaseActorRenderContext* context{};
     ItemStack const* prop{};
+    bool propMain{};
     glm::mat4 propPose{1};
     Mount mount{Mount::Native};
     glm::vec3 palm{};
@@ -398,11 +399,6 @@ bool potionModel(std::string_view id,bool left) {
     return first && potions::matched(*first,id);
 }
 
-// set_fire_right switches only the rendered support item, preserving inventory.
-inline glm::mat4 flintPose(glm::mat4 const& travel) {
-    static auto const profile = offhand::attach({.72000027f,0,-.18f,0,0,0,0,.13999999f,0,.01f});
-    return travel * profile;
-}
 #include "AttachablePass.inl"
 #include "ChangeRender.inl"
 
@@ -673,16 +669,24 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         auto aux=[](ItemStack const& stack) {return stack.isNull()?-1:int(stack.getAuxValue());};
         bool attackingNow=state.swing.actor==key.actor && state.swing.tick>=tick-1 &&
                           (state.swing.action==Action::Swing || state.swing.action==Action::Mine);
+        std::optional<bool> activeHornLeft;
+        if (remaining>0 && !consume.active) {
+            auto const& active=*actor->mItemInUse;
+            auto const& hand=offUsing?secondaryStack:selected;
+            if (!active.mItem->isNull() && !hand.isNull() && hand.getTypeName()=="minecraft:goat_horn" &&
+                active.mItem->getId()==hand.getId() && active.mItem->getAuxValue()==hand.getAuxValue())
+                activeHornLeft=offUsing;
+        }
         // Consume pending notifications even on a declined frame. Otherwise
         // a refused owner can leak an old use into the next view.
         useFrame=state.use.update(bankForEquip.get(),slot,view.owner,tick,ctx.mFrameAlpha,
             motion_detail::tuning(*cfg,false).rate,
             {carried,key,aux(selected)},
             {selection(*actor,secondaryStack),selection(*actor,other),aux(secondaryStack)},
-            animate && cfg->showArms && !busy && !consume.suppressUse && !blocking &&
+            animate && cfg->showArms && (!busy || activeHornLeft) && !consume.suppressUse && !blocking &&
             !special.active && !special.hideHands && !blockMain && !blockOff && !binding &&
             grip!=Grip::Reserved && secondary!=Grip::Reserved && ctx.mClientInstance.isInGameInputEnabled() &&
-            !actor->mDestroyingBlock && !attackingNow,cfg->items3D ? potionModel : nullptr);
+            !actor->mDestroyingBlock && !attackingNow,cfg->items3D ? potionModel : nullptr,activeHornLeft);
         if (use.active) {
             state.inspection.cancel();
             inspect={};
@@ -1210,6 +1214,15 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         }
     } else if (pass.useArmFrame && use.active) {
         pass.use=use;
+        auto supportFlint=[&](bool main,glm::mat4 const& travel) {
+            if (use.supportItem.empty())return;
+            propScope.visible=true;
+            pass.context=&ctx;
+            pass.renderer=this;
+            pass.prop=propScope.cache.get(*actor,use.supportItem);
+            pass.propMain=main;
+            pass.propPose=travel*UsePlayback::flintSocket(!main);
+        };
         if (useFrame.left) {
             offArm=offTravel*use.hand.arm;
             pass.offTravel=offTravel*(other.isNull()?use.hand.item:
@@ -1217,6 +1230,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             if (use.dual && item.isNull() && !blockMain) {
                 pass.travel=travel*use.support.arm;
                 pass.itemTravel=travel*use.support.item;
+                supportFlint(true,wristMatrix(right)*pass.itemTravel);
             }
             if (other.isNull()) {
                 pass.sleeve=travelSleeve(wristMatrix(right)*pass.travel,wristMatrix(left,true)*offArm);
@@ -1231,13 +1245,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
                 pass.offTravel=offTravel*use.support.item;
                 pass.sleeve=travelSleeve(wristMatrix(right)*pass.travel,wristMatrix(left,true)*offArm);
                 pass.brace=brace=use.weight;
-                if (!use.supportItem.empty()) {
-                    propScope.visible=true;
-                    pass.context=&ctx;
-                    pass.renderer=this;
-                    pass.prop=propScope.cache.get(*actor,use.supportItem);
-                    pass.propPose=flintPose(wristMatrix(left,true)*pass.offTravel);
-                }
+                supportFlint(false,wristMatrix(left,true)*pass.offTravel);
             }
         }
     } else if (pass.useArmFrame && !busy && !inspect.actor) {
@@ -1465,7 +1473,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         renderItem(ctx,*actor,*pass.consumeVisual,false,ItemContextFlags::FirstPersonPass,false,true);
 }
 
-bool drawLeftProp(BaseActorRenderContext& ctx,int tick,std::string_view id);
+bool drawSupportProp(BaseActorRenderContext& ctx,int tick,std::string_view id,bool main);
 
 LL_TYPE_INSTANCE_HOOK(ArmModel, ll::memory::HookPriority::Normal, DataDrivenModel,
     &DataDrivenModel::render, void, std::shared_ptr<::DataDrivenRenderer> renderer,
@@ -1557,13 +1565,13 @@ LL_TYPE_INSTANCE_HOOK(ArmModel, ll::memory::HookPriority::Normal, DataDrivenMode
             auto id = prop->getTypeName();
             if (current->special.active && id=="minecraft:arrow" && !drawHandArrow(*current)) return;
             if (id == "minecraft:diamond" || id == "minecraft:flint") {
-                if ((current->modelsEnabled || id=="minecraft:diamond") &&
-                    drawLeftProp(*current->context,current->tick,id)) return;
+                if ((current->companion || id=="minecraft:diamond") &&
+                    drawSupportProp(*current->context,current->tick,id,current->propMain)) return;
                 // A native extruded sprite has its origin at the top left.
                 frame = glm::translate(glm::scale(frame,glm::vec3{-.6f,-.7f,.6f}),{-8,8,0});
             }
             current->renderer->renderItem(*current->context,*current->player,*prop,true,
-                ItemContextFlags::FirstPersonPass,true,false);
+                ItemContextFlags::FirstPersonPass,true,current->propMain);
         }
         return;
     }
@@ -1571,11 +1579,12 @@ LL_TYPE_INSTANCE_HOOK(ArmModel, ll::memory::HookPriority::Normal, DataDrivenMode
 }
 
 
-bool drawLeftProp(BaseActorRenderContext& ctx,int tick,std::string_view id) {
+bool drawSupportProp(BaseActorRenderContext& ctx,int tick,std::string_view id,bool main) {
     auto banks = thirdMeshes.load();
     if (!banks) return false;
-    auto gem = banks->left.find(id);
-    return gem != banks->left.end() && models::draw(ctx,gem->second,tick);
+    auto const& bank=main?banks->right:banks->left;
+    auto gem = bank.find(id);
+    return gem != bank.end() && models::draw(ctx,gem->second,tick);
 }
 
 LL_TYPE_INSTANCE_HOOK(HeldItem, ll::memory::HookPriority::Normal, ItemInHandRenderer,

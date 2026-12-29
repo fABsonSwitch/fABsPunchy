@@ -2,12 +2,13 @@
 #include "Ownership.h"
 #include "Traversal.h"
 #include "PotionClips.h"
+#include "InspectionFrame.h"
 
 namespace punchy {
 enum class UseKind { Air, Block, Entity, Drop };
 
-// One instance per rendered hand. The caller supplies accepted uses after
-// owner, blacklist, continuous-use and slot checks, never raw button state.
+// One instance per rendered hand. Triggered by use results after owner,
+// blacklist, continuous-use and slot checks, never raw button state.
 class UsePlayback {
     using Name = std::string_view;
 public:
@@ -26,11 +27,20 @@ public:
         glm::vec3 scale{1};
     };
 
+    // The base pack switches the empty support hand to a visual flint.
+    // Both item transforms have zero rotation and mirrored X pivots.
+    static glm::mat4 flintSocket(bool left) {
+        auto pose=glm::scale(inspection::socket(left),glm::vec3{.72000027f});
+        float x=(left?1.f:-1.f)*(.13999999f+.04f);
+        return glm::translate(pose,glm::vec3{x,-.18f-.03f,.01f-.02f}*16.f);
+    }
+
     // The supplied 3.2d tuning has no separate place clip. Block/entity
     // interactions share the generic action unless a useItem entry wins.
     static constexpr Name select(Name id, UseKind kind, bool left = false, bool fallback = false) {
         if (fallback && (kind != UseKind::Block || id != "minecraft:bone_meal")) return {};
-        if (gripFor(id) == Grip::Reserved || id == "minecraft:goat_horn" ||
+        if (id=="minecraft:goat_horn") return kind==UseKind::Air ? "use_horn" : Name{};
+        if (gripFor(id) == Grip::Reserved ||
             (!id.empty() && !id.starts_with("minecraft:"))) return {};
         if (id == "minecraft:shears") return left ? "shears_left" : "shears_right";
         if (id == "minecraft:flint_and_steel") return left ? "set_fire_left" : "set_fire_right";
@@ -60,7 +70,7 @@ private:
         auto i = bank.clips.find(name);
         if (i == bank.clips.end()) return nullptr;
         auto const& c = i->second;
-        return c.renderable && !c.v2 && c.length > 0 && std::isfinite(c.length) &&
+        return c.renderable && c.v2==(name=="use_horn") && c.length > 0 && std::isfinite(c.length) &&
             c.speed > 0 && std::isfinite(c.speed) ? &c : nullptr;
     }
     // Mix translation and rotation at the two local pivots. Interpolating
@@ -75,14 +85,16 @@ private:
         auto local = [&](clips::Hand const& h) { return gi * glm::inverse(h.arm) * h.item * grip; };
         return {main,main * grip * Traversal::blend(local(a),local(b),u) * gi};
     }
-    Pose sample(clips::Clip const& clip, double tick) const {
+    Pose sample(clips::Bank const& bank,clips::Clip const& clip, double tick) const {
         float elapsed = float((tick-action.start)*.05);
         float weight = 1.f-smooth((elapsed-clip.length/action.speed)/.25f);
         if (!(weight > 0)) return {};
         float time = std::min(clip.length,elapsed*action.speed);
         float u = smooth(elapsed/action.entrance);
         auto side = [&](clips::Hand const& from, bool left) {
-            auto target = Traversal::at(clip,time,left);
+            auto target = clip.v2 ?
+                clips::rebase(bank.sample(clip,time,left),bank.rig.sides[left],left) :
+                Traversal::at(clip,time,left);
             return mix({},mix(from,target,left,u),left,weight);
         };
         bool fire = action.name.starts_with("set_fire_");
@@ -132,7 +144,7 @@ public:
             }
             auto next = find(*bank,name);
             if (next && tick-seen <= (input.fallback ? 18 : 25)) {
-                auto previous = clip ? sample(*clip,seen) : Pose{};
+                auto previous = clip ? sample(*bank,*clip,seen) : Pose{};
                 float speed = name == "interact" ? next->speed :
                     name.starts_with("throw_potions_") ? next->speed*potions::speed(rate) :
                     (name == "throw_item" || name.starts_with("set_fire_") || name == "mining_use_foward_2")
@@ -148,8 +160,8 @@ public:
             }
         }
         if (!clip) return {};
-        auto result = sample(*clip,double(tick)+partial);
-        if (!result.active && !sample(*clip,tick).active) cancel();
+        auto result = sample(*bank,*clip,double(tick)+partial);
+        if (!result.active && !sample(*bank,*clip,tick).active) cancel();
         return result;
     }
 };
