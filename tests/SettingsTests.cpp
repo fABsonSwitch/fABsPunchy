@@ -97,6 +97,7 @@ int check() {
     assert(defaults->enableSwimAnimation && defaults->enableCrawlAnimation);
     assert(defaults->enableElytraFlightAnimation && defaults->enableFreezeShake &&
            defaults->enableFreezeArmOverlay && defaults->enableMud && defaults->enableBurn);
+    assert(!defaults->disableEnhancedFireArmEffects && defaults->enableCameraAnimations);
     assert(defaults->inspectVolume == 1.f);
     assert(defaults->animationSpeed == 5.5f && defaults->sprintArmSwingIntensity == 1.f);
     assert(defaults->sprintArmSwingSpeed == 0.f && defaults->inspectKey == 'I' && defaults->inspectOldKey == 'J');
@@ -110,6 +111,8 @@ int check() {
         for (auto const& [id, value] : original.items())
             if (id != "inspectKey" && reference.contains(id)) assert(reference.at(id) == value);
     }
+    original.erase("disableEnhancedFireArmEffects");
+    original.erase("enableCameraAnimations");
     original.erase("inspectionBindingsVersion");
     original.erase("inspectReworkKey");
     original["inspectKey"] = int('G');
@@ -118,6 +121,8 @@ int check() {
     auto upgraded = Json::parse(std::ifstream(file));
     assert(upgraded.at("inspectionBindingsVersion") == 3 && upgraded.at("inspectKey") == int('I'));
     assert(upgraded.at("inspectReworkKey") == 0);
+    assert(!upgraded.at("disableEnhancedFireArmEffects").get<bool>());
+    assert(upgraded.at("enableCameraAnimations").get<bool>());
     for (auto id : {"editorKey", "inspectReworkKey"}) {
         auto custom = original;
         custom[id] = int('I');
@@ -162,7 +167,7 @@ int check() {
     assert(start(dir) && !registered && stop());
     fixture(*api);
     assert(start(dir) && registered);
-    assert(categories == 4 && flags == 18 && numbers == 5 && keyCount == 4 && saves == 1);
+    assert(categories == 4 && flags == 20 && numbers == 5 && keyCount == 4 && saves == 1);
     assert(getModels(nullptr) == 1.);
     setModels(nullptr, .2);
     setModels(nullptr, std::numeric_limits<double>::quiet_NaN());
@@ -218,6 +223,12 @@ int check() {
         if (setting.field != &Config::enableMod) setToggle(&setting, setting.field==&Config::showEmptyOffhand);
     }
     for (auto& setting : movement) setToggle(&setting, 0);
+    auto& flame=effects[std::size(effects)-1];
+    assert(flame.field==&Config::disableEnhancedFireArmEffects && getToggle(&flame));
+    setToggle(&flame,0);
+    assert(read()->disableEnhancedFireArmEffects && read()->enableBurn);
+    setToggle(&flame,1);
+    assert(!read()->disableEnhancedFireArmEffects && getToggle(&flame));
     for (auto& setting : effects) setToggle(&setting, 0);
     setNumber(&sliders[0], 7.2);
     setNumber(&sliders[1], -2.5);
@@ -261,6 +272,7 @@ int check() {
     assert(!loaded->showArms && !loaded->enableSway && !loaded->enableCustomWalk && !loaded->enableSprintArmSwing);
     assert(!loaded->enableFallArmAnimation && !loaded->enableClimbAnimation);
     assert(!loaded->enableSwimAnimation && !loaded->enableCrawlAnimation);
+    assert(loaded->disableEnhancedFireArmEffects && !loaded->enableCameraAnimations);
     assert(!loaded->enableElytraFlightAnimation && !loaded->enableFreezeShake &&
            !loaded->enableFreezeArmOverlay && !loaded->enableMud && !loaded->enableBurn);
     assert(loaded->inspectVolume == .3f);

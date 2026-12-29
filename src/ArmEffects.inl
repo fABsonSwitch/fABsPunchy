@@ -4,19 +4,24 @@ namespace effects {
 std::array<ArmEffects,4> states{};
 std::atomic<std::shared_ptr<models::Library const>> art{};
 
-ArmEffects::Input observe(LocalPlayer& actor,ItemStack const& main,ItemStack const& other) {
-    ArmEffects::Input q;
+ArmEffects::Skin skinType(LocalPlayer& actor) {
     using Skin=ArmEffects::Skin;
     if (actor.mSkin && actor.mSkin->mSkinImpl) {
         auto const& skin=actor.mSkin->mSkinImpl->mObject;
         auto const& name=skin.mDefaultGeometryName.get();
-        if (name=="geometry.humanoid.customSlim") q.skin=Skin::Slim;
+        if (name=="geometry.humanoid.customSlim") return Skin::Slim;
         else if (name=="geometry.humanoid.custom" || name=="geometry.humanoid") {
             auto height=skin.mSkinImage->mHeight;
-            q.skin=height && height<=32 ? Skin::Legacy : Skin::Wide;
+            return height && height<=32 ? Skin::Legacy : Skin::Wide;
         }
     }
-    if (q.skin==Skin::Unsupported) return q;
+    return Skin::Unsupported;
+}
+
+ArmEffects::Input observe(LocalPlayer& actor,ItemStack const& main,ItemStack const& other) {
+    ArmEffects::Input q;
+    q.skin=skinType(actor);
+    if (q.skin==ArmEffects::Skin::Unsupported) return q;
     q.cold[0]=!main.isNull() && ArmEffects::icy(main.getTypeName());
     q.cold[1]=!other.isNull() && ArmEffects::icy(other.getTypeName());
     q.wet=actor.isInWater() || actor.isImmersedInWater();
@@ -93,6 +98,19 @@ void draw(Pass& pass,glm::mat4 const& motion) {
         if (hand.burn>.001f) render(pass.effects.skin==ArmEffects::Skin::Legacy?"legacy":"burn",hand.burn);
         if (hand.frost) render("freeze"+std::to_string(hand.frost),hand.alpha);
         if (hand.mud) render("mud"+std::to_string(hand.mud),1.f);
+    }
+}
+
+void drawFlames(Pass& pass,clips::ItemBonePose const& sleeve,float brace) {
+    auto& fire=pass.flame;
+    auto* ctx=std::exchange(fire.context,nullptr);
+    if (!ctx || pass.stack.stack->empty()) return;
+    auto const player=*pass.stack.getTop()._m;
+    for (bool left:{false,true}) {
+        if (!fire.visible(left,brace)) continue;
+        auto scope=pass.stack.push(false);
+        *pass.stack.getTop()._m=flames::shoulder(player,left,sleeve.turn,sleeve.shift,sleeve.scale);
+        models::draw(*ctx,flames::model(),pass.tick,0xffffff,pass.player);
     }
 }
 } // namespace effects

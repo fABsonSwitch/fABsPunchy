@@ -20,6 +20,7 @@ public:
         float pitch{},headYaw{}; // Degrees relative to the controlled boat.
         float ridingBase[2]{1,1};
         bool horseKey{};
+        int mountedAt{-1}; // Shared with camera setup, including skipped first-person frames.
 
         // Keep the vehicle ID for water and flight suppression. Only the
         // first-person paddle pose and its boarding transition are optional.
@@ -251,6 +252,11 @@ private:
             return glm::translate(glm::scale(m,scale),-pivot);
         }
     };
+    static RidingKey mountCamera(Clip const& clip,float elapsed) {
+        float weight=smooth(elapsed/.14f)*(1-smooth((elapsed-clip.length)/.18f));
+        auto root=RidingKey::at(clip.tracks[clips::Camera],std::min(elapsed,clip.length));
+        return RidingKey::blend({},root,weight);
+    }
     Pose horse(clips::Bank const& bank,Input const& q,float elapsed,float alpha) const {
         auto idle=find(bank,"newhorse_riding_idle"),loop=find(bank,"newhorse_riding_loop");
         auto mount=find(bank,"newhorse_riding_mount");
@@ -266,8 +272,7 @@ private:
             time=std::min(elapsed,mount->length);
             entry=smooth(elapsed/.14f);
             release=smooth((elapsed-mount->length)/.18f);
-            auto root=RidingKey::at(mount->tracks[clips::Camera],time);
-            camera=RidingKey::blend({},root,entry*(1-release)).frame(glm::vec3{0});
+            camera=mountCamera(*mount,elapsed).frame(glm::vec3{0});
         }
         auto arm=[&](bool left) {
             auto side=left ? clips::LeftArm : clips::RightArm;
@@ -357,6 +362,13 @@ private:
         return p;
     }
 public:
+    static Clip const* mountTrack(clips::Bank const& bank) {
+        if (!find(bank,"newhorse_riding_idle") && !find(bank,"newhorse_riding_loop")) return nullptr;
+        return find(bank,"newhorse_riding_mount");
+    }
+    static glm::vec3 mountAngles(clips::Clip const& clip,float elapsed) {
+        return mountCamera(clip,elapsed).angles;
+    }
     void cancel() { *this={}; }
     Pose update(clips::Bank const* bank,Selection key,int tick,float partial,Input q) {
         if (!bank || !key.actor || !q.vehicle || q.kind==Kind::None || tick<0 ||
@@ -375,7 +387,8 @@ public:
             last=tick-1;
         }
         while (last<tick) { step(q); ++last; }
-        float elapsed=(float(tick-started)+partial)*.05f;
+        int start=kind==Kind::Horse && q.mountedAt>=0 && q.mountedAt<=tick ? q.mountedAt : started;
+        float elapsed=(float(tick-start)+partial)*.05f;
         return kind==Kind::Horse ? horse(*bank,q,elapsed,partial) : boat(*bank,q,elapsed,partial);
     }
 };

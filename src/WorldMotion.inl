@@ -8,8 +8,9 @@ LL_TYPE_INSTANCE_HOOK(ObserveEnvironment, ll::memory::HookPriority::Normal, Loca
     auto slot=static_cast<unsigned>(getClientSubId());
     if (slot>=reactions.size()) return;
     auto cfg=settings::read();
-    if (!cfg->enableMod || !cfg->showArms || !hasRuntimeID() || !isAlive() || isSpectator()) {
+    if (!hasRuntimeID() || !isAlive() || isSpectator()) {
         std::lock_guard lock(swingMutex);
+        mountClocks[slot]={};
         reactions[slot]={};
         effects::states[slot]={};
         return;
@@ -17,6 +18,14 @@ LL_TYPE_INSTANCE_HOOK(ObserveEnvironment, ll::memory::HookPriority::Normal, Loca
     auto const& item=getCarriedItem();
     auto const& off=getOffhandSlot();
     auto key=selection(*this,item);
+    auto horse=horseId(*this);
+    if (!cfg->enableMod || !cfg->showArms) {
+        std::lock_guard lock(swingMutex);
+        mountClocks[slot].observe(key,horse,mTickCount);
+        reactions[slot]={};
+        effects::states[slot]={};
+        return;
+    }
     auto bank=effects::art.load();
     auto condition=bank ? effects::observe(*this,item,off) : ArmEffects::Input{};
     ReactionPlayback::Input q;
@@ -26,6 +35,7 @@ LL_TYPE_INSTANCE_HOOK(ObserveEnvironment, ll::memory::HookPriority::Normal, Loca
     q.offItem=!off.isNull();
     q.primaryBusy=getItemUseDuration()>0 || isBlocking() || mAttackAnim || mOAttackAnim;
     std::lock_guard lock(swingMutex);
+    mountClocks[slot].observe(key,horse,mTickCount);
     q.equip=slots[slot].equip.playing();
     reactions[slot].tick(key,mTickCount,q);
     if (bank) effects::states[slot].tick(key,mTickCount,condition,cfg->enableMud);
@@ -104,13 +114,9 @@ void sampleWorld(PlayerSlot& state,LocalPlayer& actor,float side,float forward,b
         w.waterBelow=waterDistance(actor);
     if (vehicle && vehicle->hasRuntimeID()) {
         using K=RidePlayback::Kind;
-        switch (vehicle->getEntityTypeId()) {
-        case ActorType::Horse: case ActorType::SkeletonHorse: case ActorType::ZombieHorse:
-        case ActorType::Donkey: case ActorType::Mule: case ActorType::Llama:
-        case ActorType::TraderLlama: case ActorType::Camel: case ActorType::CamelHusk:
-            q.ride.kind=K::Horse;
-            break;
-        case ActorType::BoatRideable: case ActorType::ChestBoatRideable:
+        auto type=vehicle->getEntityTypeId();
+        if (horseType(type)) q.ride.kind=K::Horse;
+        else if (type==ActorType::BoatRideable || type==ActorType::ChestBoatRideable) {
             // Only the controlling rider can contribute paddle input.
             // The caller reads MoveInputComponent after this ownership gate.
             if (actor.hasUniqueID() && vehicle->getControllingPlayer()==actor.getOrCreateUniqueID()) {
@@ -119,8 +125,6 @@ void sampleWorld(PlayerSlot& state,LocalPlayer& actor,float side,float forward,b
                 q.ride.pitch=view.x;
                 q.ride.headYaw=RidePlayback::Input::boatLook(view.y,vehicle->getRotation().y);
             }
-            break;
-        default: break;
         }
         q.ride.vehicle=static_cast<std::uint64_t>(vehicle->getRuntimeID().rawID);
         auto const& speed=vehicle->getPosDelta();

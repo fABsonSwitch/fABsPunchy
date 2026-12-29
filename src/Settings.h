@@ -25,10 +25,12 @@ struct Config {
     bool enableSwimAnimation{true};
     bool enableCrawlAnimation{true};
     bool enableElytraFlightAnimation{true};
+    bool enableCameraAnimations{true};
     bool enableFreezeShake{true};
     bool enableFreezeArmOverlay{true};
     bool enableMud{true};
     bool enableBurn{true};
+    bool disableEnhancedFireArmEffects{};
     float animationSpeed{5.5f};
     float inspectVolume{1.f};
     float sprintArmSwingIntensity{1.f};

@@ -34,6 +34,8 @@
 #include "Traversal.h"
 #include "Mobility.h"
 #include "ArmEffects.h"
+#include "ArmFlames.h"
+#include "MountCamera.h"
 #include "mc/entity/components/FreezingComponent.h"
 #include "mc/world/actor/player/SerializedSkinImpl.h"
 #include "mc/world/actor/player/SerializedSkinRef.h"
@@ -82,6 +84,7 @@
 #include "mc/client/renderer/actor/v2/RequestedDataDrivenRender.h"
 #include "mc/client/renderer/actor/v2/DataDrivenRendererV2.h"
 #include "mc/client/renderer/game/ItemInHandRenderer.h"
+#include "mc/client/renderer/game/LevelRendererPlayer.h"
 #include "mc/deps/renderer/Camera.h"
 #include "mc/legacy/ActorRuntimeID.h"
 #include "mc/entity/components/MoveInputComponent.h"
@@ -474,6 +477,9 @@ struct Pass {
     bool offAttachmentDrawn{}, offAttachmentNative{}, flatOff{}, companion{};
     ArmVisibility* playerVisibility{};
     ArmEffects::Pose effects{};
+    flames::Draw flame{};
+    punchy::mount::Applied mountView{};
+    glm::mat4 armCamera() const { return mountView.toWorld(*view->getTop()._m); }
     BaseActorRenderContext* effectContext{};
     std::shared_ptr<models::Library const> drawBank{};
     int useTicks{-1};
@@ -578,6 +584,7 @@ bool supportedInWater(LocalPlayer& player) {
 #include "ThirdPerson.inl"
 #include "BowThird.inl"
 #include "ArmEffects.inl"
+#include "MountCamera.inl"
 #include "WorldMotion.inl"
 
 bool potionModel(std::string_view id,bool left) {
@@ -1103,6 +1110,8 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
                 sampleWorld(state,*actor,side,forward,wet,support,immersed,grounded,delta.y,fall,
                             input.swimming,cfg->enableSwimAnimation && overlay);
                 auto& ride=state.environment.ride;
+                if (ride.kind==RidePlayback::Kind::Horse)
+                    ride.mountedAt=mountClocks[slot].begin(key,ride.vehicle,tick);
                 if (cfg->disableBoatFirstPersonAnimations) ride.disableRowing();
                 bool waterInput=state.environment.swimEnabled && (wet || immersed || state.environment.water.shallow);
                 if (movement && (ride.kind!=RidePlayback::Kind::None || waterInput)) {
@@ -1550,6 +1559,8 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     pass.mapSupport=mapSupport;
     pass.actor = key.actor;
     pass.subclient = slot;
+    if (cfg->enableCameraAnimations && mountViews[slot].actor && mountViews[slot].matches(key,horseId(*actor),tick))
+        pass.mountView=mountViews[slot];
     pass.tick = tick;
     // Only after the owning provider has released both hands. Inspections
     // stop immediately on a swing, slot change, item use or ownership change.
@@ -2097,6 +2108,13 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             }
         }
     }
+    if (third::first==1 && !third::ui && !screen.isDrawingUI && !screen.isDrawingPersistentUIElement &&
+        !ctx.mIsRenderingOnMap && !(unsigned(flags)&unsigned(ItemContextFlags::WorldPass)) &&
+        (pass.useArmFrame || pass.authored) && !pass.binding && flames::enabled(*cfg,view.owner) &&
+        actor->isOnFire() && !actor->getStatusFlag(ActorFlags::Invisible) &&
+        effects::skinType(*actor)!=ArmEffects::Skin::Unsupported) {
+        pass.flame={&ctx,pass.show && !blockMain,!blockOff};
+    }
     pass.renderer=this;
     current = &pass;
     draw();
@@ -2188,7 +2206,7 @@ LL_TYPE_INSTANCE_HOOK(ArmModel, ll::memory::HookPriority::Normal, DataDrivenMode
     if (preserveMain) {
         if (current->stack.stack->empty()) return draw();
         nativeFrame=*current->stack.getTop()._m;
-        auto cameraFrame=current->view->stack->empty() ? cameraOrigin() : armToWorld(*current->view->getTop()._m);
+        auto cameraFrame=current->view->stack->empty() ? cameraOrigin() : current->armCamera();
         if (!nativeSleeve(nativeFrame,cameraFrame,current->supportArm,sleeve)) return draw();
     }
     bool leftMap=false;
@@ -2199,7 +2217,7 @@ LL_TYPE_INSTANCE_HOOK(ArmModel, ll::memory::HookPriority::Normal, DataDrivenMode
         // matrix before the right hand replaces it. The paper remains on
         // the same native camera parent as a pair of maps.
         auto target=*current->stack.getTop()._m*maps::offArm(*map->hands.off);
-        auto parent=armToWorld(*current->view->getTop()._m)*wristMatrix(current->motion)*
+        auto parent=current->armCamera()*wristMatrix(current->motion)*
                     current->travel*armModelFrame();
         sleeve=sleeveFromLocal(glm::inverse(parent)*target);
         leftMap=true;
@@ -2209,7 +2227,10 @@ LL_TYPE_INSTANCE_HOOK(ArmModel, ll::memory::HookPriority::Normal, DataDrivenMode
                           separate ? current->offGripPose : clips::ItemBonePose{});
     if (current->authored) {
         drawWithMatrix(current->stack, isItem ? current->matrices.item : current->matrices.arm,
-                       current->applied, draw);
+                       current->applied, [&] {
+                           draw();
+                           if (!isItem && current->flame.context) effects::drawFlames(*current,sleeve,current->brace);
+                       });
         // Keep the first-person projection active and draw at most once.
         // No writes to the actor, either hand slot or the hotbar.
         if (!isItem && current->prop && !current->stack.stack->empty()) {
@@ -2227,7 +2248,7 @@ LL_TYPE_INSTANCE_HOOK(ArmModel, ll::memory::HookPriority::Normal, DataDrivenMode
     if (!isItem && current->useArmFrame && !current->stack.stack->empty()) {
         auto scope = current->stack.push(false);
         current->cameraFrame = current->view->stack->empty() ? cameraOrigin() :
-                               armToWorld(*current->view->getTop()._m);
+                               current->armCamera();
         *current->stack.getTop()._m = preserveMain ? nativeFrame : current->cameraFrame * motion * armModelFrame();
         struct Reset { ~Reset() { current->applied = false; } } reset;
         current->applied = true;
@@ -2243,6 +2264,7 @@ LL_TYPE_INSTANCE_HOOK(ArmModel, ll::memory::HookPriority::Normal, DataDrivenMode
         }
         draw();
         if (current->effectContext) effects::draw(*current,motion);
+        if (current->flame.context) effects::drawFlames(*current,sleeve,leftMap ? 1.f : current->brace);
         if (current->transfer && current->transferBank) {
             auto const& bottle=*std::exchange(current->transfer,nullptr);
             auto const& left=current->transferBank->left;
@@ -2321,7 +2343,7 @@ LL_TYPE_INSTANCE_HOOK(HeldItem, ll::memory::HookPriority::Normal, ItemInHandRend
     if (auto* hand=ordinary?current->handoff:nullptr; hand && hand->native() && hand->matches(incoming)) {
         if (hand->submitted)return;
         if (!json && !asIs && !current->view->stack->empty()) {
-            auto camera=armToWorld(*current->view->getTop()._m);
+            auto camera=current->armCamera();
             if (transfer::submit(current->stack,camera*hand->model,current->applied,hand->attempted,hand->submitted,[&]{
                 origin(ctx,actor,*hand->held,false,flags,false,true);
             }))return;
@@ -2346,7 +2368,7 @@ LL_TYPE_INSTANCE_HOOK(HeldItem, ll::memory::HookPriority::Normal, ItemInHandRend
     }
     if (auto* hand=current->handoff; hand && itemScope.outer && hand->matches(incoming) &&
         !(unsigned(flags)&unsigned(ItemContextFlags::Glint)) && !current->view->stack->empty() &&
-        !current->stack.stack->empty() && hand->draw(ctx,actor,armToWorld(*current->view->getTop()._m))) return;
+        !current->stack.stack->empty() && hand->draw(ctx,actor,current->armCamera())) return;
     bool replacement=current->consumeVisual && main!=current->consumeLeft && itemScope.outer;
     bool switching=main && itemScope.outer && current->switchVisual && !replacement;
     auto const& item=replacement ? *current->consumeVisual : switching ? *current->switchVisual : incoming;
@@ -2380,7 +2402,7 @@ LL_TYPE_INSTANCE_HOOK(HeldItem, ll::memory::HookPriority::Normal, ItemInHandRend
         if (id=="minecraft:lodestone_compass") id="minecraft:compass";
         auto model = bank.find(id);
         if (model!=bank.end()) {
-            auto camera = armToWorld(*current->view->getTop()._m);
+            auto camera = current->armCamera();
             if (drawDisplay(ctx,actor,item,bank,model,id,false,current->offUseTicks,
                             camera*current->offModel,current->offCompleted)) return;
         }
@@ -2394,7 +2416,7 @@ LL_TYPE_INSTANCE_HOOK(HeldItem, ll::memory::HookPriority::Normal, ItemInHandRend
                    !current->view->stack->empty();
         if (early) current->palm=palmPosition(armModelFrame());
         if (current->useArmFrame)
-            motion=(early ? armToWorld(*current->view->getTop()._m) : current->cameraFrame)*motion;
+            motion=(early ? current->armCamera() : current->cameraFrame)*motion;
         if ((current->hasPalm || early) && !current->stack.stack->empty()) {
             auto scope = current->stack.push(false);
             auto& frame = *current->stack.getTop()._m;
@@ -2480,7 +2502,7 @@ LL_TYPE_INSTANCE_HOOK(HeldItem, ll::memory::HookPriority::Normal, ItemInHandRend
     auto pose = main ? current->motion : current->other;
     auto delta=wristMatrix(pose,!main) * (main ? current->travel : current->offTravel);
     if (!main && (current->changingOff || replacement) && !current->view->stack->empty()) {
-        auto camera=armToWorld(*current->view->getTop()._m);
+        auto camera=current->armCamera();
         delta=camera*delta*glm::inverse(camera);
     }
     drawWithMatrix(current->stack,delta,current->applied,draw);
@@ -2488,7 +2510,7 @@ LL_TYPE_INSTANCE_HOOK(HeldItem, ll::memory::HookPriority::Normal, ItemInHandRend
 
 class Mod {
     uses::Hooks useHooks;
-    bool mapPhoto{},mapMesh{};
+    bool mapPhoto{},mapMesh{},mountView{};
     bool swing{}, arm{}, held{}, first{}, environment{},worldBow{},worldItems{},rodLine{};
 public:
     static Mod& instance() {
@@ -2536,6 +2558,10 @@ public:
         } catch (std::exception const& e) {
             mod.getLogger().warn("Keeping native item models. {}",e.what());
         }
+        if (library.load()) {
+            mountView=mountView || MountView::hook()>=0;
+            if (!mountView) mod.getLogger().warn("Keeping native mount camera");
+        }
         mapPhoto=mapPhoto || mapRender::Photo::hook()>=0;
         mapMesh=mapMesh || mapRender::Mesh::hook()>=0;
         MapGrip::ready.store(mapPhoto && mapMesh);
@@ -2573,6 +2599,7 @@ public:
     bool disable() {
         enabled = false;
         bool usesStopped=useHooks.disable();
+        if (mountView && MountView::unhook()) mountView=false;
         fishing::lineHookReady.store(false);
         MapGrip::ready.store(false);
         if (mapMesh && mapRender::Mesh::unhook()) mapMesh=false;
@@ -2596,11 +2623,12 @@ public:
         if (swing && ObserveSwing::unhook()) swing = false;
         std::lock_guard lock(swingMutex);
         slots = {};
+        mountClocks = {};
         reactions = {};
         effects::states = {};
         for (auto& prop : props) prop.clear();
         bool editorStopped = editor::stop();
-        return settings::stop() && usesStopped && editorStopped && !keyboard && !first && !held && !arm && !swing && !environment && !worldBow && !worldItems && !rodLine && !mapPhoto && !mapMesh;
+        return settings::stop() && usesStopped && editorStopped && !keyboard && !first && !held && !arm && !swing && !environment && !mountView && !worldBow && !worldItems && !rodLine && !mapPhoto && !mapMesh;
     }
 };
 } // namespace client

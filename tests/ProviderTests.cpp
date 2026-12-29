@@ -32,9 +32,13 @@ int main() {
     check(!acceptsEpicHands(true, gripFor("epicfight:glove"), bare) &&
           !acceptsEpicHands(true, blade, gripFor("minecraft:shield")), "special wrists stay together");
     check(viewFor(1, 44, 22).owner == Owner::Standalone, "both optional modules absent");
+    check(mountCameraAvailable(1,44,20),"standalone mount camera");
     auto moves = fixture(L"fABsPunchyMoves.dll");
     auto body = viewFor(1, 44, 20);
     check(body.owner == Owner::Standalone && body.sway, "body and camera leave the hand pass alone");
+    check(!mountCameraAvailable(1,44,20) && mountCameraAvailable(1,44,21) &&
+          !mountCameraAvailable(1,44,22) && !mountCameraAvailable(1,44,23) &&
+          mountCameraAvailable(0,44,20),"Moves camera and hand ownership, unknown flags and slot isolation");
     auto gait = viewFor(1, 44, 21);
     check(gait.owner == Owner::Standalone && !gait.sway, "Moves can suppress duplicate movement sway only");
     check(viewFor(1, 44, 22).owner == Owner::Moves, "Moves hand takeover");
@@ -48,7 +52,12 @@ int main() {
     check(viewFor(1, 44, 22).owner == Owner::Moves, "build mode respects a first-person claim");
     set(1);
     check(viewFor(1, 44, 22).owner == Owner::Combat, "battle wins over simultaneous claims");
+    set(3);
+    check(!mountCameraAvailable(1,44,21) && mountCameraAvailable(0,44,21),"Epic shoulder camera ownership");
+    set(4);
+    check(!mountCameraAvailable(0,44,21),"Epic camera editor");
     set(2);
+    check(!mountCameraAvailable(1,44,21),"idle combat releases wrists only");
     check(viewFor(1, 44, 20).owner == Owner::Idle, "idle battle restores Punchy");
     check(viewFor(1, 44, 22).owner == Owner::Moves, "idle battle respects Moves hand ownership");
     check(viewFor(0, 44, 20).owner == Owner::Combat && viewFor(1, 54, 20).owner == Owner::Combat,
@@ -64,7 +73,9 @@ int main() {
     FreeLibrary(epic);
     check(viewFor(1, 44, 20).owner == Owner::Standalone, "no Epic Fight pointer retained after unload");
     FreeLibrary(moves);
+    check(mountCameraAvailable(1,44,20),"mount camera resumes after provider unload");
     auto legacy = fixture(L"legacy/fABsEpicFight.dll");
+    check(!mountCameraAvailable(1,44,21),"unknown combat mode keeps the camera");
     check(viewFor(1, 44, 21).owner == Owner::Legacy, "legacy Epic Fight DLL leaves hands untouched");
     FreeLibrary(legacy);
     legacy = fixture(L"legacy/fABsPunchyMoves.dll");

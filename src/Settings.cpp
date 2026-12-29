@@ -71,6 +71,7 @@ Toggle movement[]{
     {"enableSwimAnimation", "Swimming", "Animate the arms while swimming.", &Config::enableSwimAnimation},
     {"enableCrawlAnimation", "Crawling", "Animate the arms while crawling.", &Config::enableCrawlAnimation},
     {"enableElytraFlightAnimation", "Elytra flight", "Spread your arms while gliding with an elytra.", &Config::enableElytraFlightAnimation},
+    {"enableCameraAnimations", "Camera animations", "Follow the first-person camera movement when mounting a horse.", &Config::enableCameraAnimations},
     {"disableBoatFirstPersonAnimations", "Rowing", "Animate your arms when steering a boat or raft.", &Config::disableBoatFirstPersonAnimations, true},
 };
 Toggle effects[]{
@@ -78,6 +79,8 @@ Toggle effects[]{
     {"enableFreezeArmOverlay", "Frost", "Show frost on cold hands.", &Config::enableFreezeArmOverlay},
     {"enableMud", "Mud", "Show mud after digging in muddy blocks.", &Config::enableMud},
     {"enableBurn", "Heat", "Show a burn mark while holding a hot item.", &Config::enableBurn},
+    {"disableEnhancedFireArmEffects", "Arm flames", "Show flames on your arms while you are on fire.",
+     &Config::disableEnhancedFireArmEffects, true},
 };
 struct Slider {
     Text id, label, tip;

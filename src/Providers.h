@@ -43,4 +43,23 @@ inline View viewFor(std::uint32_t slot, std::uint64_t actor, int tick) {
     if ((flags & PunchyMovesHands) || (flags & ~std::uint32_t{15})) return {Owner::Moves};
     return {owner, (flags & PunchyMovesHandSway) == 0};
 }
+
+// A combat view can release the wrists without releasing the camera.
+// Match the optional Epic Fight and Moves queries independently of the
+// first-person hand decision. Never call a provider under the swing lock.
+inline bool mountCameraAvailable(std::uint32_t slot,std::uint64_t actor,int tick) {
+    LoadedModule epic(L"fABsEpicFight.dll");
+    if (epic) {
+        using CameraQuery=std::uint32_t (*)(std::uint32_t,std::uint64_t);
+        auto mode=epic.find<QueryCombat>("EpicFight_InCombatV1");
+        auto query=epic.find<CameraQuery>("EpicFight_CameraV1");
+        if (!mode || mode()!=0 || (query && query(slot,actor))) return false;
+    }
+    LoadedModule moves(L"fABsPunchyMoves.dll");
+    if (!moves) return true;
+    auto query=moves.find<PunchyMovesViewFn>("PunchyMoves_ViewV1");
+    if (!query) return false;
+    constexpr std::uint32_t allow=PunchyMovesBody | PunchyMovesHandSway;
+    return (query(slot,actor,tick)&~allow)==0;
+}
 } // namespace punchy

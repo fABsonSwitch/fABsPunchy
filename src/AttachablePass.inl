@@ -101,7 +101,7 @@ bool drawAttachment(Pass& pass,bool left) {
         pass.view->stack->empty() || pass.stack.stack->empty()) return false;
     if (drawn || (left ? pass.hideOff : pass.hideMain || (pass.special.hideItem && !pass.special.left)))
         return true;
-    auto camera=armToWorld(*pass.view->getTop()._m);
+    auto camera=pass.armCamera();
     if (left && pass.offBank) {
         // Offhand profiles already include the item transform. Resolve the
         // same active variant, tint and use stage as a standalone item pass.

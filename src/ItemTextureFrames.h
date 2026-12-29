@@ -25,6 +25,17 @@ public:
         float v(float value) const noexcept { return y + height * value; }
     };
 
+    // Runtime-generated models can reference vanilla one-frame-per-tick strips.
+    static ItemTextureFrames vertical(std::uint16_t count,std::uint16_t first) {
+        if (!count || count>256 || first>=count) throw std::invalid_argument("Invalid vertical strip");
+        ItemTextureFrames result;
+        result.rows=count;
+        result.steps.reserve(count);
+        for (unsigned i=0;i<count;++i)
+            result.steps.push_back({i+1,std::uint16_t((first+i)%count)});
+        return result;
+    }
+
     static ItemTextureFrames read(std::istream& input) {
         auto word = [&] {
             unsigned char b[2];

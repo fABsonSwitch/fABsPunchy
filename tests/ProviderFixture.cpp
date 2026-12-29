@@ -2,7 +2,10 @@
 
 #ifdef TEST_EPIC
 static int mode{};
-extern "C" __declspec(dllexport) int EpicFight_InCombatV1() { return mode != 0; }
+extern "C" __declspec(dllexport) int EpicFight_InCombatV1() { return mode == 1 || mode == 2; }
+extern "C" __declspec(dllexport) uint32_t EpicFight_CameraV1(uint32_t slot,uint64_t actor) {
+    return (mode==3 && slot==1 && actor==44) ? 1u : mode==4 ? 2u : 0u;
+}
 extern "C" __declspec(dllexport) int EpicFight_OwnsViewV1(uint32_t slot, uint64_t actor) {
     return mode == 2 && slot == 1 && actor == 44 ? 0 : 1;
 }
