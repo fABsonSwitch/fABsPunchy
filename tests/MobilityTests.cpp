@@ -15,6 +15,29 @@ bool same(glm::mat4 const& a,glm::mat4 const& b) {
     return true;
 }
 void flightSupport(clips::Bank& bank) {
+    int samples{};
+    for (unsigned bits=0;bits<256;++bits) {
+        for (float speed:{.549f,.55f,.551f,1.15f,1.75f,2.f}) {
+            FlightMotion::Input f;
+            f.gliding=bool(bits&1);
+            f.flying=bool(bits&2);
+            f.grounded=bool(bits&4);
+            f.wet=bool(bits&8);
+            f.swimming=bool(bits&16);
+            f.swimTrack=bool(bits&32);
+            f.suppressWalkSway=bool(bits&64);
+            f.disabled=bool(bits&128);
+            f.speed=speed;
+            f.wings=true;
+            bool eligible=(bits&~2u)==1;
+            float lift=eligible ? std::clamp((speed-.55f)/1.2f,0.f,1.f) : 0;
+            FlightMotion state;
+            auto hand=state.emptyArm(bank,1,.5f,f,false,false);
+            if (!close(FlightMotion::target(f),lift) || bool(hand)!=(eligible && speed>=.55f)) std::exit(1);
+            ++samples;
+        }
+    }
+    check(samples==1536,"real glide, creative flight, speed, perspective ownership and wet gates");
     Mobility m;
     Mobility::Input in;
     Selection key{3,0,1,28};

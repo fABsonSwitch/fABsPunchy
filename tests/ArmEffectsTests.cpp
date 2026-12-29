@@ -19,6 +19,31 @@ bool same(glm::mat4 const& a,glm::mat4 const& b) {
     for (int i=0;i<4;++i) if (!(glm::length(a[i]-b[i])<1.e-5f)) return false;
     return true;
 }
+void javaFrost() {
+    E e;
+    E::Input q;
+    q.skin=E::Skin::Wide;
+    int frames{};
+    for (int tick=0;tick<=140;++tick) {
+        q.freeze=float(tick)/140;
+        e.tick(key,tick,q);
+        for (int part=0;part<=100;++part) {
+            float partial=float(part)/100;
+            auto pose=e.sample(key,tick,partial,false,false,Phase::None,Phase::None);
+            float expected=tick>0 ? std::min(1.f,(float(tick)+partial)/140.f) : 0.f;
+            float tip=(float(tick)+partial-24.f)/140.f;
+            int stage=tip<=0 ? 0 : tip<.33f ? 1 : tip<.66f ? 2 : 3;
+            if (!close(pose.freeze,expected) || pose.hands[0].frost!=stage || pose.hands[1].frost!=stage)
+                std::exit(1);
+            ++frames;
+        }
+    }
+    check(frames==14241,"Java shivering and frost stages at all 140 ticks plus partial frames");
+    q.freeze=0;
+    e.tick(key,141,q);
+    auto thaw=e.sample(key,141,.8f,false,false,Phase::None,Phase::None);
+    check(!thaw.freeze && !thaw.hands[0].visible() && !thaw.hands[1].visible(),"thaw clears both arms");
+}
 void effects() {
     bool independent=true;
     for (unsigned bits=0;bits<16;++bits) {
@@ -174,6 +199,7 @@ void exported(char const* source) {
 }
 }
 int main(int argc,char** argv) {
+    javaFrost();
     effects();
     pose();
     if (argc>1) exported(argv[1]);

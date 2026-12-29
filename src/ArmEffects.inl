@@ -18,6 +18,24 @@ ArmEffects::Skin skinType(LocalPlayer& actor) {
     return Skin::Unsupported;
 }
 
+// Local simulation can own the freeze component. Client replicas may
+// receive only the synchronized strength. Never add the two or infer
+// freezing from a biome, powder snow contact or the item in hand.
+float freezeStrength(LocalPlayer& actor) {
+    auto& context=actor.getEntityContext();
+    if (auto frozen=context.tryGetComponent<::FreezingComponent>()) {
+        float strength=frozen->mFreezingEffectStrength;
+        if (std::isfinite(strength) && strength>0) return std::min(strength,1.f);
+    }
+    auto data=context.tryGetComponent<::SynchedActorDataComponent>();
+    if (!data) return 0;
+    auto const& items=*data->mData->mItemsArray;
+    constexpr auto id=static_cast<unsigned short>(::ActorDataIDs::FreezingEffectStrength);
+    if (id>=items.size() || !items[id] || items[id]->getId()!=id) return 0;
+    auto strength=items[id]->getData<float>();
+    return strength && std::isfinite(*strength) ? std::clamp(*strength,0.f,1.f) : 0.f;
+}
+
 ArmEffects::Input observe(LocalPlayer& actor,ItemStack const& main,ItemStack const& other) {
     ArmEffects::Input q;
     q.skin=skinType(actor);
@@ -26,12 +44,18 @@ ArmEffects::Input observe(LocalPlayer& actor,ItemStack const& main,ItemStack con
     q.cold[1]=!other.isNull() && ArmEffects::icy(other.getTypeName());
     q.wet=actor.isInWater() || actor.isImmersedInWater();
     if (actor.mDestroyingBlock) {
-        auto const& hit=actor.mClient.getLatestHitResult();
-        if (hit.mType==HitResultType::Tile)
-            q.mud=ArmEffects::muddy(actor.getDimensionBlockSource().getBlock(hit.mBlock).getTypeName());
+        // MiningActionTracker identifies the block being destroyed. The
+        // next cursor hit may already point to an unrelated neighbour.
+        auto muddy=[&](::BlockPos const& pos) {
+            return ArmEffects::muddy(actor.getDimensionBlockSource().getBlock(pos).getTypeName());
+        };
+        if (actor.mGameMode) q.mud=muddy(actor.mGameMode->getDestroyBlockPos());
+        else {
+            auto const& hit=actor.mClient.getLatestHitResult();
+            if (hit.mType==HitResultType::Tile) q.mud=muddy(hit.mBlock);
+        }
     }
-    if (auto frozen=actor.getEntityContext().tryGetComponent<::FreezingComponent>())
-        q.freeze=frozen->mFreezingEffectStrength;
+    q.freeze=freezeStrength(actor);
     return q;
 }
 
