@@ -1,5 +1,6 @@
 #include "BowThird.h"
 #include "HeldModels.h"
+#include "RangedLoad.h"
 #include <exception>
 #define CHECK(test) do{if(!(test)){std::fprintf(stderr,"FAIL line %d: %s\n",__LINE__,#test);return 1;}}while(false)
 #include <cstdio>
@@ -24,6 +25,33 @@ int main(int argc,char** argv) try {
         auto unknown=epic;unknown[i]="custom";
         CHECK(!bow::cachedEpic(Owner::Build,unknown,name));
     }
+    {
+        struct Joint {std::string_view label;glm::mat4 pose{1.f};};
+        std::array<Joint,75> rig{};
+        std::array names{"root","body","rightArm","leftarm","rightitem","leftItem",
+                         "rightForearm","leftforearm","efbow","efcrossbow"};
+        for (size_t i=0;i<names.size();++i) rig[i].label=names[i];
+        auto inactive=[](auto const& joints) {
+            return bow::dormantEpic(joints,[](auto const& j){return j.label;},[](auto const& j){return j.pose;});
+        };
+        CHECK(inactive(rig));
+        for (size_t i=0;i<names.size();++i) {
+            auto custom=rig;
+            custom[i].label="custom";
+            CHECK(!inactive(custom));
+            custom[i].label=names[i];
+            custom.back().label=names[i];
+            CHECK(!inactive(custom));
+        }
+        for (size_t i=0;i<6;++i) for (int c=0;c<4;++c) for (int r=0;r<4;++r) {
+            auto active=rig;
+            active[i].pose[c][r]+=.00001f;
+            CHECK(!inactive(active));
+            active[i].pose[c][r]=std::numeric_limits<float>::quiet_NaN();
+            CHECK(!inactive(active));
+        }
+        CHECK(!inactive(std::span{rig}.first(74)));
+    }
     auto dir=std::filesystem::path(argv[1]);
     Pair banks{models::read(dir/"held_third_right.bin"),models::read(dir/"held_third_left.bin")};
     CHECK(bow::complete(banks,false));
@@ -37,6 +65,45 @@ int main(int argc,char** argv) try {
         }
     }
     CHECK(!supportsItem("minecraft:bow",false) && !supportsItem("minecraft:bow",true));
+    // Direct and V2 rendering can nest. Batch claims must not survive
+    // into another perspective, another actor, or even another subpass.
+    {
+        using Scope=bow::GlintScope;
+        int local{},remote{},mob{},view{},mirror{};
+        CHECK(!Scope::inFrame());
+        for (unsigned pass=0;pass<3;++pass) {
+            Scope frame(nullptr,&view);
+            CHECK(Scope::inFrame());
+            for (auto who:{&local,&remote,&mob})for (bool left:{false,true}) {
+                CHECK(!Scope::claimed(who,&view,left,71,21,8));
+                Scope::claim(who,&mirror,left,71,21,8);
+                CHECK(!Scope::claimed(who,&mirror,left,71,21,8));
+                Scope::claim(who,&view,left,71,21,8);
+                CHECK(Scope::claimed(who,&view,left,71,21,8));
+                CHECK(!Scope::claimed(who,&view,left,71,21,9));
+                CHECK(!Scope::claimed(who,&view,left,71,20,8));
+                CHECK(!Scope::claimed(who,&view,left,72,21,8));
+            }
+            {
+                Scope nested(nullptr,&view);
+                CHECK(!Scope::claimed(&mob,&view,true,71,21,8));
+                Scope::claim(&mob,&view,true,77);
+            }
+            CHECK(!Scope::claimed(&mob,&view,true,77));
+            CHECK(Scope::claimed(&mob,&view,true,71,21,8));
+        }
+        CHECK(!Scope::inFrame() && !Scope::claimed(&mob,&view,true,71,21,8));
+    }
+    {
+        models::Model model;
+        CHECK(!opaque(model));
+        model.resize(2);
+        CHECK(opaque(model));
+        for(auto flags:{models::Batch::Blend,models::Batch::Emissive,models::Batch::PotionTint}){
+            model.back().flags=flags;
+            CHECK(!opaque(model));
+        }
+    }
     for(bool left:{false,true})for(bool cross:{false,true}) {
         using Scope=bow::GlintScope;
         int actor{},other{},view{},second{};
@@ -95,6 +162,30 @@ int main(int argc,char** argv) try {
     CHECK(bow::chargedFrame(Stack{&arrow},Stack{&rocket})==-1);
     CHECK(bow::chargedFrame(Stack{&rocket},Stack{&arrow})==-1);
     CHECK(bow::chargedFrame(Stack{&custom},Stack{&custom})==-1);
+    {
+        Selection slot{70,1,4,9};
+        for (auto terminal:{6,7})for (auto unloaded:{4,-1}) {
+            RangedLoad pending;
+            CHECK(!pending.worldPull(slot,29,100,1,terminal,false));
+            CHECK(pending.worldPull(slot,29,101,0,unloaded,true));
+            CHECK(pending.worldPull(slot,29,102,0,unloaded,true));
+            CHECK(!pending.worldPull(slot,29,103,0,unloaded,true));
+            for (auto loaded:{8,9}) {
+                CHECK(!pending.worldPull(slot,29,200,1,terminal,false));
+                CHECK(!pending.worldPull(slot,29,201,0,loaded,false));
+                CHECK(!pending.worldPull(slot,29,201,0,unloaded,true));
+            }
+            CHECK(!pending.worldPull(slot,29,300,1,terminal,false));
+            CHECK(!pending.worldPull(slot,30,301,0,unloaded,true));
+            CHECK(!pending.worldPull(slot,29,302,0,unloaded,true));
+            CHECK(!pending.worldPull(slot,29,400,1,terminal,false));
+            CHECK(!pending.worldPull({70,1,5,9},29,401,0,unloaded,true));
+            CHECK(!pending.worldPull(slot,29,500,2,terminal,false));
+            CHECK(!pending.worldPull(slot,29,501,0,unloaded,true));
+            CHECK(!pending.worldPull(slot,29,600,1,5,false));
+            CHECK(!pending.worldPull(slot,29,601,0,unloaded,true));
+        }
+    }
     for(int quick=0;quick<=4;++quick) {
         int duration=25-5*quick;
         for(int t=0;t<=duration+1;++t) {

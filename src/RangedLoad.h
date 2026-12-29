@@ -32,6 +32,13 @@ struct RangedLoad {
         }
         return tick>finishingTick;
     }
+    // F5 has no first-person load clip. Its last two pull stages can
+    // identify a finished draw only while the use timer is still live.
+    bool worldPull(Selection key,int stack,int tick,int remaining,int frame,bool emptyIcon) {
+        bool finishingNow=remaining==1 && (frame==6 || frame==7);
+        bool awaiting=remaining==0 && emptyIcon && (frame==4 || frame<0);
+        return finalPull(key,stack,tick,remaining,finishingNow,finishingNow || awaiting);
+    }
     // shown: item ID being drawn. outgoing: the old main item is still visible.
     // live: projectile in the selected stack. copy: projectile in the drawn stack.
     std::string select(Selection held,int shown,bool outgoing,int tick,

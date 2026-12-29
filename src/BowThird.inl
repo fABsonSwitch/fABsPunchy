@@ -5,6 +5,10 @@ std::optional<glm::mat4> bowArm(Actor& actor,glm::mat4 const& root,bool left,
     if(!actor.mAnimationComponent.get()) return {};
     std::optional<glm::mat4> result;
     for (auto const& [index,bones]:*actor.mAnimationComponent.get()->mBoneOrientations) {
+        if (bones.size()==75 && actor.isPlayer() && (!actor.isLocalPlayer() || owner==Owner::Idle)) {
+            if (!dormantPlayerRig(bones)) return {};
+            continue;
+        }
         if (third::bow::cachedEpic(owner,bones,[](auto const& b)->std::string_view {
             return b.mName->getString();
         }))continue;
@@ -71,11 +75,11 @@ bool drawWorldBow(ItemStack const& item,AttachableSlotIndex slot,RenderParams& p
     bool left=slot==AttachableSlotIndex::OffhandItem;
     auto const& held=left?actor.getOffhandSlot():actor.getCarriedItem();
     auto const& other=left?actor.getCarriedItem():actor.getOffhandSlot();
-    if(!third::equipped(held,item))return false;
+    if(!third::equipped(held,item) || held.isEnchanted()!=item.isEnchanted())return false;
     int charged=crossbow?third::bow::chargedFrame(held,item):0;
     if(charged<0)return false;
-    bool enchanted=held.isEnchanted() || item.isEnchanted();
-    if (enchanted && third::bow::GlintScope::claimed(&actor,context,left,crossbow))return true;
+    bool enchanted=held.isEnchanted();
+    if (third::bow::GlintScope::claimed(&actor,context,left,item.getId(),item.getAuxValue(),charged))return true;
     if (data && data->glint)return false;
     auto owner=&actor==viewer?viewFor(client,std::uint64_t(actor.getRuntimeID().rawID),actor.mTickCount).owner:
                               Owner::Standalone;
@@ -115,26 +119,39 @@ bool drawWorldBow(ItemStack const& item,AttachableSlotIndex slot,RenderParams& p
            (entity=="minecraft:vindicator" && !actor.getStatusFlag(ActorFlags::Angry)) ||
            (entity=="minecraft:evocation_illager" && !actor.getStatusFlag(ActorFlags::Casting)))return false;
     }
+    bool emptyIcon=false;
     if(frame<0) {
         bool charging=actor.getStatusFlag(ActorFlags::Usingitem) || actor.getStatusFlag(ActorFlags::Charging);
-        frame=third::bow::replicated(item.mItem->getAnimationFrameFor(static_cast<Mob*>(&actor),false,&held,true),
-                                     charging,opposite==id,crossbow);
-        if(frame<0)return false;
+        int atlasFrame=item.mItem->getAnimationFrameFor(static_cast<Mob*>(&actor),false,&held,true);
+        emptyIcon=atlasFrame==0;
+        frame=third::bow::replicated(atlasFrame,charging,opposite==id,crossbow);
     }
-    auto const& bank=left?banks->left:banks->right;
-    auto model=bank.find(attachable::rangedFrames[frame].key);
-    if(model==bank.end())return false;
     auto& stack=*screen.camera.worldMatrixStack;
     if(stack.stack->empty())return false;
     // At renderAttachableNoChecks the actor transform already consumes
     // model pixels. The arm socket math expects an actor in block units.
     auto pose=bowArm(actor,third::bow::root(*stack.getTop()._m),left,layout,owner);
     if(!pose)return false;
+    // Bedrock can clear the use timer before syncing the loaded stack.
+    // Only the viewing player's last live pull can bridge an empty icon.
+    // A replicated projectile or a new stack always wins immediately.
+    if (crossbow && &actor==viewer) {
+        auto key=selection(*viewer,held);
+        if (left) key.slot=-1;
+        int net=rangedStackId(held);
+        int remaining=viewer->getItemUseDuration();
+        std::lock_guard lock(swingMutex);
+        if (slots[client].worldLoads[left].worldPull(key,net,actor.mTickCount,remaining,frame,emptyIcon)) frame=7;
+    }
+    if(frame<0)return false;
+    auto const& bank=left?banks->left:banks->right;
+    auto model=bank.find(attachable::rangedFrames[frame].key);
+    if(model==bank.end())return false;
     if (&actor==viewer) applyMovesItem(*pose,client,actor,held,left,ctx.mFrameAlpha);
     auto scope=stack.push(false);
     *stack.getTop()._m=*pose;
     if (!models::draw(ctx,model->second,actor.mTickCount,0xffffffu,&actor,enchanted))return false;
-    if (enchanted)third::bow::GlintScope::claim(&actor,context,left,crossbow);
+    third::bow::GlintScope::claim(&actor,context,left,item.getId(),item.getAuxValue(),charged);
     return true;
 }
 

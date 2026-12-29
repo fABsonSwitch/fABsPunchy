@@ -1,6 +1,7 @@
 #pragma once
 #include "ThirdPerson.h"
 #include "AttachableMesh.h"
+#include <vector>
 
 namespace punchy::third::bow {
 inline glm::mat4 root(glm::mat4 const& model) { return glm::scale(model,glm::vec3{16.f}); }
@@ -18,7 +19,7 @@ constexpr bool enabled(Owner owner,bool blocked,bool provider) {
            (owner==Owner::Standalone || owner==Owner::Idle || owner==Owner::Build);
 }
 // Epic Fight keeps its articulated player in the same map after returning
-// to Build. Only the local Build pass uses the stock rig in its place.
+// to Build. The local mode handoff only describes the viewing player.
 // Require the known tool bones so unrelated custom rigs still veto a draw.
 template<class Range,class Name>
 bool cachedEpic(Owner owner,Range const& joints,Name name) {
@@ -33,22 +34,67 @@ bool cachedEpic(Owner owner,Range const& joints,Name name) {
     }
     return mask==15;
 }
-// A glint request can follow a successful base draw. Limit suppression
-// to the same actor draw, view, slot and weapon. A tick spans many views.
-class GlintScope {
-    inline static thread_local GlintScope* current{};
-    GlintScope* previous{current};
-    void const* actor;
-    void const* submitted[2][2]{};
-public:
-    explicit GlintScope(void const* who):actor(who) {current=this;}
-    ~GlintScope(){current=previous;}
-    GlintScope(GlintScope const&)=delete;
-    static bool claimed(void const* who,void const* view,bool left,bool crossbow) {
-        return view && current && current->actor==who && current->submitted[left][crossbow]==view;
+// A remote player's mode is independent of the viewer. Only ignore a
+// second 75-joint hierarchy when it has the paired Epic tools and all
+// six stock-facing world matrices are still the exact identity cache.
+// The caller must also find exactly one usable stock socket.
+template<class Range,class Name,class Matrix>
+bool dormantEpic(Range const& joints,Name name,Matrix matrix) {
+    if (joints.size()!=75) return false;
+    unsigned seen{};
+    for (auto const& joint:joints) {
+        std::string_view key=name(joint);
+        unsigned bit{};
+        if (key=="root") bit=1;
+        else if (key=="body") bit=2;
+        else if (key=="rightarm" || key=="rightArm") bit=4;
+        else if (key=="leftarm" || key=="leftArm") bit=8;
+        else if (key=="rightitem" || key=="rightItem") bit=16;
+        else if (key=="leftitem" || key=="leftItem") bit=32;
+        else if (key=="rightforearm" || key=="rightForearm") bit=64;
+        else if (key=="leftforearm" || key=="leftForearm") bit=128;
+        else if (key=="efbow") bit=256;
+        else if (key=="efcrossbow") bit=512;
+        else continue;
+        if ((seen&bit) || (bit<=32 && matrix(joint)!=glm::mat4{1.f})) return false;
+        seen|=bit;
     }
-    static void claim(void const* who,void const* view,bool left,bool crossbow) {
-        if (current && current->actor==who) current->submitted[left][crossbow]=view;
+    return seen==1023;
+}
+// A world attachment may be followed by an ordinary item and glint
+// pass. The direct renderer wraps one actor. V2 batches several actors
+// in a single view. Scope claims to the call, never to a game tick.
+class GlintScope {
+    struct Draw {
+        void const* actor;
+        void const* view;
+        bool left;
+        int item,aux,charge;
+        bool operator==(Draw const&) const = default;
+    };
+    inline static thread_local GlintScope* current{};
+    inline static thread_local std::vector<Draw> submitted{};
+    GlintScope* previous{current};
+    size_t begin{submitted.size()};
+    void const* actor;
+    void const* frame;
+    static bool accepts(void const* who,void const* view) {
+        return who && view && current &&
+               (current->actor ? current->actor==who : current->frame==view);
+    }
+public:
+    explicit GlintScope(void const* who,void const* context=nullptr):actor(who),frame(context) {current=this;}
+    ~GlintScope(){submitted.resize(begin);current=previous;}
+    GlintScope(GlintScope const&)=delete;
+    static bool inFrame() {return current && current->frame;}
+    static bool claimed(void const* who,void const* view,bool left,int token,int aux=0,int charge=0) {
+        if (!accepts(who,view)) return false;
+        for (auto i=submitted.size(); i>current->begin; --i)
+            if (submitted[i-1]==Draw{who,view,left,token,aux,charge})return true;
+        return false;
+    }
+    static void claim(void const* who,void const* view,bool left,int token,int aux=0,int charge=0) {
+        if (accepts(who,view)) submitted.push_back({who,view,left,token,aux,charge});
     }
 };
 inline int pull(int used,float partial) {

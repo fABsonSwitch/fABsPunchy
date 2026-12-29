@@ -78,6 +78,9 @@
 #include "mc/client/player/LocalPlayer.h"
 #include "mc/client/renderer/BaseActorRenderContext.h"
 #include "mc/client/renderer/actor/ActorRenderData.h"
+#include "mc/client/renderer/actor/v2/GameplayRelatedRenderData.h"
+#include "mc/client/renderer/actor/v2/RequestedDataDrivenRender.h"
+#include "mc/client/renderer/actor/v2/DataDrivenRendererV2.h"
 #include "mc/client/renderer/game/ItemInHandRenderer.h"
 #include "mc/deps/renderer/Camera.h"
 #include "mc/legacy/ActorRuntimeID.h"
@@ -139,6 +142,7 @@ struct PlayerSlot : HandState {
     Change equip{};
     transfer::NativeReady nativeTransfer{};
     RangedLoad ranged{};
+    RangedLoad worldLoads[2]{};
     SwitchDisplay display{};
     potions::Ready ready[2]{};
     ConsumeDisplay<::ItemStack> consume{};
@@ -2128,6 +2132,15 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
 
 bool drawSupportProp(BaseActorRenderContext& ctx,int tick,std::string_view id,bool main);
 
+// V2 world renders need not enter DataDrivenModel::render for the body.
+// Run inside the Moves and Physics Pro scopes, leaving all their edits intact.
+LL_TYPE_INSTANCE_HOOK(WorldItems,ll::memory::HookPriority::Low,DataDrivenRendererV2,
+    &DataDrivenRendererV2::generateFrame,uint,GameplayRelatedRenderData const& data) {
+    if (!enabled || current || third::first || third::ui || !data.mContext) return origin(data);
+    third::bow::GlintScope scope(nullptr,data.mContext);
+    return origin(data);
+}
+
 LL_TYPE_INSTANCE_HOOK(ArmModel, ll::memory::HookPriority::Normal, DataDrivenModel,
     &DataDrivenModel::render, void, std::shared_ptr<::DataDrivenRenderer> renderer,
     ::ActorRenderData& data, ::Vec3 const& position, ::Vec3 const& camera) {
@@ -2138,6 +2151,7 @@ LL_TYPE_INSTANCE_HOOK(ArmModel, ll::memory::HookPriority::Normal, DataDrivenMode
         mapGrip.emplace(map->actor,data.mVariables,map->ctx,map->hands);
     auto draw = [&] { origin(std::move(renderer), data, position, camera); };
     if (!current && !third::first && !third::ui && data.mActor && !data.mItemStack) {
+        if (third::bow::GlintScope::inFrame()) return draw();
         third::bow::GlintScope scope(data.mActor);
         return draw();
     }
@@ -2475,7 +2489,7 @@ LL_TYPE_INSTANCE_HOOK(HeldItem, ll::memory::HookPriority::Normal, ItemInHandRend
 class Mod {
     uses::Hooks useHooks;
     bool mapPhoto{},mapMesh{};
-    bool swing{}, arm{}, held{}, first{}, environment{},worldBow{},rodLine{};
+    bool swing{}, arm{}, held{}, first{}, environment{},worldBow{},worldItems{},rodLine{};
 public:
     static Mod& instance() {
         static Mod mod;
@@ -2529,6 +2543,10 @@ public:
         loadThird(mod);
         loadLanterns(mod);
         effects::load(mod);
+        if (thirdMeshes.load() && !worldItems) {
+            worldItems=WorldItems::hook()>=0;
+            if (!worldItems) mod.getLogger().warn("Third-person V2 item scope unavailable");
+        }
         if (auto banks=thirdMeshes.load(); !worldBow && banks &&
             (third::bow::complete(*banks,false) || third::bow::complete(*banks,true))) {
             worldBow=WorldBow::hook()>=0;
@@ -2571,6 +2589,7 @@ public:
         if (keyboard && ll::event::EventBus::getInstance().removeListener(keyboard)) keyboard.reset();
         if (first && FirstPerson::unhook()) first = false;
         if (worldBow && WorldBow::unhook()) worldBow=false;
+        if (worldItems && WorldItems::unhook()) worldItems=false;
         if (held && HeldItem::unhook()) held = false;
         if (arm && ArmModel::unhook()) arm = false;
         if (environment && ObserveEnvironment::unhook()) environment = false;
@@ -2581,7 +2600,7 @@ public:
         effects::states = {};
         for (auto& prop : props) prop.clear();
         bool editorStopped = editor::stop();
-        return settings::stop() && usesStopped && editorStopped && !keyboard && !first && !held && !arm && !swing && !environment && !worldBow && !rodLine && !mapPhoto && !mapMesh;
+        return settings::stop() && usesStopped && editorStopped && !keyboard && !first && !held && !arm && !swing && !environment && !worldBow && !worldItems && !rodLine && !mapPhoto && !mapMesh;
     }
 };
 } // namespace client

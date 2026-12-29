@@ -20,6 +20,7 @@ LL_TYPE_INSTANCE_HOOK(ObserveEnvironment, ll::memory::HookPriority::Normal, Loca
     auto bank=effects::art.load();
     auto condition=bank ? effects::observe(*this,item,off) : ArmEffects::Input{};
     ReactionPlayback::Input q;
+    q.animationSpeed=cfg->animationSpeed;
     q.sleeping=isSleeping();
     q.onFire=isOnFire();
     q.offItem=!off.isNull();

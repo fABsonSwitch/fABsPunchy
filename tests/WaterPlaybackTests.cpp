@@ -209,6 +209,51 @@ void flight() {
     f.step(.24f,q);
     check(same(f.travel(0,q,false),glm::mat4{1}),"non-glide returns identity");
 }
+void reactionSpeed(clips::Bank& bank) {
+    // Java uses the current speed for the next tick and keeps authored
+    // offhand offsets in seconds. Camera resampling cannot advance time.
+    for (bool waking : {false,true}) for (bool off : {false,true}) {
+        for (float speed : {.1f,.5f,2.75f,5.5f,7.f,11.f,std::numeric_limits<float>::quiet_NaN()}) {
+            float rate=std::isfinite(speed)?std::clamp(speed,.5f,7.f)/5.5f:1.f;
+            float offset=off?(waking?.1667f:.2083f):0.f;
+            float stop=off?(waking?1.9167f:3.1667f):(waking?2.25f:3.5f);
+            ReactionPlayback r;
+            ReactionPlayback::Input q;
+            q.animationSpeed=speed;
+            q.offItem=off;
+            q.sleeping=waking;
+            q.onFire=!waking;
+            r.tick(me,10,q);
+            q.sleeping=q.onFire=false;
+            bool ok=true;
+            for (int age=0;age<850;++age) {
+                int now=11+age;
+                r.tick(me,now,q);
+                float time=offset+(float(age)+.25f)*rate*.05f;
+                auto p=r.sample(&bank,now,.25f,q);
+                r.tick(me,now,q);
+                auto again=r.sample(&bank,now,.25f,q);
+                ok&=p.active==(time<stop) && p.active==again.active &&
+                    (!p.active || (p.name==(waking?"wake_up":"put_out_fire") && close(p.time,time)
+                                    && close(p.time,again.time)));
+            }
+            if (!ok) check(false,"reaction timeline, user rate, clamp, duplicate frames and end");
+        }
+    }
+    check(true,"reaction timeline, user rate, clamp, duplicate frames and end");
+    ReactionPlayback r;
+    ReactionPlayback::Input q;
+    q.sleeping=true;
+    r.tick(me,20,q);
+    q.sleeping=false;
+    r.tick(me,21,q);
+    q.animationSpeed=2.75f;
+    r.tick(me,31,q);
+    auto start=r.sample(&bank,31,0,q);
+    r.tick(me,41,q);
+    auto later=r.sample(&bank,41,.5f,q);
+    check(close(start.time,.5f) && close(later.time,.7625f),"speed change preserves elapsed reaction time");
+}
 void reactions(clips::Bank& bank) {
     ReactionPlayback r;
     ReactionPlayback::Input q;
@@ -247,4 +292,5 @@ int main(int argc,char** argv) {
     sinking();
     flight();
     reactions(bank);
+    reactionSpeed(bank);
 }

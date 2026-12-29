@@ -81,6 +81,13 @@ int main() {
                 assert(lantern && lantern->left==left);
                 for(int i=0;i<4;++i) assert(glm::length(ref[i]-lantern->pose[i])<.00001f);
                 assert(!socket(rig.rig,left,true,root,glm::scale(sprite,vec3{2}),item,arm,body,rest));
+                if (left) {
+                    auto horn=socket(rig.rig,true,false,root,sprite,item,arm,body,rest);
+                    assert(horn && horn->left && horn->pose==lantern->pose);
+                    assert(!socket(rig.rig,true,false,root,glm::scale(sprite,vec3{2}),item,arm,body,rest));
+                    assert(!socket(rig.rig,true,false,root,glm::translate(sprite,vec3{.05f,0,0}),item,arm,body,rest));
+                    assert(!socket(rig.rig,false,false,root,sprite,item,arm,body,rest));
+                }
             }
             assert(!socket(rig.rig,!left,block,root,top,item,arm,body,rest));
             assert(!socket(rig.rig,left,!block,root,top,item,arm,body,rest));

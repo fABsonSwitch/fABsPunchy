@@ -108,8 +108,14 @@ void loadThird(ll::mod::NativeMod& mod) {
     }
 }
 
+template<class Bones> bool dormantPlayerRig(Bones const& bones) {
+    return third::bow::dormantEpic(bones,
+        [](auto const& b)->std::string_view {return b.mName->getString();},
+        [](auto const& b)->glm::mat4 const& {return *b.mMatrix->_m;});
+}
+
 std::optional<glm::mat4> thirdFrame(Actor& actor, MatrixStack& stack, third::Hand hand, bool block,
-                                    std::string_view id) {
+                                    std::string_view id,Owner owner=Owner::Standalone) {
     auto const& frames = *stack.stack;
     if (frames.size()<2 || !actor.mAnimationComponent.get()) return {};
     // Read before pushing. The actor frame is the parent of the native item.
@@ -118,6 +124,9 @@ std::optional<glm::mat4> thirdFrame(Actor& actor, MatrixStack& stack, third::Han
     std::optional<glm::mat4> frame;
     bool main = hand == third::Hand::Main;
     for (auto const& [index,bones] : *actor.mAnimationComponent.get()->mBoneOrientations) {
+        // Epic can release the camera when its first-person arms are
+        // disabled while still posing an active world player.
+        if (bones.size()==75 && (!actor.isLocalPlayer() || owner==Owner::Idle) && !dormantPlayerRig(bones)) return {};
         if (bones.size()!=17 && bones.size()!=22 && bones.size()!=26) continue;
         BoneOrientation const *itemBone{}, *arm{}, *body{};
         bool duplicate=false;
@@ -149,7 +158,8 @@ std::optional<glm::mat4> thirdFrame(Actor& actor, MatrixStack& stack, third::Han
 
 bool drawDisplay(BaseActorRenderContext& ctx,Actor& actor,ItemStack const& item,
                  models::Library const& bank,models::Library::const_iterator model,
-                 std::string_view id,bool main,int useTicks,glm::mat4 const& pose,bool completed=false) {
+                 std::string_view id,bool main,int useTicks,glm::mat4 const& pose,bool completed=false,
+                 bool world=false) {
     auto& stack = *ctx.mScreenContext.camera.worldMatrixStack;
     int tick = actor.mTickCount;
     models::VariantState state;
@@ -181,9 +191,14 @@ bool drawDisplay(BaseActorRenderContext& ctx,Actor& actor,ItemStack const& item,
     }
     auto tint = (id=="minecraft:potion" || id=="minecraft:splash_potion" || id=="minecraft:lingering_potion")
                 ? models::potionRgb(state.aux) : 0xffffffu;
+    // Only opaque uncoloured batches can use the two-texture foil material.
+    // Leave any other enchanted surface and all of its passes with Bedrock.
+    bool enchanted=world && item.isEnchanted();
+    if (enchanted && !third::opaque(model->second)) return false;
     auto scope = stack.push(false);
     *stack.getTop()._m = pose;
-    if (!models::draw(ctx,model->second,tick,tint,&actor)) return false;
+    if (!models::draw(ctx,model->second,tick,tint,&actor,enchanted)) return false;
+    if (enchanted) third::bow::GlintScope::claim(&actor,&ctx,!main,item.getId(),item.getAuxValue());
     if (id=="minecraft:mace" && item.isEnchanted()) {
         auto layer=[&](char const* key) {
             auto entry=bank.find(key);
@@ -263,14 +278,14 @@ bool drawMob(BaseActorRenderContext& ctx,Actor& actor,ItemStack const& incoming,
     // The hook's main flag identifies the equipment slot. The animation
     // matrix identifies which physical arm displays it.
     auto const& held=main ? actor.getCarriedItem() : actor.getOffhandSlot();
-    if (!third::equipped(held,incoming) || held.isEnchanted() || incoming.isEnchanted()) return false;
+    if (!third::equipped(held,incoming) || held.isEnchanted()!=incoming.isEnchanted()) return false;
     auto const& other=main ? actor.getOffhandSlot() : actor.getCarriedItem();
     if (cfg.blockedHand(id,other.isNull() ? std::string{} : other.getTypeName()) || items::lookup(id)) return false;
     auto pose=mobFrame(actor,*ctx.mScreenContext.camera.worldMatrixStack,layout,held.mBlock!=nullptr);
     if (!pose) return false;
     auto const& bank=pose->left ? banks.left : banks.right;
     auto model=bank.find(id);
-    return model!=bank.end() && drawDisplay(ctx,actor,held,bank,model,id,main,0,pose->pose);
+    return model!=bank.end() && drawDisplay(ctx,actor,held,bank,model,id,main,0,pose->pose,false,true);
 }
 
 void applyMovesItem(glm::mat4& pose,unsigned slot,Actor& actor,ItemStack const& held,
@@ -285,7 +300,9 @@ void applyMovesItem(glm::mat4& pose,unsigned slot,Actor& actor,ItemStack const& 
 bool drawThird(BaseActorRenderContext& ctx, Actor& actor, ItemStack const& item,
                ItemContextFlags flags, bool main, bool outer) {
     auto& screen = ctx.mScreenContext;
-    if (!enabled || current || !third::worldPass(unsigned(flags),third::first,third::ui,!outer) ||
+    auto glint=unsigned(flags)&unsigned(ItemContextFlags::Glint);
+    if (!enabled || current || !third::worldPass(unsigned(flags)&~unsigned(ItemContextFlags::Glint),
+                                                 third::first,third::ui,!outer) ||
         !third::worldScreen(screen) || ctx.mIsRenderingOnMap || item.isNull() ||
         actor.getStatusFlag(ActorFlags::IsInUi)) return false;
     auto cfg = settings::read();
@@ -298,12 +315,23 @@ bool drawThird(BaseActorRenderContext& ctx, Actor& actor, ItemStack const& item,
         viewer->getDimensionId() != actor.getDimensionId()) return false;
     auto slot = unsigned(screen.subClientId);
     if (slot >= slots.size()) return false;
+    // Only a successful replacement owns a later vanilla pass. Reject stale
+    // charge changes, mismatched slots and different draws of the same actor.
+    bool ranged=attachable::ranged(item.getTypeName());
+    if (glint || ranged || item.isEnchanted()) {
+        auto const& actual=main ? actor.getCarriedItem() : actor.getOffhandSlot();
+        if (!third::equipped(actual,item) || actual.isEnchanted()!=item.isEnchanted()) return false;
+        int charge=item.getTypeName()=="minecraft:crossbow" ? third::bow::chargedFrame(actual,item) : 0;
+        if (charge>=0 && third::bow::GlintScope::claimed(&actor,&ctx,!main,item.getId(),item.getAuxValue(),charge))
+            return true;
+        if (glint || ranged) return false;
+    }
     if (!actor.isPlayer()) return drawMob(ctx,actor,item,*banks,*cfg,main);
     if (static_cast<Player&>(actor).isSimulated()) return false;
     auto const& held = actor.getCarriedItem();
     auto const& other = actor.getOffhandSlot();
     auto const& actual=main ? held : other;
-    if (!third::equipped(actual,item)) return false;
+    if (!third::equipped(actual,item) || actual.isEnchanted()!=item.isEnchanted()) return false;
     auto hand=main ? third::Hand::Main : third::Hand::Off;
     auto const& opposite = main ? other : held;
     auto originalId = item.getTypeName();
@@ -325,8 +353,8 @@ bool drawThird(BaseActorRenderContext& ctx, Actor& actor, ItemStack const& item,
     if (!third::allowed(cfg->enableMod,cfg->items3D || third::lantern(originalId),owner,blocked,
                         bool(items::lookup(originalId)),originalId,useTicks>0)) return false;
     auto& stack = *screen.camera.worldMatrixStack;
-    auto pose = thirdFrame(actor,stack,hand,item.mBlock!=nullptr,id);
+    auto pose = thirdFrame(actor,stack,hand,item.mBlock!=nullptr,id,owner);
     if (!pose) return false;
     if (&actor==viewer) applyMovesItem(*pose,slot,actor,actual,!main,ctx.mFrameAlpha);
-    return drawDisplay(ctx,actor,actual,bank,model,id,main,useTicks,*pose);
+    return drawDisplay(ctx,actor,actual,bank,model,id,main,useTicks,*pose,false,true);
 }

@@ -36,6 +36,12 @@ constexpr int handUse(bool main,bool usingOff,int remaining) {
     return main!=usingOff && remaining>0 ? remaining : 0;
 }
 
+template<class Model> bool opaque(Model const& model) {
+    if (model.empty()) return false;
+    for (auto const& batch:model) if (batch.flags) return false;
+    return true;
+}
+
 template<class Screen> bool worldScreen(Screen const& s) {
     return !s.isCapturingPanorama && !s.isDrawingUI && !s.isDrawingPersistentUIElement &&
            !s.isDrawingFirstPersonObjects && !s.isDrawingEditorSelectionHighlight;
@@ -265,7 +271,9 @@ inline std::optional<Display> socket(Rig kind, bool left, bool block,
     auto local=glm::vec3(display[3]);
     bool tool=!block && !left && close(local,glm::vec3{-1.6f,4.24f,0}/16.f);
     glm::vec3 offset=block ? glm::vec3{0,3,-5} : left ? glm::vec3{3.5f,2,-4} : glm::vec3{5,3,-3};
-    if (!tool && !close(local,offset/16.f) && !(block && blockSprite(display,left))) return {};
+    // Non-block offhand sprites (for example a goat horn) can use the
+    // same complete 3/8 basis as a block sprite on this arm.
+    if (!tool && !close(local,offset/16.f) && !((block || left) && blockSprite(display,left))) return {};
 
     // SkeletonModel moves the shoulder before rotation. VexModel applies
     // its own scale and offset before the shared ItemInHandLayer transform.
