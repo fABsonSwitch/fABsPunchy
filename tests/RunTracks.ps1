@@ -13,10 +13,9 @@ try {
     & cl.exe @common /c src/ClipBank.cpp src/HandProfiles.cpp
     if ($LASTEXITCODE) { throw 'Could not compile the shared test sources' }
     foreach ($name in 'SpearMeshTests','RangedAttachmentTests','SteadyGripTests','HandProfilesTests','BarePunchTests','MiningTests','StrikeSelectionTests','StrikePlaybackTests','SpecialPlaybackTests',
-                      'ChangeTests','RangedLoadTests','UseHookTests','UsePlaybackTests','ConsumeDisplayTests','ConsumePlaybackTests',
+                      'ChangeTests','PassProfileTests','NativeTransferTests','OffhandInspectionTests','RangedLoadTests','UseHookTests','UsePlaybackTests','ConsumeDisplayTests','ConsumePlaybackTests',
                       'RidePlaybackTests','WaterPlaybackTests','MobilityTests','CrawlTests','SwordInspectionTests','ClipBankTests') {
-        $inputs = if ($name -eq 'HandProfilesTests') { 'HandProfiles' } else { 'ClipBank' }
-        & cl.exe @common "/Fe:$out/$name.exe" "tests/$name.cpp" "$out/$inputs.obj"
+        & cl.exe @common "/Fe:$out/$name.exe" "tests/$name.cpp" "$out/ClipBank.obj" "$out/HandProfiles.obj"
         if ($LASTEXITCODE) { throw "Could not compile $name" }
         if ($name -in 'HandProfilesTests','SpearMeshTests') { & "$out/$name.exe" } else { & "$out/$name.exe" $bankPath }
         if ($LASTEXITCODE) { throw "$name failed" }

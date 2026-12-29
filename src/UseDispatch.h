@@ -17,6 +17,7 @@ struct Dispatch {
     UsePlayback playback;
     Event source{};
     int last{-1};
+    bool hornLatched{};
     void cancel() {
         // This dispatch owns single-delivery events. Keeping the previous
         // selection here would reject a new event first rendered a tick late.
@@ -30,9 +31,11 @@ struct Dispatch {
         return held && (hand.drawn==event.before || hand.drawn==event.after);
     }
     Frame update(clips::Bank const* bank, unsigned slot, Owner owner, int tick, float partial,
-                 float rate, Hand const& main, Hand const& off, bool allowed,
+                 float rate, Hand const& main, Hand off, bool allowed,
                  bool (*potionModel)(std::string_view,bool)=nullptr,
-                 std::optional<bool> activeHornLeft=std::nullopt) {
+                 std::optional<bool> activeHornLeft=std::nullopt,bool useHeld=false) {
+        if (!useHeld) hornLatched=false;
+        off.held.slot=off.drawn.slot=0;
         auto event=take(slot,main.held,tick);
         auto other=take(slot,off.held,tick,true);
         // Punchy consumes the most recent confirmed use first. Client
@@ -44,10 +47,31 @@ struct Dispatch {
             return {};
         }
         if (last>=0 && (tick<last || tick-std::int64_t(last)>4 || source.owner!=owner)) cancel();
+        // A real native horn use can start without a successful air callback.
+        // Only a matching in-use stack and held input can fill in that event.
+        // One press owns one note even when the clip ends before release.
+        constexpr auto horn="minecraft:goat_horn";
+        if (hornLatched && event && event->id==horn) event.reset();
+        if (activeHornLeft && useHeld && !hornLatched) {
+            bool left=*activeHornLeft;
+            auto const& hand=left?off:main;
+            if (hand.held.actor && hand.held.item!=-1 && hand.held==hand.drawn &&
+                (!event || event->id!=horn || event->input.left!=left)) {
+                event.emplace();
+                event->before=event->after=hand.held;
+                event->id=horn;
+                event->input={tick,UseKind::Air,left,false};
+                event->subclient=slot;
+                event->aux=event->resultAux=hand.aux;
+                event->owner=owner;
+                event->accepted=true;
+            }
+        }
         if (event && event->owner==owner && matches(event->input.left?off:main,*event)) {
             if (last>=0 && (event->input.left!=source.input.left || event->before!=source.before))
                 playback={};
             source=std::move(*event);
+            if (source.id==horn && useHeld) hornLatched=true;
         } else if (last<0) return {};
         bool left=source.input.left;
         observeEmptyResult(source,left?off.held:main.held,tick);

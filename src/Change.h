@@ -59,11 +59,30 @@ public:
     bool wantsPass(Hands held) const {
         return !active.empty() || (last>=0 && held.reversed(previous));
     }
+    // Item-specific arm tuning passes between hands around the swap cue.
+    // The ordinary clip draws one stack. During a toss both arms reach for it.
+    struct PassProfile {
+        float share[2]{},meeting{};
+        static PassProfile at(bool toLeft,float t,float exchange,float length,float incoming) {
+            PassProfile out;
+            out.share[toLeft]=incoming+(1.f-incoming)*smooth(t/std::max(.001f,exchange));
+            out.share[!toLeft]=1.f-smooth((t-exchange)/std::max(.001f,.6f*(length-exchange)));
+            float distance=t<exchange?(exchange-t)/std::max(.001f,exchange):(t-exchange)/.25f;
+            out.meeting=.85f*(1.f-smooth(distance));
+            return out;
+        }
+        void blendFrom(PassProfile const& from,float fraction) {
+            float u=smooth(fraction);
+            for(int i=0;i<2;++i) share[i]=from.share[i]+u*(share[i]-from.share[i]);
+            meeting=from.meeting+u*(meeting-from.meeting);
+        }
+    };
     struct Pose {
         clips::Hand main{},off{};
         bool mainActive{},offActive{},transfer{},left{};
         bool raising{};
         float flight{-1},flightTicks{};
+        PassProfile profile{};
         std::string_view name{};
     };
     static glm::vec3 palm(bool left) {
@@ -96,7 +115,9 @@ private:
     bool toLeft{},delivered{};
     bool lantern[2]{};
     std::string_view active{};
-    float exchange{};
+    float exchange{},incoming{};
+    PassProfile profile{},origin{};
+    double easeStart{-1};
     std::array<float,3> launch{},catchAt{};
     static Clip const* find(clips::Bank const& bank,std::string_view name) {
         auto it=bank.clips.find(name);
@@ -113,6 +134,9 @@ private:
             if(cue.kind!=clips::Cue::Timeline || !(cue.time>0 && cue.time<clip->length))continue;
             if(cue.value!="swap_items;" && cue.value!="swap_item;" && cue.value!="swap_end;")continue;
             exchange=cue.time;
+            incoming=active.empty()?0.f:profile.share[left];
+            if(active.empty())easeStart=-1;
+            else if(turn>=0){origin=profile;easeStart=now;}
             active=name;turn=-1;start=now;delivered=resume;toLeft=left;
             offset=resume?exchange+.1f:0.f;
             return true;
@@ -137,6 +161,7 @@ private:
             }
         }
         if(pairs!=3 || pending)return false;
+        origin=profile;easeStart=now;
         turn=left?1:0;
         offset=left?catchAt[0]:0.f;
         start=now;
@@ -188,6 +213,9 @@ private:
                 }
             }
             if(!(t>=0 && t<clip->length))break;
+            profile=turn<0?PassProfile::at(toLeft,t,exchange,clip->length,incoming):PassProfile{{1,1},0};
+            if(easeStart>=0)profile.blendFrom(origin,float((now-easeStart)/3.));
+            out.profile=profile;
             out.main=at(*clip,t,false);
             out.off=at(*clip,t,true);
             out.transfer=out.mainActive=out.offActive=true;

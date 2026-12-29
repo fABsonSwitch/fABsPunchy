@@ -91,15 +91,29 @@ inline std::string variantKey(std::string_view bedrockId, VariantState const& st
     return {};
 }
 
+// An interrupted pack update can leave the first and last stages intact
+// while an intermediate mesh is missing. Select one schedule for the sip.
+template <class Bank>
+inline bool completeDrinkStages(std::string_view id,Bank const& bank) {
+    int index=id=="minecraft:potion"?0:id=="minecraft:honey_bottle"?1:id=="minecraft:ominous_bottle"?2:-1;
+    if (index<0) return false;
+    static auto const names=[] {
+        std::array<std::array<std::string,20>,3> keys;
+        constexpr std::array stems{"minecraft:potion#drink_","minecraft:honey_bottle#drink_honey_",
+                                   "minecraft:ominous_bottle#omin_drink_"};
+        for (size_t i=0;i<keys.size();++i)
+            for (size_t j=0;j<keys[i].size();++j) keys[i][j]=stems[i]+std::to_string(j);
+        return keys;
+    }();
+    for (auto const& key:names[index]) if (!bank.contains(key)) return false;
+    return true;
+}
+
 // Older Just 3D Stuffs caches still have the five remaining-time stages.
 // Check the hand's own cache so profiles can be replaced independently.
 template <class Bank>
 inline std::string variantKey(std::string_view id, VariantState state, Bank const& bank) {
-    if (state.elapsed >= 0 &&
-        ((id == "minecraft:potion" && !bank.contains("minecraft:potion#drink_0")) ||
-         (id == "minecraft:ominous_bottle" && !bank.contains("minecraft:ominous_bottle#omin_drink_0")) ||
-         (id == "minecraft:honey_bottle" && !bank.contains("minecraft:honey_bottle#drink_honey_0"))))
-        state.elapsed = -1.f;
+    if (state.elapsed>=0 && !completeDrinkStages(id,bank)) state.elapsed=-1.f;
     return variantKey(id,state);
 }
 } // namespace punchy::models

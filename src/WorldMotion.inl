@@ -60,13 +60,16 @@ void sampleWorld(PlayerSlot& state,LocalPlayer& actor,float side,float forward,b
     w.riding=vehicle!=nullptr;
     w.vertical=vertical;
     w.fallDistance=fall;
-    w.drySupport=grounded && !wet;
-    if (swimEnabled && wet && !swimming && !vehicle && !w.flying && !w.gliding) {
+    if (swimEnabled && !swimming && !vehicle && !w.flying && !w.gliding && (!wet || !submerged)) {
         auto const& box=actor.getAABB();
         auto& world=actor.getDimensionBlockSource();
-        w.shallow=WaterPlayback::shallowFeet(box.min.x,box.max.x,box.min.z,box.max.z,box.min.y,
+        auto cells=WaterPlayback::probeFeet(box.min.x,box.max.x,box.min.z,box.max.z,box.min.y,
+            box.max.y,!wet && state.mobility.water.needsDrySupport(),
             [&](int x,int y,int z){return waterCell(world,{x,y,z});},
             [&](int x,int y,int z){return bool(world.getBlock(::BlockPos{x,y,z}).mCachedComponentData->mIsSolid);});
+        w.touching=cells.touching;
+        w.shallow=!submerged && cells.shallow;
+        w.drySupport=cells.drySupport;
     }
     if (swimEnabled && WaterPlayback::falling(w) && fall>.5f)
         w.waterBelow=waterDistance(actor);
@@ -94,6 +97,11 @@ void sampleWorld(PlayerSlot& state,LocalPlayer& actor,float side,float forward,b
     }
     auto const& v=actor.getPosDelta();
     q.flight={std::hypot(v.x,v.y,v.z),w.gliding,grounded,actor.isInWater(),swimming};
+    q.flight.flying=w.flying;
+    if (w.gliding || state.mobility.flight.bare) {
+        auto const& chest=actor.getArmor(SharedTypes::Legacy::ArmorSlot::Torso);
+        q.flight.wings=!chest.isNull() && chest.getTypeName()=="minecraft:elytra";
+    }
     state.walkSpeed=std::lerp(state.walkSpeed,std::clamp(4.f*state.stride.distance,0.f,1.f),.4f);
     state.walkPhase+=state.walkSpeed;
     q.motion.walkSpeed=state.walkSpeed;

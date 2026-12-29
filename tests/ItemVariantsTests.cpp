@@ -50,9 +50,7 @@ int main() {
             expect(id,{.remaining=tick},std::string(item)+"_drink_"+std::to_string(stage));
         }
     }
-    std::set<std::string> oldBank, newBank{
-        "minecraft:potion#drink_0", "minecraft:honey_bottle#drink_honey_0", "minecraft:ominous_bottle#omin_drink_0"
-    };
+    std::set<std::string> oldBank, newBank;
     for (auto item : {"potion","ominous_bottle","honey_bottle"}) {
         auto id = std::string("minecraft:") + item;
         bool honey = id == "minecraft:honey_bottle";
@@ -68,12 +66,20 @@ int main() {
         for (size_t i=0; i<at.size(); ++i) {
             auto tick = static_cast<float>(at[i]) / 10.f;
             auto stem = prefix+std::to_string(i);
+            newBank.insert(id+"#"+stem);
             expect(id,{.elapsed=std::nextafter(tick,0.f)},prior);
             expect(id,{.elapsed=tick},stem);
             expect(id,{.elapsed=std::nextafter(tick,50.f)},stem);
             prior = stem;
         }
         VariantState usingItem{.remaining=3,.elapsed=.85f};
+        for (int gap=0;gap<20;++gap) {
+            auto key=newBank.extract(id+"#"+prefix+std::to_string(gap));
+            if (key.empty() || punchy::models::completeDrinkStages(id,newBank) ||
+                variantKey(id,usingItem,newBank)!=id+"#"+item+"_drink_4") return 1;
+            newBank.insert(std::move(key));
+            ++checks;
+        }
         if (variantKey(id,usingItem,oldBank) != id+"#"+item+"_drink_4" ||
             variantKey(id,usingItem,newBank) != id+"#"+prefix+"1") return 1;
         checks += 2;

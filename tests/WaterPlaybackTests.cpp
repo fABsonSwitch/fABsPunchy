@@ -86,6 +86,44 @@ void walk(clips::Bank& bank) {
           !W::shallowFeet(-.3f,.3f,-.3f,.3f,2.9f,[](int,int,int){return true;},solid),
           "negative edges and upper sample with column rejection");
 }
+void edges(clips::Bank& bank) {
+    auto floor=[](int,int y,int){return y==2;};
+    auto dry=[](int,int,int){return false;};
+    auto dryFloor=W::probeFeet(-.3f,.3f,-.3f,.3f,3,4.8f,true,dry,floor);
+    check(dryFloor.drySupport && !dryFloor.touching && !dryFloor.shallow,"dry footprint with solid support");
+    auto absent=W::probeFeet(-.3f,.3f,-.3f,.3f,3,4.8f,true,dry,dry);
+    check(!absent.drySupport,"a dry but unsupported footprint is not ground");
+    for(int x:{-1,0})for(int z:{-1,0}) {
+        auto corner=[=](int i,int j,int k){return x==i && j==2 && z==k;};
+        auto mixed=W::probeFeet(-.3f,.3f,-.3f,.3f,3,4.8f,true,corner,floor);
+        check(!mixed.drySupport && !mixed.touching,"wet support vetoes dry ground in any corner");
+    }
+    int reads{};
+    auto edge=[&](int,int y,int){++reads;return y==4;};
+    auto touch=W::probeFeet(.2f,.8f,.2f,.8f,3.6f,5.4f,false,edge,floor);
+    check(touch.touching && !touch.shallow && reads==2,"fourth wet height does not start wading");
+    reads=0;
+    auto shortBox=W::probeFeet(.2f,.8f,.2f,.8f,3.6f,3.97f,false,edge,floor);
+    check(!shortBox.touching && reads==1,"cap at box top and deduplicate repeated dry cells");
+    auto stream=[](int,int y,int){return y==3;};
+    auto shallow=W::probeFeet(.2f,.8f,.2f,.8f,3,4.8f,true,stream,floor);
+    check(shallow.touching && shallow.shallow && !shallow.drySupport,"foot-level water and dry floor");
+    W state;
+    W::Input in;
+    in.touching=true;
+    auto frame=[&](int tick){return state.update(&bank,me,tick,0,in);};
+    for(int i=0;i<39;++i)frame(i);
+    check(!state.needsDrySupport(),"39 ticks of edge contact");
+    frame(39);
+    check(state.needsDrySupport(),"40 ticks of edge contact arm dry-out");
+    in.touching=false;
+    check(frame(40).phase==W::Phase::None && state.needsDrySupport(),"wait at a wet landing edge");
+    in.drySupport=true;
+    check(frame(41).phase==W::Phase::Dry && !state.needsDrySupport(),"dry out over the first dry support");
+    in.touching=true;
+    check(frame(42).phase!=W::Phase::Dry,"water re-entry cancels drying");
+}
+
 void falling(clips::Bank& bank) {
     W w;
     W::Input q;
@@ -169,6 +207,7 @@ int main(int argc,char** argv) {
     if (argc!=2) return 2;
     auto bank=punchy::clips::Bank::read(argv[1]);
     walk(bank);
+    edges(bank);
     falling(bank);
     flight();
     reactions(bank);

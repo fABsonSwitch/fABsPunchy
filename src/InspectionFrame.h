@@ -50,6 +50,18 @@ inline clips::Hand at(clips::Clip const& clip,float t,bool left,bool ore=false) 
     return {arm,item*glm::inverse(origin)};
 }
 
+// 3.2d blends every inspection in over .2 seconds. The classic sword clip
+// needs it: its first key is already away from the idle hand.
+inline clips::Hand enter(clips::Hand const& pose,float seconds,bool left) {
+    float u = smooth(seconds/.2f);
+    if (u >= 1.f) return pose;
+    auto grip = armFrame(left);
+    auto arm = grip*Traversal::blend(glm::mat4{1},glm::inverse(grip)*pose.arm*grip,u)*glm::inverse(grip);
+    auto origin = socket(left);
+    auto local = glm::inverse(origin)*glm::inverse(pose.arm)*pose.item*origin;
+    return {arm,arm*origin*Traversal::blend(glm::mat4{1},local,u)*glm::inverse(origin)};
+}
+
 // The 3D gem uses its left display bank. The ore uses the centered native
 // block. The profiles are Punched J3DS DIAMOND and Punchy FULL_BLOCK.
 inline glm::mat4 propFrame(glm::mat4 const& item,bool ore) {
@@ -68,5 +80,16 @@ inline glm::mat4 propFrame(glm::mat4 const& item,bool ore) {
     if (!ore) return pose;
     pose = glm::translate(pose,{0,2.5f,0});
     return glm::scale(xyz(pose,{75,-45,0}),glm::vec3{6.f});
+}
+
+// The flower clip leaves its support arm away from idle. Bring an occupied
+// hand back over the last .28 seconds, the length of the 3.2d blend out.
+inline clips::Hand settle(clips::Hand const& pose,float remaining) {
+    float u = smooth(remaining/.28f);
+    if (u >= 1.f) return pose;
+    auto grip = armFrame(true), origin = socket(true);
+    auto arm = grip*Traversal::blend(glm::mat4{1},glm::inverse(grip)*pose.arm*grip,u)*glm::inverse(grip);
+    auto local = glm::inverse(origin)*glm::inverse(pose.arm)*pose.item*origin;
+    return {arm,arm*origin*Traversal::blend(glm::mat4{1},local,u)*glm::inverse(origin)};
 }
 } // namespace punchy::inspection

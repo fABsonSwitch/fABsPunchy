@@ -1,5 +1,7 @@
 #pragma once
 #include "ArmFrame.h"
+#include "Equip.h"
+#include <optional>
 #include <algorithm>
 #include <cmath>
 
@@ -10,8 +12,55 @@ struct FlightMotion {
     struct Input {
         float speed{};
         bool gliding{}, grounded{}, wet{}, swimming{}, swimTrack{}, suppressWalkSway{}, disabled{};
+        bool wings{},flying{},offChanging{};
     };
     float blend{};
+    bool bare{};
+    double landing{-1};
+    EquipBlend support{};
+    void hide() {
+        bare=false;
+        landing=-1;
+        support.valid=support.active=false;
+    }
+    // PunchyArmRenderer keeps a revealed empty hand through a midair
+    // slowdown. Only a real landing asks for an offhand hand_out.
+    std::optional<clips::Hand> emptyArm(clips::Bank const& bank,int tick,float partial,
+                                        Input const& in,bool occupied,bool busy) {
+        bool active=in.gliding && !in.grounded && !in.wet && !in.swimming &&
+                    std::isfinite(in.speed) && in.speed>=.55f;
+        if (occupied || in.offChanging || in.suppressWalkSway || in.disabled ||
+            in.wet || in.swimming || in.swimTrack || (!active && !in.wings)) {
+            hide();
+            return {};
+        }
+        if (active) { bare=true; landing=-1; }
+        if (!bare) return {};
+        if (!in.grounded) {
+            if (landing>=0) { hide(); return {}; }
+            if (busy) return {};
+            auto delta=travel(tick,in,true);
+            support.remember({delta,delta});
+            return support.last;
+        }
+        if (in.gliding || in.flying || busy || !support.valid) { hide(); return {}; }
+        auto it=bank.clips.find("hand_out");
+        if (it==bank.clips.end()) { hide(); return {}; }
+        auto const& clip=it->second;
+        double now=double(tick)+partial;
+        bool first=landing<0;
+        if (first) landing=now;
+        // First non-neutral key and end threshold from the 3.2d equip controller.
+        float t=.0417f+float((now-landing)*.05)*clip.speed;
+        if (!clip.renderable || !(clip.speed>0 && now>=landing && t<clip.length-.05f)) {
+            hide();
+            return {};
+        }
+        auto const& shoulder=armFrame(true);
+        auto palm=glm::vec3(shoulder*glm::vec4{1,8,0,1});
+        auto pose=equipFrame(bank.sample(clip,t,true),palm);
+        return support.sample(pose,clip,t,first,glm::vec3(shoulder[3]),palm);
+    }
     static float speedFactor(Input const& in) {
         if (!std::isfinite(in.speed)) return 0;
         return std::clamp(in.gliding ? (in.speed-.55f)/1.2f : (in.speed-.16f)/.69000006f,0.f,1.f);

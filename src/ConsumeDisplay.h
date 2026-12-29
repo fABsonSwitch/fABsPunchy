@@ -20,11 +20,23 @@ class ConsumeDisplay {
     static bool same(Stack const& a,Stack const& b) {
         return a.isNull() ? b.isNull() : !b.isNull() && a.sameItemAndAuxAndBlockData(b) && a.hasSameUserData(b);
     }
+    // Only containers returned by this food may replace the source stack
+    // while the hand is lowering. An unrelated selection belongs to equip.
+    static bool returns(std::string_view source,std::string_view result) {
+        if (result=="minecraft:glass_bottle") return !potions::drink(source,false).empty();
+        if (result=="minecraft:bucket") return source=="minecraft:milk_bucket";
+        return result=="minecraft:bowl" && (source=="minecraft:mushroom_stew" ||
+            source=="minecraft:rabbit_stew" || source=="minecraft:suspicious_stew" ||
+            source=="minecraft:beetroot_soup");
+    }
 public:
     struct Frame {
         ConsumePlayback::Pose pose{};
         Copy visual;
         bool completed{};
+        bool needsDraw(bool drawn,bool palm,bool empty,bool hidden) const {
+            return pose.active && !drawn && palm && empty && !hidden && visual && !visual->isNull();
+        }
     };
     bool playing() const {return playback.playing();}
     void clear() {*this={};}
@@ -49,13 +61,14 @@ public:
         }
         bool hand=active?left:sourceLeft;
         auto const& selected=hand?off:main;
+        // The offhand stays in one physical slot across main hotbar changes.
+        if (hand) key.slot=0;
         key.item=selected.isNull()?-1:selected.getId();
         bool swapped=original && !same(*original,selected) && same(*original,hand?main:off);
-        // Holding Use through a same-slot replacement is not proof of a
-        // finished drink. Preserve only an empty hand or a returned bottle.
+        // Keep a delayed empty hand or the actual container. Holding Use
+        // through a weapon change is not proof of completion.
         if (!active && original && !selected.isNull() && !same(*original,selected) &&
-            !potions::drink(original->getTypeName(),sourceLeft).empty() &&
-            selected.getTypeName()!="minecraft:glass_bottle") swapped=true;
+            !returns(original->getTypeName(),selected.getTypeName())) swapped=true;
         bool starts=active && held;
         if (!playback.playing() && !starts) {
             auto pose=playback.update(bank,key,{},tick,partial,rate,{Use::None,false,held});
@@ -66,6 +79,10 @@ public:
         if (!observed || !same(*observed,selected)) {
             observed=std::make_shared<Stack>(selected);
             ++revision;
+        } else if (!active && !selected.isNull() && observed->mCount!=selected.mCount) {
+            // In a stack of honey bottles the glass can go straight into
+            // inventory. Preserve the depleted stage until the hand lowers.
+            observed=std::make_shared<Stack>(selected);
         }
         auto pose=playback.update(bank,key,selected.isNull()?std::string{}:selected.getTypeName(),tick,partial,rate,
                                   {kind,active,held,hand,swapped,false,revision,potionTicks});
@@ -79,7 +96,8 @@ public:
             sourceLeft=left;
         }
         if (!original) {clear();return {};}
-        bool completed=pose.phase==ConsumePlayback::Phase::End && pose.forceOriginal && !same(*original,*observed);
+        bool completed=pose.phase==ConsumePlayback::Phase::End && pose.forceOriginal &&
+            (!same(*original,*observed) || observed->mCount<original->mCount);
         return {pose,pose.forceOriginal?original:observed,completed};
     }
 };

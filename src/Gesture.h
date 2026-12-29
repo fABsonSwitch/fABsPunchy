@@ -36,6 +36,18 @@ struct Inspection {
                (style == InspectStyle::General && time >= 3.7917f && time < 9.0417f) ||
                (style == InspectStyle::Pickaxe && time >= .7083f && time < 12.f);
     }
+    // With an item in the offhand its arm follows every dual-handed clip.
+    // Horn and classic sword clips leave that hand at rest.
+    constexpr bool movesOffhand(float time, bool occupied) const {
+        return !occupied ? usesSupport(time) : style == InspectStyle::General ||
+            style == InspectStyle::Rework || style == InspectStyle::Pickaxe || style == InspectStyle::GoldenDandelion;
+    }
+    // The sword and pickaxe clips put the held offhand item away between
+    // their hide or prop cue and the final show cue.
+    constexpr bool showsOffhandItem(float time) const {
+        if (style == InspectStyle::General) return time < .5833f || time >= 9.0417f;
+        return style != InspectStyle::Pickaxe || time < .7083f || time >= 12.f;
+    }
     constexpr std::string_view prop(float time) const {
         if (style != InspectStyle::Pickaxe || !usesSupport(time)) return {};
         return time < 7.4167f ? "minecraft:diamond_ore" : "minecraft:diamond";
@@ -75,17 +87,22 @@ struct Inspection {
 // Per local player, serialized with the swing snapshots. A held key never
 // retriggers when a menu closes or a combat provider releases the hands.
 class Gesture {
+public:
+    // Lower also covers the ticks before the selected stack is drawn.
+    enum class Draw { Ready, Raise, Lower };
+private:
     Selection main{};
     int other{-1}, last{-1};
     Owner owner{};
     bool generalDown{}, oldDown{}, reworkDown{};
+    bool waitGeneral{}, waitOld{}, waitRework{};
     Inspection current{};
 public:
     void cancel() { current = {}; }
     Inspection update(Owner next, Selection key, int offId, int tick, Grip primary, Grip secondary,
                       bool general, bool classic, bool allowed, bool rework = false,
                       std::string_view mainId = {}, std::string_view offhandId = {},
-                      float partial = 0.f, float rate = 1.f) {
+                      float partial = 0.f, float rate = 1.f, Draw draw = Draw::Ready) {
         bool startGeneral = general && !generalDown;
         bool startClassic = classic && !oldDown;
         bool startRework = rework && !reworkDown;
@@ -105,6 +122,18 @@ public:
         // Return the hands to locomotion and item actions on the same frame
         // that the authored clip finishes. Preserve key edges until release.
         if (current.actor && current.progress(Frame{tick,partial},rate)>=1.f) cancel();
+        // A press during a draw starts once the selected item is ready. The
+        // two sword bindings may interrupt its raise, as they do in 3.2d.
+        if (!eligible || owner != next || tick < last) waitGeneral = waitOld = waitRework = false;
+        waitGeneral |= eligible && startGeneral;
+        waitOld |= eligible && startClassic;
+        waitRework |= eligible && startRework;
+        startGeneral = waitGeneral && draw == Draw::Ready;
+        startClassic = waitOld && draw != Draw::Lower;
+        startRework = waitRework && draw != Draw::Lower;
+        if (startGeneral) waitGeneral = false;
+        if (startClassic) waitOld = false;
+        if (startRework) waitRework = false;
         last = tick;
         main = key;
         other = offId;

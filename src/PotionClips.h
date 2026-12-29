@@ -1,6 +1,7 @@
 #pragma once
 #include "Traversal.h"
 #include "Ownership.h"
+#include "ItemVariants.h"
 #include <string_view>
 
 namespace punchy::potions {
@@ -35,10 +36,7 @@ bool readySource(Stack const& drawn,Stack const& held,Stack const& other,bool le
 // Check the actual hand bank, including the corresponding bottle mesh.
 template <class Library> bool matched(Library const& bank, Name id) {
     if (!bank.contains(id)) return false;
-    if (id=="minecraft:honey_bottle") return bank.contains("minecraft:honey_bottle#drink_honey_19");
-    if (id=="minecraft:ominous_bottle") return bank.contains("minecraft:ominous_bottle#omin_drink_19");
-    return (id=="minecraft:potion" || !throwing(id,false).empty()) &&
-           bank.contains("minecraft:potion#drink_19");
+    return models::completeDrinkStages(throwing(id,false).empty()?id:"minecraft:potion",bank);
 }
 
 inline clips::Clip const* find(clips::Bank const& bank, Name name) {

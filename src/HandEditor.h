@@ -9,7 +9,7 @@
 #include "mc/client/gui/TextMeasureData.h"
 #include "mc/deps/input/RectangleArea.h"
 #include "mc/world/item/ItemTag.h"
-#include "HandProfiles.h"
+#include "HandAdjustment.h"
 #include <cstdio>
 
 namespace punchy::editor {
@@ -48,7 +48,7 @@ struct Panel {
     bool off{},close{},error{},pressed{};
     int first{},drag{-1},selected{},rows{};
     size_t tag{};
-    float x{},y{},scale{1},pixel{1},width{};
+    float x{},y{},scale{1},pixel{1},width{},releaseX{-1.f};
     std::string_view key() const {
         auto const& h=held[off];
         if(scope==Scope::Tag) return h.tags.empty()?std::string_view{}:h.tags[tag%h.tags.size()];
@@ -132,7 +132,15 @@ struct Panel {
             float t=76+j*24.f;
             bool ok=profiles::editable(target,scope,i);
             bool hot=ok&&hover(9,t,a-18,23);
-            if(hot&&click){selected=drag=i;slide();if(!pressed)drag=-1;}
+            if(hot&&click){
+                selected=drag=i;
+                // A short drag can start and end between two UI frames.
+                float downX=x;
+                if(!pressed&&releaseX>=0)x=releaseX;
+                slide();
+                x=downX;
+                if(!pressed)drag=-1;
+            }
             if(hot&&right)profiles::reset(target,scope,key(),off,i);
             auto r=profiles::range(target,i);
             char buf[32]; std::snprintf(buf,sizeof(buf),"%.3f",double(values[i]));
@@ -216,8 +224,15 @@ inline void mouse(ll::event::MouseInputEvent& e){
     std::lock_guard guard(lock);
     auto data=e.buttonData();
     if(action==4&&data)panel.scroll(data>0?-1:1);
-    if(action==1)panel.pressed=data!=0;
-    if(action==1&&!data)panel.drag=-1;
+    if(action==1){
+        panel.pressed=data!=0;
+        panel.releaseX=panel.pressed?-1.f:e.x()*panel.pixel;
+        if(!panel.pressed && panel.drag>=0){
+            panel.x=panel.releaseX;
+            panel.slide();
+            panel.drag=-1;
+        }
+    }
     if((action==1||action==2)&&data){
         panel.x=e.x()*panel.pixel;
         panel.y=e.y()*panel.pixel;
@@ -284,14 +299,5 @@ inline profiles::Pose resolve(profiles::Snapshot const& data,ItemStack const& it
     if(!item.isNull()&&item.mItem&&!data.scopes[size_t(Scope::Tag)].empty())
         for(auto const& tag:*item.mItem->mTags)tags.emplace_back(tag.getString());
     return data.resolve(id,off,groupOf(id),tags);
-}
-inline glm::mat4 delta(profiles::Values const& v,glm::vec3 anchor){
-    if(v==profiles::identity)return glm::mat4{1.f};
-    auto pivot=anchor+glm::vec3{-v[7],v[8],-v[9]};
-    auto m=glm::translate(glm::mat4{1},pivot+glm::vec3{-v[0],v[1],-v[2]});
-    m=glm::rotate(m,glm::radians(-v[3]),{1,0,0});
-    m=glm::rotate(m,glm::radians(v[4]),{0,1,0});
-    m=glm::rotate(m,glm::radians(-v[5]),{0,0,1});
-    return glm::translate(glm::scale(m,glm::vec3{v[6]}),-pivot);
 }
 } // namespace punchy::editor

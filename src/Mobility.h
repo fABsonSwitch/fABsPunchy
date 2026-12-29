@@ -54,6 +54,8 @@ struct Mobility {
         auto surface=water.update(q.swimEnabled ? bank : nullptr,key,tick,partial,q.water);
         auto mount=ride.update(bank,key,tick,partial,q.ride);
         if (advance) flight.step(std::clamp(q.dt,0.f,1.f/30.f),q.flight);
+        auto bare=flight.emptyArm(*bank,tick,partial,q.flight,q.water.offItem || q.ride.vehicle,
+                                  q.water.offBusy || reaction.active);
         for (int i=0;i<2;++i) {
             bool left=i!=0;
             bool busy=left?q.water.offBusy:q.water.mainBusy;
@@ -78,6 +80,7 @@ struct Mobility {
                 auto delta=flight.travel(tick,q.flight,left);
                 layer(arm,{delta,delta},1);
             }
+            if (left && bare) layer(arm,*bare,1);
             if (riding) layer(arm,left?mount.off:mount.main,1);
             if (reaction.active) {
                 auto const& pose=left?reaction.off:reaction.main;

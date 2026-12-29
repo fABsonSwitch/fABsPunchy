@@ -1,6 +1,7 @@
 #pragma once
 #include "Ownership.h"
 #include "Traversal.h"
+#include <array>
 #include <limits>
 #include "ThirdPerson.h"
 
@@ -14,7 +15,7 @@ public:
     struct Input {
         bool wet{}, shallow{}, support{}, immersed{}, swimming{}, moving{}, grounded{};
         bool flying{}, gliding{}, riding{}, drySupport{}, offItem{}, leftMain{};
-        bool mainBusy{}, offBusy{};
+        bool mainBusy{}, offBusy{}, touching{};
         std::string_view mainId{}, offId{};
         float vertical{}, fallDistance{}, waterBelow{-1};
     };
@@ -30,7 +31,7 @@ public:
     }
     static bool suppressSwim(std::string_view id) { return id=="minecraft:fishing_rod"; }
     static bool falling(Input const& q) {
-        return !q.grounded && !q.wet && !q.gliding && !q.flying && !q.riding && q.vertical<-.08f;
+        return !q.grounded && !q.wet && !q.touching && !q.gliding && !q.flying && !q.riding && q.vertical<-.08f;
     }
     static bool canFall(Input const& q) {
         return falling(q) && q.fallDistance>.5f && q.waterBelow>=1.5f && q.waterBelow<=256.f &&
@@ -41,26 +42,54 @@ public:
         auto d=std::max(0.,double(q.waterBelow));
         return float(std::clamp(.8*(std::sqrt(v*v+64.*d)-v)/32.,.2,.64));
     }
-    // Sample actual block water at the feet. A fluid column continuing
-    // below the contact or above the contact is not a shallow cell.
+    struct Cells { bool touching{},shallow{},drySupport{}; };
+    bool needsDrySupport() const { return pending || (wasWet && wetTicks>=40); }
+    // DryOutStateMachine checks a fourth height beyond the three wading
+    // probes. A wet support cell vetoes drying even beside a solid block.
+    template<class Water,class Solid>
+    static Cells probeFeet(float minX,float maxX,float minZ,float maxZ,float feet,float top,
+                           bool checkDry,Water const& water,Solid const& solid) {
+        auto cell=[](float f){return int(std::floor(f));};
+        auto axis=[&](float lo,float hi) {
+            auto inset=std::min(.2f,(hi-lo)*.25f);
+            return std::array{cell(lo+inset),cell((lo+hi)*.5f),cell(hi-inset)};
+        };
+        auto xs=axis(minX,maxX),zs=axis(minZ,maxZ);
+        std::array ys{cell(feet+.01f),cell(feet+.08f),cell(feet+.16f),cell(std::min(top-.05f,feet+.45f))};
+        int below=cell(feet-.05f);
+        Cells result;
+        bool wetFloor=false;
+        for (unsigned i=0;i<xs.size();++i) {
+            if (i && xs[i]==xs[i-1]) continue;
+            for (unsigned j=0;j<zs.size();++j) {
+                if (j && zs[j]==zs[j-1]) continue;
+                int x=xs[i],z=zs[j];
+                for (unsigned n=0;n<ys.size();++n) {
+                    int y=ys[n];
+                    if (n && y==ys[n-1]) continue;
+                    if (!water(x,y,z)) continue;
+                    result.touching=true;
+                    result.drySupport=false;
+                    if (n<3 && !water(x,y+1,z) && !water(x,y-1,z) && solid(x,y-1,z)) {
+                        result.shallow=true;
+                        return result;
+                    }
+                }
+                if (checkDry && !result.touching && !wetFloor) {
+                    // A previously sampled level is already known to be dry.
+                    wetFloor=below!=ys.front() && water(x,below,z);
+                    result.drySupport=!wetFloor && (result.drySupport || solid(x,below,z));
+                }
+            }
+        }
+        return result;
+    }
     template<class Water,class Solid>
     static bool shallowFeet(float minX,float maxX,float minZ,float maxZ,float feet,
                             Water const& water,Solid const& solid) {
-        auto dx=std::min(.2f,(maxX-minX)*.25f), dz=std::min(.2f,(maxZ-minZ)*.25f);
-        int prev=std::numeric_limits<int>::min();
-        for (auto offset:{.01f,.08f,.16f}) {
-            int y=int(std::floor(feet+offset));
-            if (prev==y) continue;
-            prev=y;
-            for (auto x:{(maxX+minX)*.5f,minX+dx,maxX-dx})
-                for (auto z:{(maxZ+minZ)*.5f,minZ+dz,maxZ-dz}) {
-                    int i=int(std::floor(x)),k=int(std::floor(z));
-                    if (water(i,y,k) && !water(i,y+1,k) && !water(i,y-1,k) && solid(i,y-1,k))
-                        return true;
-                }
-        }
-        return false;
+        return probeFeet(minX,maxX,minZ,maxZ,feet,feet+1,false,water,solid).shallow;
     }
+
 private:
     using P=Phase;
     using Clip=clips::Clip;
@@ -122,7 +151,7 @@ private:
         if (!walkAllowed) {
             wasWet=pending=false;
             wetTicks=0;
-        } else if (q.wet) {
+        } else if (q.wet || q.touching) {
             wasWet=true;
             pending=false;
             wetTicks=std::min(40,wetTicks+1);
@@ -151,7 +180,7 @@ private:
             begin(P::Dry,q.offItem?.25f:0,walk(phase)?.2f:0.f);
             return;
         }
-        if (phase==P::Dry && !q.wet && clip) {
+        if (phase==P::Dry && !q.wet && !q.touching && clip) {
             age+=.05f;
             current.time+=.05f*clip->speed;
             if (current.time>=clip->length || (q.offItem && current.time>=2.4583f)) begin(P::None);

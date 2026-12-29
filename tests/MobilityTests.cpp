@@ -14,6 +14,80 @@ bool same(glm::mat4 const& a,glm::mat4 const& b) {
     for (int i=0;i<4;++i) if (!(glm::length(a[i]-b[i])<.0001f)) return false;
     return true;
 }
+void flightSupport(clips::Bank& bank) {
+    Mobility m;
+    Mobility::Input in;
+    Selection key{3,0,1,28};
+    in.dt=.025f;
+    auto& f=in.flight;
+    auto frame=[&](int tick,float partial=0.f) {
+        Traversal::Layer arms[2]{};
+        m.update(&bank,key,-1,tick,partial,in,arms,{});
+        return arms[1];
+    };
+    f.gliding=f.wings=true;
+    f.speed=.549f;
+    check(!frame(1).weight,"slow glide does not reveal an empty hand");
+    f.speed=.55f;
+    check(frame(2).weight==1,"show empty support at the inclusive elytra threshold");
+    f.speed=1.75f;
+    for(int t=3;t<35;++t) frame(t);
+    auto full=frame(35);
+    check(same(full.hand.arm,m.flight.travel(35,f,true)) &&
+          same(full.hand.arm,frame(35).hand.arm),"left-hand flight transform and repeated frame");
+    f.speed=.2f;
+    f.gliding=false;
+    auto slow=frame(36);
+    check(slow.weight==1,"slowdown after glide keeps support while wearing wings");
+    f.grounded=true;
+    auto landing=frame(37);
+    check(landing.weight==1 && same(landing.hand.arm,slow.hand.arm) &&
+          same(frame(37).hand.arm,slow.hand.arm),"landing starts at last visible hand");
+    auto lower=frame(38);
+    check(lower.weight==1 && !same(lower.hand.arm,landing.hand.arm) &&
+          frame(39,.8f).weight==1 && !frame(39,.9f).weight && !frame(40).weight,
+          "authored hand_out closes only once at clip length minus .05 seconds");
+    f.grounded=false;
+    f.flying=true;
+    f.speed=2.f;
+    check(!frame(41).weight,"creative flight alone does not reveal support");
+    f.flying=false;
+    f.gliding=true;
+    frame(42);
+    f.wings=f.gliding=false;
+    check(!frame(43).weight,"removing wings clears the latch");
+    f.wings=f.gliding=true;
+    frame(44);
+    in.water.offItem=true;
+    auto held=frame(45);
+    check(!m.flight.bare && held.weight && same(held.hand.item,held.hand.arm),
+          "an occupied hand continues on the ordinary held flight path");
+    in.water.offItem=false;
+    f.offChanging=true;
+    check(!frame(46).weight,"offhand equip transition owns its arm");
+    f.offChanging=false;
+    in.water.offBusy=true;
+    check(!frame(47).weight,"a busy offhand is never overwritten");
+    in.water.offBusy=false;
+    f.wet=true;
+    check(!frame(48).weight,"do not replace a water stroke");
+    f.wet=false;
+    in.ride.vehicle=42;
+    check(!frame(49).weight,"riding prevents stale flight support");
+    in.ride.vehicle=0;
+    frame(50);
+    key.actor++;
+    f.gliding=false;
+    check(!frame(51).weight,"no flight hand across player changes");
+    f.gliding=true;
+    frame(52);
+    auto clip=bank.clips.extract("hand_out");
+    f.gliding=false;
+    f.grounded=true;
+    check(!frame(53).weight && !m.flight.bare,"missing landing clip falls back safely");
+    bank.clips.insert(std::move(clip));
+}
+
 void lantern() {
     using L=LanternMotion;
     for (bool left:{false,true}) {
@@ -152,4 +226,5 @@ int main(int argc,char** argv) {
     auto bank=punchy::clips::Bank::read(argv[1]);
     lantern();
     world(bank);
+    flightSupport(bank);
 }

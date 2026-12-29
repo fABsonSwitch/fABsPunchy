@@ -109,6 +109,7 @@ using namespace punchy::client::uses;
 struct Stack {
     std::string name;
     int id{-1},aux{},data{};
+    int mCount{1};
     bool isNull() const {return id==-1;}
     auto getTypeName() const {return name;}
     int getId() const {return id;}
@@ -137,7 +138,9 @@ static void interruptedDrinks(clips::Bank const& bank,bool left,bool enabled,Sta
         assert(begin.pose.name==(enabled?potions::drink(bottle.name,left):"drink_start"));
         assert(begin.visual && begin.visual->aux==bottle.aux);
         auto swapped=at(102,replacement,false,changeSlot ? 4 : 3);
-        if(changeSlot || replacement.id==sword.id || replacement.id==spear.id) {
+        // Scrolling selects a new main stack. A bottle or empty return in
+        // the offhand still belongs to the original drink in that slot.
+        if((changeSlot && !left) || replacement.id==sword.id || replacement.id==spear.id) {
             assert(!swapped.pose.active && swapped.pose.sync && !swapped.pose.dual);
             assert(!swapped.completed && !swapped.visual && !drink.playing());
             auto clear=at(103,replacement,false,changeSlot ? 4 : 3);
@@ -258,6 +261,12 @@ int main(int argc,char** argv) {
                         "minecraft:splash_potion","minecraft:lingering_potion","minecraft:experience_bottle"})
             assert(potions::matched(mesh,id));
         assert(!potions::matched(mesh,"minecraft:glass_bottle"));
+        for (auto id:{"minecraft:potion","minecraft:honey_bottle","minecraft:ominous_bottle"}) {
+            auto stage=models::variantKey(id,{.elapsed=10.f},mesh);
+            auto middle=mesh.extract(stage);
+            assert(!middle.empty() && !potions::matched(mesh,id));
+            mesh.insert(std::move(middle));
+        }
         mesh.erase("minecraft:experience_bottle");
         assert(!potions::matched(mesh,"minecraft:experience_bottle"));
         mesh.erase("minecraft:potion#drink_19");
