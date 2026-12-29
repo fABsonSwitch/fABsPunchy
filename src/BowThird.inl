@@ -46,7 +46,9 @@ bool drawWorldBow(ItemStack const& item,AttachableSlotIndex slot,RenderParams& p
     bool crossbow=id=="minecraft:crossbow";
     auto* data=params.mActorRenderData;
     auto* context=params.mBaseActorRenderContext;
-    if (!context || !data || data->mActor!=&actor || data->mIsInUI || data->glint ||
+    // Stock world attachables can supply an actor directly without
+    // an ActorRenderData record. Require a matching owner in either path.
+    if (!context || (data ? (data->mActor!=&actor || data->mIsInUI) : params.mActor!=&actor) ||
         (params.mActor && params.mActor!=&actor) || context->mIsRenderingOnMap ||
         params.mShadowContext==ShadowContext::ShadowOnly ||
         params.mShadowContext==ShadowContext::PlayerShadowMapOnly ||
@@ -59,7 +61,9 @@ bool drawWorldBow(ItemStack const& item,AttachableSlotIndex slot,RenderParams& p
     auto& screen=ctx.mScreenContext;
     auto client=unsigned(screen.subClientId);
     auto* viewer=ctx.mClientInstance.getLocalPlayer();
-    if(client>=slots.size() || screen.isCapturingPanorama || !viewer || viewer->mRemoved || !viewer->mLevel ||
+    if(client>=slots.size() || screen.isCapturingPanorama || screen.isDrawingUI ||
+       screen.isDrawingPersistentUIElement || screen.isDrawingFirstPersonObjects ||
+       screen.isDrawingEditorSelectionHighlight || !viewer || viewer->mRemoved || !viewer->mLevel ||
        viewer->mLevel!=actor.mLevel || viewer->getDimensionId()!=actor.getDimensionId() ||
        (actor.isLocalPlayer() && &actor!=viewer) ||
        (&actor==viewer && ctx.mClientInstance.getOptions().getPlayerViewPerspective()==0))return false;
@@ -67,11 +71,13 @@ bool drawWorldBow(ItemStack const& item,AttachableSlotIndex slot,RenderParams& p
     auto const& held=left?actor.getOffhandSlot():actor.getCarriedItem();
     auto const& other=left?actor.getCarriedItem():actor.getOffhandSlot();
     if(held.isNull() || !item.sameItemAndAuxAndBlockData(held) || !item.hasSameUserData(held))return false;
+    bool enchanted=held.isEnchanted() || item.isEnchanted();
+    if (enchanted && third::bow::GlintScope::claimed(&actor,context,left,crossbow))return true;
+    if (data && data->glint)return false;
     auto owner=&actor==viewer?viewFor(client,std::uint64_t(actor.getRuntimeID().rawID),actor.mTickCount).owner:
                               Owner::Standalone;
     auto opposite=other.isNull()?std::string{}:other.getTypeName();
-    if(!third::bow::enabled(owner,cfg->blockedHand(id,opposite),bool(items::lookup(id)),
-                            held.isEnchanted() || item.isEnchanted()))return false;
+    if(!third::bow::enabled(owner,cfg->blockedHand(id,opposite),bool(items::lookup(id))))return false;
     int frame=-1;
     if(crossbow && held.mChargedItem && !held.mChargedItem->isNull()) {
         frame=third::bow::ammo(held.mChargedItem->getTypeName());
@@ -111,11 +117,15 @@ bool drawWorldBow(ItemStack const& item,AttachableSlotIndex slot,RenderParams& p
     if(model==bank.end())return false;
     auto& stack=*screen.camera.worldMatrixStack;
     if(stack.stack->empty())return false;
-    auto pose=bowArm(actor,*stack.getTop()._m,left,layout);
+    // At renderAttachableNoChecks the actor transform already consumes
+    // model pixels. The arm socket math expects an actor in block units.
+    auto pose=bowArm(actor,third::bow::root(*stack.getTop()._m),left,layout);
     if(!pose)return false;
     auto scope=stack.push(false);
     *stack.getTop()._m=*pose;
-    return models::draw(ctx,model->second,actor.mTickCount,0xffffffu,&actor);
+    if (!models::draw(ctx,model->second,actor.mTickCount,0xffffffu,&actor,enchanted))return false;
+    if (enchanted)third::bow::GlintScope::claim(&actor,context,left,crossbow);
+    return true;
 }
 
 LL_TYPE_INSTANCE_HOOK(WorldBow,ll::memory::HookPriority::Normal,DataDrivenModel,

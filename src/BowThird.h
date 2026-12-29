@@ -3,6 +3,7 @@
 #include "AttachableMesh.h"
 
 namespace punchy::third::bow {
+inline glm::mat4 root(glm::mat4 const& model) { return glm::scale(model,glm::vec3{16.f}); }
 // Both views share mesh names, but first-person animation cues must
 // not delay an observed archer's draw.
 template<class Banks> bool complete(Banks const& banks,bool crossbow) {
@@ -12,10 +13,28 @@ template<class Banks> bool complete(Banks const& banks,bool crossbow) {
     }
     return true;
 }
-constexpr bool enabled(Owner owner,bool blocked,bool provider,bool enchanted) {
-    return !blocked && !provider && !enchanted &&
+constexpr bool enabled(Owner owner,bool blocked,bool provider) {
+    return !blocked && !provider &&
            (owner==Owner::Standalone || owner==Owner::Idle || owner==Owner::Build);
 }
+// A glint request can follow a successful base draw. Limit suppression
+// to the same actor draw, view, slot and weapon. A tick spans many views.
+class GlintScope {
+    inline static thread_local GlintScope* current{};
+    GlintScope* previous{current};
+    void const* actor;
+    void const* submitted[2][2]{};
+public:
+    explicit GlintScope(void const* who):actor(who) {current=this;}
+    ~GlintScope(){current=previous;}
+    GlintScope(GlintScope const&)=delete;
+    static bool claimed(void const* who,void const* view,bool left,bool crossbow) {
+        return view && current && current->actor==who && current->submitted[left][crossbow]==view;
+    }
+    static void claim(void const* who,void const* view,bool left,bool crossbow) {
+        if (current && current->actor==who) current->submitted[left][crossbow]=view;
+    }
+};
 inline int pull(int used,float partial) {
     if (used<0 || !(partial>=0 && partial<=1)) return -1;
     // 0.65 and 0.9 of the 20-tick draw. Keep the partial tick for

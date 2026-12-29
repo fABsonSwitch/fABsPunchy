@@ -32,7 +32,7 @@ struct RangedAttachment {
 };
 
 RangedAttachment rangedAttachment(BaseActorRenderContext& ctx,LocalPlayer& player,ItemStack const& item,
-                                  models::Library const* bank,int remaining,bool meshStarted) {
+                                  models::Library const* bank,int remaining,bool meshStarted,std::string_view loaded) {
     bool crossbow=item.getTypeName()=="minecraft:crossbow";
     auto const& held=player.getCarriedItem();
     auto const& current=!held.isNull() && held.getId()==item.getId() ? held : item;
@@ -45,9 +45,6 @@ RangedAttachment rangedAttachment(BaseActorRenderContext& ctx,LocalPlayer& playe
             if (crossbow) quick=EnchantUtils::getEnchantLevel(Enchant::Type::QuickCharge,current);
         }
     }
-    std::string loaded;
-    if (crossbow && current.mChargedItem && !current.mChargedItem->isNull())
-        loaded=current.mChargedItem->getTypeName();
     auto const& frame=attachable::rangedFrames[attachable::rangedFrame(crossbow,elapsed,quick,loaded,meshStarted)];
     auto native=attachable::nativeModel(ctx.mClientInstance,frame.texture);
     if (bank) {
@@ -102,8 +99,9 @@ bool drawAttachment(Pass& pass,bool left) {
         local=attachable::first(attachable::Kind::Trident,false,pass.special.action==SpecialPlayback::Action::Aim);
     auto scope=pass.stack.push(false);
     *pass.stack.getTop()._m=camera*motion*local;
-    drawn=models::draw(*pass.context,*model,pass.tick);
+    bool enchanted=attachable::ranged(item->getTypeName()) && item->isEnchanted();
+    drawn=models::draw(*pass.context,*model,pass.tick,0x385dc6,pass.player,enchanted);
     if (!drawn && !left && pass.attachmentFallback)
-        drawn=models::draw(*pass.context,*pass.attachmentFallback,pass.tick);
+        drawn=models::draw(*pass.context,*pass.attachmentFallback,pass.tick,0x385dc6,pass.player,enchanted);
     return drawn;
 }

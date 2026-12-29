@@ -19,6 +19,8 @@
 #include "mc/world/level/BlockSource.h"
 #include "mc/world/level/block/Block.h"
 #include "Change.h"
+#include "RangedLoad.h"
+#include <variant>
 #include "SwitchDisplay.h"
 #include "Traversal.h"
 #include "Mobility.h"
@@ -103,6 +105,7 @@ struct PlayerSlot : HandState {
     std::chrono::steady_clock::time_point lastFrame{};
     bool slime{};
     Change equip{};
+    RangedLoad ranged{};
     SwitchDisplay display{};
     potions::Ready ready[2]{};
     ConsumeDisplay<::ItemStack> consume{};
@@ -156,6 +159,11 @@ extern "C" __declspec(dllexport) int Punchy_AcceptsViewV1(char const* main, char
     if (!enabled || !main || !off) return 0;
     auto cfg = settings::read();
     return cfg->enableMod && !cfg->blockedHand(main, off) && gripFor(main) != Grip::Reserved && gripFor(off) != Grip::Reserved;
+}
+
+int crossbowStackId(ItemStack const& item) {
+    auto const* server=std::get_if<::ItemStackNetId>(&*item.mNetIdVariant->mVariant);
+    return server ? server->mRawId : 0;
 }
 
 Selection selection(LocalPlayer const& player, ItemStack const& item) {
@@ -443,6 +451,15 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     int tick = actor->mTickCount;
     auto view = viewFor(slot,key.actor,tick);
     int remaining = actor->getItemUseDuration();
+    if (remaining>0) {
+        auto const& active=*actor->mItemInUse;
+        // A previous slot's use can outlive a hotbar change by a few ticks.
+        // Ignore it only for this render, including the mesh and equip tracks.
+        if (active.mSlot->mContainerId==ContainerID::Inventory && !active.mItem->isNull() &&
+            active.mItem->getTypeName()=="minecraft:crossbow" &&
+            !SpecialRoute::sameCrossbowUse(key.slot,active.mSlot->mSlot,
+                crossbowStackId(actor->getCarriedItem()),crossbowStackId(*active.mItem))) remaining=0;
+    }
     auto bankForEquip = library.load();
     int potionTicks=-1;
     if (remaining>0 && cfg->items3D && cfg->showArms) {
@@ -586,6 +603,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     Traversal::Layer stroke[2]{};
     CrawlPose low[2]{};
     Change::Pose change;
+    std::string projectile;
     TransferModel handoff;
     bool playing{};
     bool animate;
@@ -641,6 +659,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             if (id == "minecraft:fishing_rod" && held.mItem)
                 route.cast = held.mItem->getAnimationFrameFor(actor,false,&held,true) == 1;
             if (id == "minecraft:crossbow") {
+                route.crossbowStack = crossbowStackId(held);
                 route.charged = held.mChargedItem && !held.mChargedItem->isNull();
                 if (route.usingItem) route.quickCharge = EnchantUtils::getEnchantLevel(Enchant::Type::QuickCharge,held);
             }
@@ -870,6 +889,14 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             lanternOff && !secondaryStack.isNull() && third::lantern(secondaryStack.getTypeName()),
             Change::kind(selected.getTypeName()),Change::kind(secondaryStack.getTypeName()),hold,
             selectedVisual && state.display.forced);
+        if (rangedWeapon && item.getTypeName()=="minecraft:crossbow") {
+            auto charge=[](ItemStack const& stack) {
+                return stack.mChargedItem && !stack.mChargedItem->isNull() ?
+                    stack.mChargedItem->getTypeName() : std::string{};
+            };
+            bool outgoing=(change.mainActive && !change.raising) || state.equip.mainChanged(carried,held.main);
+            projectile=state.ranged.select(carried,item.getId(),outgoing,tick,charge(selected),charge(item));
+        } else state.ranged={};
         if(changesAllowed && !change.mainActive && hold==Change::Hold::Free) {
             if(hit.active)state.equip.rememberAction({hit.hand.arm,
                 Traversal::strikeGrip(hit.hand,item.getTypeName(),customModel)});
@@ -1044,7 +1071,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     pass.offUseTicks=remaining;
     RangedAttachment ranged;
     if (rangedWeapon && pass.modelsEnabled) {
-        ranged=rangedAttachment(ctx,*actor,item,meshBank.get(),remaining,special.meshStarted);
+        ranged=rangedAttachment(ctx,*actor,item,meshBank.get(),remaining,special.meshStarted,projectile);
         attachment=ranged.model;
     }
     if (attachment && pass.modelsEnabled) {
@@ -1445,6 +1472,10 @@ LL_TYPE_INSTANCE_HOOK(ArmModel, ll::memory::HookPriority::Normal, DataDrivenMode
     ::ActorRenderData& data, ::Vec3 const& position, ::Vec3 const& camera) {
     third::Scope uiScope(third::ui,data.mIsInUI);
     auto draw = [&] { origin(std::move(renderer), data, position, camera); };
+    if (!current && !third::first && !third::ui && data.mActor && !data.mItemStack) {
+        third::bow::GlintScope scope(data.mActor);
+        return draw();
+    }
     if (!current || data.mIsInUI || current->applied) return draw();
     bool isItem = bool(data.mItemStack);
     if (isItem) {
@@ -1553,6 +1584,14 @@ LL_TYPE_INSTANCE_HOOK(HeldItem, ll::memory::HookPriority::Normal, ItemInHandRend
     third::Scope itemScope(third::item);
     if (!current && (!asIs || (json && main && !incoming.isNull() && third::spear(incoming.getTypeName()))) &&
         drawThird(ctx,actor,incoming,flags,main,itemScope.outer)) return;
+    if (current && current->applied && &actor==current->player &&
+        (unsigned(flags)&unsigned(ItemContextFlags::Glint)) && !(unsigned(flags)&unsigned(ItemContextFlags::UIPass)) &&
+        (main?current->attachmentDrawn:current->offAttachmentDrawn) && !incoming.isNull() &&
+        attachable::ranged(incoming.getTypeName()) && current->context==&ctx) {
+        auto* replaced=main?current->attachment:current->offAttachment;
+        if (replaced && incoming.sameItemAndAuxAndBlockData(*replaced) && incoming.hasSameUserData(*replaced))
+            return;
+    }
     if (!current || current->applied || &actor != current->player ||
         (unsigned(flags) & unsigned(ItemContextFlags::UIPass)) ||
         &*ctx.mScreenContext.camera.worldMatrixStack != &current->stack)

@@ -10,6 +10,7 @@ class SpecialRoute {
     S right{},left{};
     Selection previous{};
     bool wasCast{};
+    int crossbowStack{};
     int last{-1};
 public:
     struct Input {
@@ -18,8 +19,16 @@ public:
         int offId{-1};
         bool blocked{},usingItem{},offUse{},blocking{},sneaking{};
         bool cast{},charged{},loyalty{},riptide{};
-        int elapsed{},quickCharge{};
+        int elapsed{},quickCharge{},crossbowStack{};
     };
+    // Treat distinct server stack IDs as a replacement signal.
+    // Temporary client request IDs cannot identify a stack.
+    static constexpr bool replaced(int oldId,int newId) {
+        return oldId>0 && newId>0 && oldId!=newId;
+    }
+    static constexpr bool sameCrossbowUse(int selected,int active,int liveStack,int activeStack) {
+        return selected==active && !replaced(liveStack,activeStack);
+    }
     static constexpr bool supports(Name id) {
         return id=="minecraft:bow" || id=="minecraft:crossbow" || id=="minecraft:shield" ||
             id=="minecraft:trident" || id=="minecraft:fishing_rod" || S::spearStage(id,0)!=0;
@@ -38,6 +47,11 @@ public:
         if (!bank || in.blocked || !in.key.actor) { cancel(); return {}; }
         if (tick<last || (last>=0 && tick-last>4)) cancel();
         bool observed=last>=0 && in.key==previous;
+        if (observed && replaced(crossbowStack,in.crossbowStack)) right.cancel();
+        // Keep a known loaded stack through a pending client request.
+        // Once fired, a later ID refresh must not cut recoil short.
+        if (!observed || !in.charged || in.crossbowStack>0)
+            crossbowStack=(in.charged || in.usingItem) ? in.crossbowStack : 0;
         bool rod=in.id=="minecraft:fishing_rod";
         bool castChanged=rod && observed && wasCast!=in.cast;
         previous=in.key;

@@ -26,6 +26,29 @@ int main(int argc,char** argv) try {
         }
     }
     CHECK(!supportsItem("minecraft:bow",false) && !supportsItem("minecraft:bow",true));
+    for(bool left:{false,true})for(bool cross:{false,true}) {
+        using Scope=bow::GlintScope;
+        int actor{},other{},view{},second{};
+        CHECK(!Scope::claimed(&actor,&view,left,cross));
+        {
+            Scope pass(&actor);
+            CHECK(!Scope::claimed(&actor,&view,left,cross));
+            Scope::claim(&actor,&view,left,cross);
+            CHECK(Scope::claimed(&actor,&view,left,cross));
+            CHECK(!Scope::claimed(&actor,&view,!left,cross) && !Scope::claimed(&actor,&view,left,!cross));
+            CHECK(!Scope::claimed(&actor,&second,left,cross) && !Scope::claimed(&other,&view,left,cross));
+            {
+                Scope nested(&other);
+                CHECK(!Scope::claimed(&actor,&view,left,cross) && !Scope::claimed(&other,&view,left,cross));
+                Scope::claim(&actor,&second,left,cross);
+                Scope::claim(&other,&view,left,cross);
+                CHECK(Scope::claimed(&other,&view,left,cross));
+            }
+            CHECK(Scope::claimed(&actor,&view,left,cross) && !Scope::claimed(&other,&view,left,cross));
+        }
+        Scope next(&actor);
+        CHECK(!Scope::claimed(&actor,&view,left,cross));
+    }
     CHECK(!mob::supports(mob::Rig::Skeleton,"minecraft:bow"));
     CHECK(bow::pull(0,0)==1 && bow::pull(12,.999f)==1 && bow::pull(12,1)==2);
     CHECK(bow::pull(13,0)==2 && bow::pull(17,.999f)==2 && bow::pull(17,1)==3);
@@ -36,7 +59,7 @@ int main(int argc,char** argv) try {
     CHECK(bow::replicated(4,false,false)==-1 && bow::replicated(-1,false,false)==-1);
     for(auto owner:{Owner::Standalone,Owner::Build,Owner::Idle,Owner::Combat,Owner::Legacy,Owner::Moves}) {
         bool free=owner==Owner::Standalone || owner==Owner::Build || owner==Owner::Idle;
-        for(int m=0;m<8;++m)CHECK(bow::enabled(owner,m&1,m&2,m&4)==(free && !m));
+        for(int m=0;m<4;++m)CHECK(bow::enabled(owner,m&1,m&2)==(free && !m));
     }
     for(int i=0;i<6;++i)CHECK(bow::replicated(i,i>0,false,true)==4+i);
     CHECK(bow::replicated(6,false,false,true)==-1 && bow::replicated(5,true,true,true)==-1);
@@ -68,8 +91,17 @@ int main(int argc,char** argv) try {
             CHECK(original);
             for(auto angle:{0.f,-5.f,-10.f}) {
                 auto jointMatrix=glm::rotate(joint,glm::radians(left?0.f:angle),{0,1,0});
-                auto pose=bow::pose(true,{},n,left,root,body,arm,jointMatrix,rest);
-                CHECK(pose && close(*pose,*original));++count;
+                // World attachables supply a matrix in model pixels.
+                auto top=glm::scale(root,glm::vec3{.9375f/16});
+                auto pose=bow::pose(true,{},n,left,bow::root(top),body,arm,jointMatrix,rest);
+                auto expected=top*arm;
+                if(thin)expected[3]+=top*(body[0]*(-side*.5f));
+                expected=glm::rotate(expected,glm::radians(-90.f),{1,0,0});
+                expected=glm::rotate(expected,glm::radians(180.f),{0,1,0});
+                expected=glm::translate(expected,{-side,2,-10});
+                CHECK(pose && close(*pose,expected));
+                auto unscaled=bow::pose(true,{},n,left,root,body,arm,jointMatrix,rest);
+                CHECK(unscaled && close(*unscaled,*original));++count;
             }
             CHECK(!bow::pose(true,{},n,left,root,body,arm,glm::translate(joint,{1,0,0}),rest));
             CHECK(!bow::pose(true,{},n,left,root,body,arm,glm::rotate(joint,1.f,{0,1,0}),rest));
