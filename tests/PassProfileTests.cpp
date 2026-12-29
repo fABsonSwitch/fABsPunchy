@@ -29,6 +29,41 @@ void mirrored() {
     }
     std::cout<<"PASS mirrored camera-space adjustments rotate and scale about each palm\n";
 }
+void nativeWeapons() {
+    assert(editor::nativeWeapon("epicfight:uchigatana",false));
+    assert(editor::nativeWeapon("epicfight:bokken",false));
+    for (auto id:{"epicfight:glove","epicfight:invalid_spear","minecraft:iron_sword","other:iron_dagger"})
+        assert(!editor::nativeWeapon(id,false) && !editor::nativeWeapon(id,true));
+    for(auto tier:{"wooden","stone","iron","golden","diamond","netherite"})
+        for(auto kind:{"dagger","spear","longsword","greatsword","tachi"}) {
+            auto id=std::string("epicfight:")+tier+"_"+kind;
+            assert(editor::nativeWeapon(id,false));
+            assert(editor::nativeWeapon(id,true)==id.ends_with("_dagger"));
+        }
+    // Evaluate the player hierarchy in model pixels with animation Y up.
+    glm::vec3 flip{1,-1,1};
+    for(bool left:{false,true}) for(float roll:{-155.f,0.f,61.f,180.f})
+        for(float size:{.1f,1.f,2.75f}) for(float armScale:{.25f,1.f,2.f}) {
+            profiles::Values edit{.065f,-.11f,.025f,37,-25,roll,size,.015f,.12f,-.08f};
+            auto arm=editor::delta({-.3f,0,0,17,-8,-44,armScale,0,0,0},Change::palm(left));
+            auto held=arm*editor::itemDelta(edit,left);
+            auto p=editor::nativeGrip(arm,held,left);
+            auto bind=armFrame(left);
+            auto pivot=left?glm::vec3{1,-7,1}:glm::vec3{-1,-7,1}+glm::vec3{.35f,.75f,-2.45f};
+            assert(near(p.scale,size));
+            for(glm::vec3 local:std::array<glm::vec3,4>{{{},{4,0,0},{0,12,0},{0,0,-7}}}) {
+                auto bone=pivot+p.shift+clips::boneBasis(p.turn)*local*p.scale;
+                auto actual=arm*bind*glm::vec4{flip*bone,1};
+                auto expected=held*bind*glm::vec4{flip*(pivot+local),1};
+                assert(close(actual,expected));
+            }
+            auto rest=editor::nativeGrip(arm,arm,left);
+            assert(rest.turn==glm::vec3{} && rest.shift==glm::vec3{} && rest.scale==1.f);
+        }
+    auto invalid=editor::nativeGrip(glm::mat4{},glm::mat4{1},false);
+    assert(invalid.scale==1.f && invalid.shift==glm::vec3{});
+    std::cout<<"PASS native weapon grips, dagger support, local editor pivots and scaled arms\n";
+}
 void transfer(clips::Bank const& bank,bool toLeft,bool early) {
     profiles::Snapshot data;
     using S=profiles::Scope;
@@ -84,6 +119,7 @@ int main(int argc,char**argv) {
     if(argc!=2)return 2;
     auto bank=clips::Bank::read(argv[1]);
     mirrored();
+    nativeWeapons();
     for(bool target:{false,true})for(bool early:{false,true})transfer(bank,target,early);
     std::cout<<"PASS 560 transfer samples, both directions, early and late model changes, toss and recovery\n";
 }

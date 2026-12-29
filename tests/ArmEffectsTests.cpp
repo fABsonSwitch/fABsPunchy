@@ -1,0 +1,125 @@
+#include "ArmEffects.h"
+#include "HeldModels.h"
+#include "Traversal.h"
+#include <cstdio>
+#include <cstdlib>
+#include <limits>
+
+namespace {
+using namespace punchy;
+using E=ArmEffects;
+using Phase=E::Equip;
+constexpr Selection key{1234,0,0,1};
+void check(bool ok,char const* label) {
+    std::printf("%s %s\n",ok?"PASS":"FAIL",label);
+    if (!ok) std::exit(1);
+}
+bool close(float a,float b) {return std::abs(a-b)<1.e-5f;}
+bool same(glm::mat4 const& a,glm::mat4 const& b) {
+    for (int i=0;i<4;++i) if (!(glm::length(a[i]-b[i])<1.e-5f)) return false;
+    return true;
+}
+void effects() {
+    E e;
+    E::Input q;
+    auto at=[&](int t,float p=0.f) {
+        e.tick(key,t,q);
+        return e.sample(key,t,p,false,false,Phase::None,Phase::None);
+    };
+    check(!at(0).hands[0].visible(),"unknown skin gives no layer");
+    q.skin=E::Skin::Wide;
+    q.mud=true;
+    check(at(1).hands[0].mud==1 && !at(1).hands[1].mud && close(e.mud,.02f),
+          "mud accumulates once per tick on main arm");
+    for (int t=2;t<=18;++t) at(t);
+    check(at(18).hands[0].mud==2,"mud middle stage");
+    for (int t=19;t<=34;++t) at(t);
+    check(at(34).hands[0].mud==3,"mud upper stage");
+    q.wet=true;
+    check(at(35).hands[0].mud==3,"active mining takes precedence over washing");
+    q.mud=false;
+    check(!at(36).hands[0].mud,"water removes mud after mining");
+    q.cold[1]=true;
+    auto first=at(37,.5f);
+    check(!first.hands[0].frost && first.hands[1].frost==1 && close(first.hands[1].alpha,.0125f),
+          "cold appears on the held side at interpolated strength");
+    for (int t=38;t<=96;++t) at(t);
+    check(at(96).hands[1].frost==2 && close(at(96).hands[1].alpha,1),"60 cold ticks reach frost stage two");
+    for (int t=97;t<=140;++t) at(t);
+    check(e.cold[1]==80,"cold caps at 80");
+    q.cold[1]=false;
+    for (int t=141;t<=219;++t) at(t);
+    auto last=at(220,.5f);
+    check(last.hands[1].frost==1 && close(last.hands[1].alpha,.0125f) && !at(221).hands[1].visible(),
+          "last cold tick fades through the previous value");
+    q.freeze=24.f/140;
+    auto chill=at(222);
+    check(!chill.hands[0].frost && !same(chill.shake(),glm::mat4{1}),"shaking precedes frost tips");
+    check(at(222,.5f).hands[0].frost==1,"frost appears strictly after 24 ticks");
+    q.freeze=71.f/140;
+    check(at(223).hands[1].frost==2,"freeze after a third of the tip interval");
+    q.freeze=1;
+    auto frozen=at(224);
+    check(frozen.hands[0].frost==3 && frozen.hands[1].frost==3 &&
+          close(glm::determinant(frozen.shake()),1),"both arms frost at full freeze with a rigid transform");
+    q.freeze=std::numeric_limits<float>::quiet_NaN();
+    check(!at(225).freeze,"invalid strength is ignored");
+    q.mud=true;
+    at(226);
+    check(!e.sample({1234,2,0,1},226,0,false,false,Phase::None,Phase::None).hands[0].visible(),
+          "effects cannot cross dimensions");
+    q={};
+    q.skin=E::Skin::Slim;
+    check(!at(232).hands[0].visible(),"stale effects cleared after time gap");
+    check(E::muddy("minecraft:mud") && E::muddy("minecraft:muddy_mangrove_roots") &&
+          E::muddy("minecraft:packed_mud") && E::muddy("minecraft:mud_bricks") &&
+          !E::muddy("minecraft:mud_brick_wall"),"four mining targets only");
+    check(E::icy("minecraft:ice_crystal") && E::icy("minecraft:packed_ice_brick_slab") &&
+          !E::icy("minecraft:ice") && !E::icy("minecraft:snowball") && !E::icy("mod:icicle"),
+          "held frost uses the specific cold-block list");
+    check(E::hot("minecraft:magma") && E::hot("minecraft:magma_block") && E::hot("minecraft:lava_bucket") &&
+          E::hot("minecraft:blaze_rod") && !E::hot("minecraft:torch") && !E::hot("mod:lava_bucket"),
+          "hot items and Bedrock magma alias");
+    E::Heat heat;
+    check(!heat.sample(0,true,Phase::None) && close(heat.sample(1,true,Phase::None),1.f/30),
+          "burn fade starts at zero and uses 30 ticks");
+    check(close(heat.sample(1,true,Phase::None),1.f/30),"repeat frames do not double apply heat");
+    check(close(heat.sample(2,false,Phase::Out),1.f/30),"hand out holds the outgoing burn");
+    check(close(heat.sample(3,false,Phase::None),(1.f/30)*(59.f/60)),"cooldown uses 60 ticks");
+    check(!heat.sample(4,true,Phase::In),"hand in restarts the incoming burn");
+}
+void pose() {
+    bool matched=true;
+    for (int i=0;i<256;++i) {
+        auto main=glm::rotate(glm::mat4{1},float(i)*.065f,glm::normalize(glm::vec3{1,2,3}));
+        auto off=glm::translate(glm::mat4{1},glm::vec3{.1f,.2f,-.05f});
+        off=glm::rotate(off,float(i)*.04f,glm::normalize(glm::vec3{-1,3,2}));
+        auto sleeve=travelSleeve(main,off);
+        auto actual=main*E::frame(true,sleeve.turn,sleeve.shift);
+        matched &= same(actual,off*armFrame(true)) && same(main*E::frame(false,{},{}),main*armFrame());
+    }
+    check(matched,"256 final sleeve and main-arm transforms match authored wrist frames");
+}
+void exported(char const* source) {
+    auto art=models::read(source);
+    check(art.size()==48,"all 48 meshes load in the production reader");
+    bool valid=true;
+    for(auto const& [id,model]:art) {
+        valid &= model.size()==1;
+        if (!valid) break;
+        auto const& batch=model.front();
+        valid &= batch.quads.size()%6==0 && batch.quads.size()<=1536 && batch.flags<=models::Batch::Blend;
+        for(auto const& quad:batch.quads) {
+            auto v=[&](int i){return glm::vec3{quad[i].x,quad[i].y,quad[i].z};};
+            valid &= glm::length(glm::cross(v(1)-v(0),v(2)-v(0)))>1.e-6f;
+            for(auto const& p:quad) valid &= p.u>=0 && p.v>=0 && p.u<=1 && p.v<=1;
+        }
+    }
+    check(valid,"exported normals, UVs and layers are valid");
+}
+}
+int main(int argc,char** argv) {
+    effects();
+    pose();
+    if (argc>1) exported(argv[1]);
+}

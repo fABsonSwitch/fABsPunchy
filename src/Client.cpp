@@ -30,6 +30,10 @@
 #include "SwitchDisplay.h"
 #include "Traversal.h"
 #include "Mobility.h"
+#include "ArmEffects.h"
+#include "mc/entity/components/FreezingComponent.h"
+#include "mc/world/actor/player/SerializedSkinImpl.h"
+#include "mc/world/actor/player/SerializedSkinRef.h"
 #include "Crawl.h"
 #include "BarePunch.h"
 #include "Mining.h"
@@ -81,6 +85,11 @@
 #include <mutex>
 
 #include "mc/client/renderer/Tessellator.h"
+#include "mc/client/renderer/TessellatorQuadInfo.h"
+#include "mc/deps/core/renderer/RenderMaterialInfo.h"
+#include "mc/deps/minecraft_renderer/resources/ClientTexture.h"
+#include "mc/deps/minecraft_renderer/resources/ServerTexture.h"
+#include "mc/deps/minecraft_renderer/resources/OffscreenCaptureDescription.h"
 #include "mc/client/renderer/SupplementaryFieldAutoGenerationMode.h"
 #include "mc/deps/minecraft_renderer/renderer/Mesh.h"
 #include "mc/deps/minecraft_renderer/renderer/MeshData.h"
@@ -255,6 +264,10 @@ LL_TYPE_INSTANCE_HOOK(ObserveSwing, ll::memory::HookPriority::Normal, LocalPlaye
 class ArmVisibility {
     MolangVariableMap& variables;
     MolangVariableIndex attackPose{MolangVariableIndex::Unknown};
+    MolangVariableIndex sizeR{MolangVariableIndex::Unknown}, sizeL{MolangVariableIndex::Unknown};
+    MolangVariableIndex sleeveSize{MolangVariableIndex::Unknown};
+    MolangVariableIndex ox{MolangVariableIndex::Unknown}, oy{MolangVariableIndex::Unknown}, oz{MolangVariableIndex::Unknown};
+    MolangVariableIndex orx{MolangVariableIndex::Unknown}, ory{MolangVariableIndex::Unknown}, orz{MolangVariableIndex::Unknown};
     MolangVariableIndex grip{MolangVariableIndex::Unknown}, support{MolangVariableIndex::Unknown};
     MolangVariableIndex x{MolangVariableIndex::Unknown}, y{MolangVariableIndex::Unknown}, z{MolangVariableIndex::Unknown};
     MolangVariableIndex lx{MolangVariableIndex::Unknown}, ly{MolangVariableIndex::Unknown}, lz{MolangVariableIndex::Unknown};
@@ -268,7 +281,30 @@ class ArmVisibility {
     }
 public:
     explicit ArmVisibility(MolangVariableMap& map, bool show, float brace,
-                           clips::ItemBonePose sleeve, clips::ItemBonePose item, bool ownsAttack) : variables(map) {
+                           clips::ItemBonePose sleeve, clips::ItemBonePose item, bool ownsAttack,
+                           clips::ItemBonePose offItem = {}) : variables(map) {
+        if (item.scale!=1.f || offItem.scale!=1.f || sleeve.scale!=1.f) {
+            static const HashedString r("variable.fabs_punchy_item_size"), sr("fabs_punchy_item_size");
+            static const HashedString l("variable.fabs_punchy_off_size"), sl("fabs_punchy_off_size");
+            static const HashedString s("variable.fabs_punchy_left_size"), ss("fabs_punchy_left_size");
+            set(sizeR,r,sr,item.scale-1.f);
+            set(sizeL,l,sl,offItem.scale-1.f);
+            if (brace>0.f) set(sleeveSize,s,ss,sleeve.scale-1.f);
+        }
+        if (offItem.shift!=glm::vec3{} || offItem.turn!=glm::vec3{}) {
+            static const HashedString px("variable.fabs_punchy_off_x"), spx("fabs_punchy_off_x");
+            static const HashedString py("variable.fabs_punchy_off_y"), spy("fabs_punchy_off_y");
+            static const HashedString pz("variable.fabs_punchy_off_z"), spz("fabs_punchy_off_z");
+            static const HashedString tx("variable.fabs_punchy_off_rx"), stx("fabs_punchy_off_rx");
+            static const HashedString ty("variable.fabs_punchy_off_ry"), sty("fabs_punchy_off_ry");
+            static const HashedString tz("variable.fabs_punchy_off_rz"), stz("fabs_punchy_off_rz");
+            set(ox,px,spx,offItem.shift.x);
+            set(oy,py,spy,offItem.shift.y);
+            set(oz,pz,spz,offItem.shift.z);
+            set(orx,tx,stx,offItem.turn.x);
+            set(ory,ty,sty,offItem.turn.y);
+            set(orz,tz,stz,offItem.turn.z);
+        }
         static const HashedString attack("variable.fabs_punchy_attack"), attackShort("fabs_punchy_attack");
         set(attackPose,attack,attackShort,ownsAttack ? 1.f : 0.f);
         auto const& turn = item.turn;
@@ -320,7 +356,8 @@ public:
     }
     MolangVariableIndex attachment{MolangVariableIndex::Unknown}, offAttachment{MolangVariableIndex::Unknown};
     ~ArmVisibility() {
-        for (auto id : {attachment, offAttachment, attackPose, grip, support, x, y, z, lx, ly, lz, rx, ry, rz, dx, dy, dz}) {
+        for (auto id : {attachment, offAttachment, attackPose, grip, support, x, y, z, lx, ly, lz, rx, ry, rz, dx, dy, dz,
+                        sizeR, sizeL, sleeveSize, ox, oy, oz, orx, ory, orz}) {
             if (id != MolangVariableIndex::Unknown) variables.setMolangVariable(id, MolangScriptArg(0.f));
         }
     }
@@ -341,7 +378,7 @@ struct Pass {
     bool applied{};
     bool authored{};
     clips::Hand matrices{};
-    clips::ItemBonePose gripPose{};
+    clips::ItemBonePose gripPose{}, offGripPose{};
     glm::mat4 supportArm{1};
     ItemInHandRenderer* renderer{};
     BaseActorRenderContext* context{};
@@ -373,6 +410,8 @@ struct Pass {
     models::Model const* offAttachmentModel{};
     bool offAttachmentDrawn{}, companion{};
     ArmVisibility* playerVisibility{};
+    ArmEffects::Pose effects{};
+    BaseActorRenderContext* effectContext{};
     std::shared_ptr<models::Library const> drawBank{};
     int useTicks{-1};
     float elapsedUse{-1.f};
@@ -395,23 +434,68 @@ struct Pass {
         glm::mat4 world;
         glm::vec3 hook,tip;
         std::optional<glm::vec3> anchor;
-        bool submitted{};
+        bool submitted{},native{};
+        Tessellator* own{};
     };
     Cast* cast{};
 };
 thread_local Pass* current{};
 
-// Restrict this observer to a live local rod draw. High priority runs
-// before Physics Pro's normal-priority hook on the same strip.
-LL_TYPE_INSTANCE_HOOK(RodLine,ll::memory::HookPriority::High,Tessellator,&Tessellator::end,mce::Mesh,
+// Let Physics Pro's normal-priority hook shape the strip before pinning
+// the hand end. No nested draw and no stored entity or renderer pointers.
+LL_TYPE_INSTANCE_HOOK(RodLine,ll::memory::HookPriority::Low,Tessellator,&Tessellator::end,mce::Mesh,
     ::Tessellator::UploadMode upload,std::string_view name,::SupplementaryFieldAutoGenerationMode extra) {
-    if (current && current->cast && !current->cast->submitted && current->cast->anchor &&
+    if (current && current->cast && !current->cast->submitted &&
         mMeshData->mMode==mce::PrimitiveMode::LineStrip &&
         name=="Untagged Tessellator Mesh" && mMeshData->mPositions->size()==17) {
         auto& cast=*current->cast;
-        cast.submitted=fishing::align(*mMeshData->mPositions,cast.hook,*cast.anchor);
+        if (cast.own==this && cast.anchor) {
+            cast.submitted=fishing::pin(*mMeshData->mPositions,*cast.anchor);
+        } else {
+            // A native item pass may submit the strip before the palm.
+            // Never add a second strip in that pass.
+            cast.native=true;
+            if (cast.anchor) cast.submitted=fishing::align(*mMeshData->mPositions,cast.hook,
+                *cast.anchor,GetModuleHandleW(L"fABsPhysicsPro.dll")!=nullptr);
+        }
     }
     return origin(upload,name,extra);
+}
+
+bool lineMaterial(ItemInHandRenderer& renderer) {
+    auto const& info=renderer.mMatFishingLine->mRenderMaterialInfoPtr.get();
+    return info && info->mPtr;
+}
+void restoreLine(ScreenContext& screen,ItemInHandRenderer& renderer,Pass::Cast& cast) {
+    if (!cast.anchor || cast.submitted || cast.native || !lineMaterial(renderer)) return;
+    auto& camera=screen.camera;
+    auto service=screen.tessellator.mBufferResourceService.lock();
+    if (!service || camera.viewMatrixStack->stack->empty() ||
+        camera.projectionMatrixStack->stack->empty() || camera.worldMatrixStack->stack->empty()) return;
+    bool simulated=GetModuleHandleW(L"fABsPhysicsPro.dll")!=nullptr;
+    auto points=fishing::missing(cast.submitted,cast.native,cast.anchor,cast.hook,simulated);
+    if (!points) return;
+    auto view=*camera.viewMatrixStack->top()._m;
+    if (!(std::abs(glm::determinant(view))>=1.e-8f)) return;
+    // The held item callback used the hand FOV. Draw camera-relative
+    // endpoints with the restored world projection, once per local pass.
+    auto world=camera.worldMatrixStack->push(false);
+    *camera.worldMatrixStack->getTop()._m=glm::inverse(view)*glm::mat4(glm::mat3(view));
+    auto projection=camera.projectionMatrixStack->push(false);
+    *camera.projectionMatrixStack->getTop()._m=cast.world;
+    Tessellator local(service);
+    local.begin({},mce::PrimitiveMode::LineStrip,17,false);
+    for (auto p:*points) {
+        local.color(0.f,0.f,0.f,1.f);
+        local.vertex(p.x,p.y,p.z);
+    }
+    cast.own=&local;
+    auto mesh=local.end(Tessellator::UploadMode::Buffered,"Untagged Tessellator Mesh",
+                        SupplementaryFieldAutoGenerationMode::None);
+    cast.own=nullptr;
+    mesh.renderMesh(screen,*renderer.mMatFishingLine,gsl::span<mce::ClientTexture const*>{},
+                    0,17,OffscreenCaptureDescription{},nullptr);
+    cast.submitted=true;
 }
 
 bool supportedInWater(LocalPlayer& player) {
@@ -430,6 +514,7 @@ bool supportedInWater(LocalPlayer& player) {
 
 #include "ThirdPerson.inl"
 #include "BowThird.inl"
+#include "ArmEffects.inl"
 #include "WorldMotion.inl"
 
 bool potionModel(std::string_view id,bool left) {
@@ -618,6 +703,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     auto secondary = other.isNull() ? Grip::Fist : gripFor(other.getTypeName());
     float emptyWeight{};
     Mobility::Pose world;
+    ArmEffects::Pose overlays{};
     bool lanternMain=customModel && !item.isNull() && third::lantern(item.getTypeName());
     bool lanternOff=!blockOff && !other.isNull() && third::lantern(other.getTypeName());
     auto lights=(lanternMain || lanternOff)?lanternMeshes.load():nullptr;
@@ -633,6 +719,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     bool blocking = actor->isBlocking();
     Swing swing;
     Inspection inspect;
+    clips::Clip const* inspectClip{};
     MotionInput input{};
     auto const& delta = actor->getPosDelta();
     input.vertical = delta.y;
@@ -674,6 +761,14 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             grip == Grip::General ? item.getTypeName() : "",
             secondary == Grip::General ? other.getTypeName() : "",
             ctx.mFrameAlpha, motion_detail::tuning(*cfg,false).rate,drawState);
+        if (inspect.actor && !inspect.offhand && !blockMain && (other.isNull() || !blockOff))
+            inspectClip=inspection::findClip(bankForEquip.get(),inspect.clipName());
+        if (inspect.actor && !inspect.playable(inspectClip && cfg->showArms && !item.isNull() &&
+                                                !binding && handItem(item.getTypeName()))) {
+            state.inspection.cancel();
+            inspect={};
+            inspectClip=nullptr;
+        }
         if (inspect.actor && offShield) secondary = Grip::General;
         // Use the actual active hand and duration, including controller and touch.
         // The renderer can show a previous hotbar selection for several frames.
@@ -1040,6 +1135,15 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         q.water.mainId=mainType;
         auto const offType=other.isNull()?std::string{}:other.getTypeName();
         q.water.offId=offType;
+        if (available && !blockMain && (view.owner==Owner::Standalone || view.owner==Owner::Build ||
+                                       view.owner==Owner::Idle)) {
+            using Phase=ArmEffects::Equip;
+            auto phase=change.name=="hand_in"?Phase::In:change.name=="hand_out"?Phase::Out:Phase::None;
+            bool hotOff=!secondaryStack.isNull() && ArmEffects::hot(secondaryStack.getTypeName());
+            auto otherPhase=change.offActive && !change.transfer ? (hotOff?Phase::In:Phase::Out) : Phase::None;
+            overlays=effects::states[slot].sample(key,tick,ctx.mFrameAlpha,
+                !actual.isNull() && ArmEffects::hot(actual.getTypeName()),hotOff,phase,otherPhase);
+        }
         q.ride.mainItem=RidePlayback::Input::occupiesGrip(mainType);
         q.ride.offItem=RidePlayback::Input::occupiesGrip(offType);
         q.dive=state.traversal.current.mode==Traversal::Dive;
@@ -1192,22 +1296,18 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     // stop immediately on a swing, slot change, item use or ownership change.
     clips::Hand inspectOff{glm::mat4{1},glm::mat4{1}};
     bool inspectDual{};
-    if (inspect.actor && inspect.actor == key.actor && !inspect.offhand &&
-        (other.isNull() || (!blockOff && cfg->showArms && pass.modelsEnabled)) &&
+    if (inspectClip && inspect.actor == key.actor && (other.isNull() || cfg->showArms) &&
         !busy && !frame.previousSwing && !frame.swing) {
-        auto bank = library.load();
         auto u = inspect.progress(frame, motion_detail::tuning(*cfg, false).rate);
-        if (bank && u < 1.f) {
-            auto clip = bank->clips.find(inspect.clipName());
-            if (clip != bank->clips.end() && clip->second.renderable) {
-                auto const time = u * clip->second.length;
-                if (pass.modelsEnabled) {
+        if (u < 1.f) {
+            auto const time = u * inspectClip->length;
+            if (inspection::direct(pass.modelsEnabled,pass.show,bool(pass.binding),pass.mount,item.getTypeName())) {
                     // Keep the same shoulder, item profile and projection as idle.
                     // The clip already includes the entire motion of both arms.
                     pass.inspectMesh = true;
                     pass.motion = {};
                     auto const entered=u*inspect.seconds();
-                    auto mainPose=inspection::enter(inspection::at(clip->second,time,false),entered,false);
+                    auto mainPose=inspection::enter(inspection::at(*inspectClip,time,false),entered,false);
                     travel = mainPose.arm;
                     pass.itemTravel = mainPose.item;
                     pass.brace = brace = 0.f;
@@ -1220,7 +1320,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
                     if (inspect.movesOffhand(time,occupied)) {
                         auto id = inspect.prop(time);
                         bool ore = id == "minecraft:diamond_ore";
-                        auto support=inspection::enter(inspection::at(clip->second,time,true,ore),entered,true);
+                        auto support=inspection::enter(inspection::at(*inspectClip,time,true,ore),entered,true);
                         if (occupied) support = inspection::settle(support,(1.f-u)*inspect.seconds());
                         inspectOff = support;
                         inspectDual = occupied;
@@ -1237,13 +1337,12 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
                             pass.propPose = inspection::propFrame(support.item,ore);
                         }
                     }
-                } else {
-                    auto raw = clips::rebase(bank->sample(clip->second, time, false), bank->rig.sides[0], false);
+                } else if (other.isNull()) {
+                    auto raw = clips::rebase(bankForEquip->sample(*inspectClip, time, false), bankForEquip->rig.sides[0], false);
                     pass.matrices = clips::frameInspection(raw);
                     pass.authored = true;
-                    if (pass.show) pass.gripPose = clips::mountedPose(pass.matrices,pass.sprite);
                     if (pass.show && inspect.usesSupport(time)) {
-                        auto off = clips::rebase(bank->sample(clip->second, time, true), bank->rig.sides[1], true);
+                        auto off = clips::rebase(bankForEquip->sample(*inspectClip, time, true), bankForEquip->rig.sides[1], true);
                         auto support = clips::frameSupport(raw, pass.matrices, off);
                         pass.supportArm = support.arm;
                         pass.sleeve = clips::supportBonePose(pass.matrices.arm, clips::alignSupport(support.arm));
@@ -1257,7 +1356,6 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
                         pass.brace = brace = 1.f;
                     } else pass.brace = brace = 0.f;
                 }
-            }
         }
     }
     pass.view = &*screen.camera.viewMatrixStack;
@@ -1510,6 +1608,12 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         pass.offTravel = adjustment * pass.offTravel * editor::itemDelta(tunedOff.item,true);
         offArm = adjustment * offArm;
     }
+    if (pass.show && pass.authored)
+        pass.gripPose=clips::mountedPose(pass.matrices,pass.sprite,clips::firstPersonFrame(),tuned.item[6]);
+    if (pass.useArmFrame && pass.show && !pass.binding && !pass.handoff && !pass.modelsEnabled &&
+        editor::nativeWeapon(item.getTypeName(),false) && tuned.item!=profiles::identity)
+        pass.gripPose=editor::nativeGrip(pass.travel,pass.itemTravel,false);
+    effects::prepare(pass,ctx,overlays,offArm,blockOff);
     if (pass.handoff) {
         auto rightFrame=wristMatrix(pass.motion);
         auto leftFrame=wristMatrix(pass.other,true);
@@ -1555,13 +1659,27 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         pass.sleeve=travelSleeve(wristMatrix(pass.motion)*pass.travel,wristMatrix(pass.other,true)*offArm);
         pass.brace=brace=1.f;
     }
+    // The native dagger stays on the player's leftItem bone. Request its
+    // sleeve in idle play without submitting a second weapon or overriding
+    // an action that already controls the support arm.
+    if (pass.useArmFrame && cfg->showArms && !blockOff && !other.isNull() && !busy && !inspect.actor &&
+        !pass.binding && !pass.offBank && !pass.handoff && !pass.hideOff && !pass.brace &&
+        !special.active && !use.active && !ready.active && !items::lookup(other.getTypeName()) &&
+        editor::nativeWeapon(other.getTypeName(),true)) {
+        auto mainWrist=wristMatrix(pass.motion)*pass.travel;
+        auto offWrist=wristMatrix(pass.other,true)*offArm;
+        pass.sleeve=travelSleeve(mainWrist,offWrist);
+        pass.sleeve.scale=glm::length(glm::vec3(offWrist[0]))/std::max(.0001f,glm::length(glm::vec3(mainWrist[0])));
+        pass.offGripPose=editor::nativeGrip(offArm,pass.offTravel,true);
+        pass.brace=brace=1.f;
+    }
     // The first-person controller can hide even an empty slot. Request
     // the skin and sleeve explicitly after held-item transforms are set.
     if (item.isNull() && !blockMain) pass.show = true;
     // The baked mesh and the skin already share the sampled wrist motion.
     // Keep Bedrock's additional attack rotation out of this draw alone.
     pass.ownsAttack = pass.useArmFrame && (change.mainActive || hit.active || mine.active || punch.active || special.active || use.active || consume.active);
-    ArmVisibility playerVisible(*actor->mMolangVariables, pass.show, brace, pass.sleeve, pass.gripPose, pass.ownsAttack);
+    ArmVisibility playerVisible(*actor->mMolangVariables, pass.show, brace, pass.sleeve, pass.gripPose, pass.ownsAttack, pass.offGripPose);
     struct Reset {
         ~Reset() { current = nullptr; }
     } reset;
@@ -1610,6 +1728,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         hands[pass.consumeLeft?HandSlot::Offhand:HandSlot::Mainhand].mItem->isNull(),
         pass.consumeLeft?pass.hideOff:pass.hideMain))
         renderItem(ctx,*actor,*pass.consumeVisual,false,ItemContextFlags::FirstPersonPass,false,!pass.consumeLeft);
+    if (pass.cast) restoreLine(screen,*this,*pass.cast);
 }
 
 bool drawSupportProp(BaseActorRenderContext& ctx,int tick,std::string_view id,bool main);
@@ -1644,7 +1763,7 @@ LL_TYPE_INSTANCE_HOOK(ArmModel, ll::memory::HookPriority::Normal, DataDrivenMode
         auto model = glm::mat3(frame);
         if (glm::determinant(model) > 1.e-7f) {
             for (int axis = 0; axis != 3; ++axis) model[axis] = glm::normalize(model[axis]);
-            itemPose = clips::mountedPose(current->matrices,current->sprite,model);
+            itemPose = clips::mountedPose(current->matrices,current->sprite,model,current->gripPose.scale);
             if (current->brace > 0) {
                 auto off = clips::alignSupport(current->supportArm, model, glm::vec3(frame[3]));
                 sleeve = clips::supportBonePose(current->matrices.arm, off, model, glm::vec3(frame[3]));
@@ -1652,7 +1771,8 @@ LL_TYPE_INSTANCE_HOOK(ArmModel, ll::memory::HookPriority::Normal, DataDrivenMode
         }
     }
     ArmVisibility visible(data.mVariables, separate && current->show, separate ? current->brace : 0.f,
-                          sleeve, itemPose, separate && current->ownsAttack);
+                          sleeve, itemPose, separate && current->ownsAttack,
+                          separate ? current->offGripPose : clips::ItemBonePose{});
     if (current->authored) {
         drawWithMatrix(current->stack, isItem ? current->matrices.item : current->matrices.arm,
                        current->applied, draw);
@@ -1669,7 +1789,7 @@ LL_TYPE_INSTANCE_HOOK(ArmModel, ll::memory::HookPriority::Normal, DataDrivenMode
         }
         return;
     }
-    auto motion = wristMatrix(current->motion) * current->travel;
+    auto motion = wristMatrix(current->motion) * (isItem ? current->itemTravel : current->travel);
     if (!isItem && current->useArmFrame && !current->stack.stack->empty()) {
         auto scope = current->stack.push(false);
         current->cameraFrame = current->view->stack->empty() ? cameraOrigin() :
@@ -1688,6 +1808,7 @@ LL_TYPE_INSTANCE_HOOK(ArmModel, ll::memory::HookPriority::Normal, DataDrivenMode
             if (separate) visible.replaceAttachment(off,id);
         }
         draw();
+        if (current->effectContext) effects::draw(*current,motion);
         if (current->transfer && current->transferBank) {
             auto const& bottle=*std::exchange(current->transfer,nullptr);
             auto const& left=current->transferBank->left;
@@ -1707,8 +1828,7 @@ LL_TYPE_INSTANCE_HOOK(ArmModel, ll::memory::HookPriority::Normal, DataDrivenMode
             auto id = prop->getTypeName();
             if (current->special.active && id=="minecraft:arrow" && !drawHandArrow(*current)) return;
             if (id == "minecraft:diamond" || id == "minecraft:flint") {
-                if ((current->companion || id=="minecraft:diamond") &&
-                    drawSupportProp(*current->context,current->tick,id,current->propMain)) return;
+                if (current->companion && drawSupportProp(*current->context,current->tick,id,current->propMain)) return;
                 // A native extruded sprite has its origin at the top left.
                 frame = glm::translate(glm::scale(frame,glm::vec3{-.6f,-.7f,.6f}),{-8,8,0});
             }
@@ -1788,6 +1908,8 @@ LL_TYPE_INSTANCE_HOOK(HeldItem, ll::memory::HookPriority::Normal, ItemInHandRend
         if (item.isNull()) return;
     }
     auto draw = [&] {
+        if (current->cast && main && !item.isNull() && item.getTypeName()==fishing::rod)
+            current->cast->native=true;
         origin(ctx, actor, item, json, flags, asIs, main);
         if (ordinary && !json && !asIs && !replacement && !switching && !current->handoff &&
             !current->binding && !current->authored && !item.isNull())
@@ -1847,7 +1969,9 @@ LL_TYPE_INSTANCE_HOOK(HeldItem, ll::memory::HookPriority::Normal, ItemInHandRend
                             Traversal::gripFrame(false),glm::vec3{.04f,.14f,-.11f}*16.f);
                         frame = motion * hand;
                         auto tint=potion ? models::potionRgb(state.aux) : 0xffffffu;
-                        if (models::draw(ctx,it->second,current->tick,tint)) {
+                        bool castModel=id==fishing::rod && state.cast;
+                        if ((!castModel || (current->cast && it->first==fishing::castModel && lineMaterial(*this))) &&
+                            models::draw(ctx,it->second,current->tick,tint)) {
                             if (current->cast && state.cast && it->first==fishing::castModel &&
                                 !ctx.mScreenContext.camera.projectionMatrixStack->stack->empty()) {
                                 auto& cast=*current->cast;
@@ -1951,6 +2075,7 @@ public:
         }
         loadThird(mod);
         loadLanterns(mod);
+        effects::load(mod);
         if (auto banks=thirdMeshes.load(); !worldBow && banks &&
             (third::bow::complete(*banks,false) || third::bow::complete(*banks,true))) {
             worldBow=WorldBow::hook()>=0;
@@ -1983,6 +2108,7 @@ public:
         meshes.store(nullptr);
         thirdMeshes.store(nullptr);
         lanternMeshes.store(nullptr);
+        effects::art.store(nullptr);
         shortcuts.frame({},0,0,false);
         if (keyboard && ll::event::EventBus::getInstance().removeListener(keyboard)) keyboard.reset();
         if (first && FirstPerson::unhook()) first = false;
@@ -1994,6 +2120,7 @@ public:
         std::lock_guard lock(swingMutex);
         slots = {};
         reactions = {};
+        effects::states = {};
         for (auto& prop : props) prop.clear();
         bool editorStopped = editor::stop();
         return settings::stop() && usesStopped && editorStopped && !keyboard && !first && !held && !arm && !swing && !environment && !worldBow && !rodLine;

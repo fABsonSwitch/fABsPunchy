@@ -65,6 +65,7 @@ inline glm::mat3 boneBasis(glm::vec3 degrees) {
 }
 struct ItemBonePose {
     glm::vec3 turn{}, shift{};
+    float scale{1.f};
 };
 
 // The actor variables are read before the model draw. This is the unanimated
@@ -154,11 +155,13 @@ inline glm::vec3 itemBoneRotation(Hand const& pose) {
 
 // The empty-hand animation offsets the sprite socket in front of the
 // wrist. Keep the hilt centred on the palm when the socket rotates.
-inline ItemBonePose mountedPose(Hand const& pose, bool tool, glm::mat3 player = firstPersonFrame()) {
+inline ItemBonePose mountedPose(Hand const& pose, bool tool, glm::mat3 player = firstPersonFrame(),
+                                float itemScale = 1.f) {
     auto result = itemBonePose(pose, player);
+    result.scale = itemScale;
     if (tool) {
         constexpr glm::vec3 palmFromSocket{-.35f,-1.75f,1.45f};
-        result.shift += palmFromSocket - boneBasis(result.turn) * palmFromSocket;
+        result.shift += palmFromSocket - boneBasis(result.turn) * palmFromSocket * itemScale;
     }
     return result;
 }

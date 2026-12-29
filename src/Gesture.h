@@ -36,6 +36,11 @@ struct Inspection {
                (style == InspectStyle::General && time >= 3.7917f && time < 9.0417f) ||
                (style == InspectStyle::Pickaxe && time >= .7083f && time < 12.f);
     }
+    // Sword inspections also have procedural poses. Other inspections need
+    // their main-hand clip or the hands would stay idle until the timer ends.
+    constexpr bool playable(bool clipAvailable) const {
+        return swordInspection(style) || (style!=InspectStyle::None && !offhand && clipAvailable);
+    }
     // With an item in the offhand its arm follows every dual-handed clip.
     // Horn and classic sword clips leave that hand at rest.
     constexpr bool movesOffhand(float time, bool occupied) const {

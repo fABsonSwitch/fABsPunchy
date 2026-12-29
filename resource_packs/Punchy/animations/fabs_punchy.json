@@ -17,7 +17,7 @@
           ]
         },
         "rightitem": {
-          "scale": "(v.fabs_punchy_attachment ?? 0) ? 0.0 : 1.0",
+          "scale": "(v.fabs_punchy_attachment ?? 0) ? 0.0 : (1.0 + (v.fabs_punchy_item_size ?? 0))",
           "rotation": [
             "(v.fabs_punchy_roll_x ?? 0)",
             "(v.fabs_punchy_roll_y ?? 0)",
@@ -30,9 +30,20 @@
           ]
         },
         "leftitem": {
-          "scale": "(v.fabs_punchy_off_attachment ?? 0) ? 0.0 : 1.0"
+          "scale": "(v.fabs_punchy_off_attachment ?? 0) ? 0.0 : (1.0 + (v.fabs_punchy_off_size ?? 0))",
+          "position": [
+            "(v.fabs_punchy_off_x ?? 0)",
+            "(v.fabs_punchy_off_y ?? 0)",
+            "(v.fabs_punchy_off_z ?? 0)"
+          ],
+          "rotation": [
+            "(v.fabs_punchy_off_rx ?? 0)",
+            "(v.fabs_punchy_off_ry ?? 0)",
+            "(v.fabs_punchy_off_rz ?? 0)"
+          ]
         },
         "leftarm": {
+          "scale": "1.0 + (v.fabs_punchy_left_size ?? 0)",
           "position": [
             "(v.fabs_punchy_left_x ?? 0)",
             "(v.fabs_punchy_left_y ?? 0)",

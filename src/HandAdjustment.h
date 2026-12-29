@@ -17,6 +17,27 @@ inline glm::mat4 itemDelta(profiles::Values const& values,bool left) {
     return delta(values,Change::palm(left));
 }
 
+constexpr bool nativeWeapon(std::string_view id, bool left) {
+    return id.starts_with("epicfight:") && handItem(id) && (!left || id.ends_with("_dagger"));
+}
+
+// A native attachment can be batched into the player, with no independent
+// item draw. Express only the movement relative to its parent arm. The
+// empty-hand animation shifts rightItem by (.35, .75, -2.45) model pixels.
+inline clips::ItemBonePose nativeGrip(glm::mat4 const& arm,glm::mat4 const& item,bool left) {
+    if (arm==item) return {};
+    auto const& bind=armFrame(left);
+    auto parent=arm*bind;
+    if (!(std::abs(glm::determinant(glm::mat3(parent)))>1.e-9f)) return {};
+    auto local=glm::inverse(parent)*item*bind;
+    auto scale=glm::length(glm::vec3(local[0]));
+    if (!(scale>1.e-6f) || !std::isfinite(scale)) return {};
+    auto pivot=left?glm::vec3{1,7,1}:glm::vec3{-.65f,6.25f,-1.45f};
+    auto shift=glm::vec3(local*glm::vec4(pivot,1))-pivot;
+    auto turn=clips::boneAngles(glm::mat3(local)/scale);
+    return {turn*glm::vec3{-1,1,-1},shift*glm::vec3{1,-1,1},scale};
+}
+
 inline profiles::Pose duringPass(profiles::Snapshot const& data,profiles::Pose held,
                                  bool left,Change::PassProfile const& profile) {
     auto empty=data.resolve("minecraft:air",left,"Empty hand");

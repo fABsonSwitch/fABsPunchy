@@ -55,7 +55,9 @@ void requestTextures(BaseActorRenderContext& ctx, Model const& model) {
     }
 }
 
-bool draw(BaseActorRenderContext& ctx, Model const& model, int tick, uint32_t tint, Actor* holder, bool enchanted) {
+static bool drawLayers(BaseActorRenderContext& ctx, Model const& model, int tick, uint32_t tint,
+                       Actor* holder, bool enchanted, float opacity) {
+    bool overlay=opacity>=0;
     auto& screen=ctx.mScreenContext;
     auto group=ctx.mClientInstance.getTextureGroup();
     auto service=screen.tessellator.mBufferResourceService.lock();
@@ -73,7 +75,8 @@ bool draw(BaseActorRenderContext& ctx, Model const& model, int tick, uint32_t ti
     for (auto const& batch:model) {
         // Inverted cuboids form silhouettes. Drawing both sides fills the
         // interior with the outline colour and hides the original texture.
-        auto name=(batch.flags & Batch::PotionTint) ? "item_in_hand_entity_alphatest_one_sided_color" :
+        auto name=overlay ? "entity_alphablend" :
+                  (batch.flags & Batch::PotionTint) ? "item_in_hand_entity_alphatest_one_sided_color" :
                   (batch.flags & Batch::Blend) ? "entity_alphablend_nocolor" : "entity_alphatest_one_sided";
         auto& material=materials.emplace_back(mce::RenderMaterialGroup::switchable(),HashedString(name));
         auto const& info=material.mRenderMaterialInfoPtr.get();
@@ -115,7 +118,8 @@ bool draw(BaseActorRenderContext& ctx, Model const& model, int tick, uint32_t ti
                     auto const& v = q[k];
                     local.mNextUV[0]->emplace(uv.u(v.u),uv.v(v.v));
                     local.mNextNormal->emplace(normal,0.f);
-                    if (model[i].flags & Batch::PotionTint)
+                    if (overlay) local.color(1.f,1.f,1.f,opacity);
+                    else if (model[i].flags & Batch::PotionTint)
                         local.color(((tint>>16)&255)/255.f,((tint>>8)&255)/255.f,(tint&255)/255.f,1.f);
                     local.vertex(v.x,v.y,v.z);
                 }
@@ -170,5 +174,15 @@ bool draw(BaseActorRenderContext& ctx, Model const& model, int tick, uint32_t ti
         }
     }
     return true;
+}
+
+bool draw(BaseActorRenderContext& ctx, Model const& model, int tick, uint32_t tint, Actor* holder, bool enchanted) {
+    return drawLayers(ctx,model,tick,tint,holder,enchanted,-1.f);
+}
+
+bool drawOverlay(BaseActorRenderContext& ctx, Model const& model, int tick, float alpha) {
+    if (!(alpha>.001f && alpha<=1.f) || model.size()!=1 || model.front().flags>Batch::Blend) return false;
+    bool blend=alpha<1.f || (model.front().flags & Batch::Blend);
+    return drawLayers(ctx,model,tick,0xffffff,nullptr,false,blend ? alpha : -1.f);
 }
 } // namespace punchy::models

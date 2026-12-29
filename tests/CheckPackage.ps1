@@ -5,7 +5,8 @@ param(
     [string]$InstalledMod,
     [string]$LocalClips,
     [string]$LocalModels,
-    [string]$LocalLanterns
+    [string]$LocalLanterns,
+    [string]$LocalEffects
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -41,8 +42,9 @@ if ($LocalModels) {
 if ($LocalLanterns) {
     $files += @("config/lanterns.bin","config/lanterns_third_left.bin","config/lanterns_third_right.bin","config/lanterns_offhand.bin")
 }
+if ($LocalEffects) { $files += "config/arm_effects.bin" }
 $textures = @{}
-foreach ($folder in @($LocalModels,$LocalLanterns)) {
+foreach ($folder in @($LocalModels,$LocalLanterns,$LocalEffects)) {
     if (!$folder) { continue }
     $images = @(Get-ChildItem -LiteralPath "$folder/$pack/textures/punchy/items" -File -Filter '*.png')
     if (!$images.Count) { throw "No textures in $folder" }
@@ -79,6 +81,9 @@ try {
         }
         if ($LocalLanterns -and $file.StartsWith('config/lanterns')) {
             $source = Join-Path $LocalLanterns $file
+        }
+        if ($LocalEffects -and $file -ceq 'config/arm_effects.bin') {
+            $source = Join-Path $LocalEffects $file
         }
         if ($textures.ContainsKey($file)) { $source = $textures[$file] }
         $stream = $archiveFile.GetEntry("$mod/$file").Open()

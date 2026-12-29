@@ -80,9 +80,9 @@ int main(int argc,char** argv) {
             float u=i/16.f;
             assert(near(at(i),glm::mix(to,hook,u)-root+V{0,sag*u*(1-u),0}));
         }
-        // Physics Pro's normal-priority strip test after the higher
-        // priority hand correction. Add a lateral cloth offset and ensure
-        // the hand and hook ends still agree after the second operation.
+        // Physics Pro sees the untouched native strip first. Its matching
+        // test would reject the edited tip at distances over 1.8 blocks.
+        points=original;
         auto delta=points.front()-points.back();
         bool flip=squared(hook+delta)<squared(hook-delta);
         auto measured=flip?-delta:delta;
@@ -96,7 +96,14 @@ int main(int argc,char** argv) {
             float u=i/16.f;
             points[flip?i:16-i]=hand+measured*u+V{.15f,-.34f,.08f}*u*(1-u);
         }
-        assert(near(at(0),to-root) && at(16)==original[reverse?0:16]);
+        V farTip=to+V{0,0,2};
+        assert(squared(farTip)>3.24f);
+        assert(align(points,hook,farTip,true));
+        assert(near(at(0),farTip-root) && at(16)==original[reverse?0:16]);
+        for(int i=1;i<16;++i) {
+            float u=i/16.f;
+            assert(near(at(i),glm::mix(farTip,hook,u)-root+V{.15f,-.34f,.08f}*u*(1-u)));
+        }
         ++curves;
     }
     std::cout<<"PASS "<<curves<<" orientation, origin, span, sag and rope chaining checks, bobber unchanged\n";
@@ -109,5 +116,42 @@ int main(int argc,char** argv) {
     assert(!align(points,{0,0,16},{0,NAN,0}) && points==before);
     points[8].x=.25f;before=points;
     assert(!align(points,{0,0,16},{.5f,1,0}) && points==before);
+    points[8].x=35;before=points;
+    assert(!align(points,{0,0,16},{.5f,1,0},true) && points==before);
     std::cout<<"PASS unmatched strips, invalid endpoints, foreign geometry and distances\n";
+    V hand{-.7f,.6f,2.25f},bobber{4,-1,10};
+    assert(!missing(true,false,hand,bobber,false));
+    assert(!missing(false,true,hand,bobber,false));
+    assert(!missing(false,false,{},bobber,false));
+    assert(!missing(false,false,hand,hand,false));
+    assert(!missing(false,false,hand,V{NAN,1,1},false));
+    assert(!missing(false,false,V{INFINITY,0,0},bobber,true));
+    assert(!missing(false,false,hand,V{0,0,129},true));
+    int restored{};
+    for(bool simulated:{false,true}) for(float distance:{.2f,1.2f,2.3f,8.f}) {
+        V target=glm::normalize(hand)*distance;
+        for(V end:{V{0,-.3f,.13f},V{0,0,3},V{40,-25,1},V{-3,8,9},bobber}) {
+            auto generated=missing(false,false,target,end,simulated);
+            assert(generated && generated->back()==end);
+            auto& strip=*generated;
+            auto start=strip.front();
+            if(simulated) assert(glm::length(start)<1.0001f);
+            else assert(near(start,target));
+            for(int i=1;i<16;++i) {
+                float u=i/16.f;
+                auto residual=strip[i]-glm::mix(start,end,u);
+                assert(near(residual,{0,-.5f*std::abs(end.y-start.y)*u*(1.f-u),0}));
+                if(simulated) strip[i]+=V{.24f,-.45f,.37f}*u*(1.f-u);
+            }
+            auto incoming=strip;
+            assert(pin(strip,target));
+            assert(near(strip.front(),target) && strip.back()==end);
+            for(int i=1;i<16;++i) {
+                float u=i/16.f;
+                assert(near(strip[i]-glm::mix(target,end,u),incoming[i]-glm::mix(start,end,u)));
+            }
+            ++restored;
+        }
+    }
+    std::cout<<"PASS "<<restored<<" missing-line restorations, native draw veto, exact bobber and rope offsets\n";
 }

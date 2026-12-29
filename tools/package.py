@@ -25,7 +25,53 @@ def add_textures(files, folder):
             raise ValueError("Conflicting item textures")
 
 
-def package(root, local_clips=None, local_models=None, local_lanterns=None):
+def add_effects(files, folder):
+    # This bank is private and optional. Copy exactly its referenced
+    # textures, even if the export directory also holds other meshes.
+    name = "config/arm_effects.bin"
+    data = (folder / name).read_bytes()
+    if not 8 < len(data) <= 8*1024*1024 or unpack_from("<4sI", data) != (b"PHM3", 48):
+        raise ValueError("Invalid arm effects cache")
+    kinds = ("burn", "legacy", "freeze1", "freeze2", "freeze3", "mud1", "mud2", "mud3",
+             "sweat1", "sweat2", "sweat3", "sweat4")
+    expected = {side+kind for side in ("wr", "wl", "sr", "sl") for kind in kinds}
+    pos = 8
+    def take(n):
+        nonlocal pos
+        if pos+n > len(data):
+            raise ValueError("Truncated arm effects cache")
+        pos += n
+        return data[pos-n:pos]
+    def string():
+        return take(unpack_from("<H", take(2))[0]).decode("ascii")
+    images = set()
+    for _ in range(48):
+        key = string()
+        if key not in expected or take(2) != b"\1\0":
+            raise ValueError("Invalid arm effect key")
+        expected.remove(key)
+        digest = string()
+        if not re.fullmatch("[0-9a-f]{24}", digest):
+            raise ValueError("Invalid arm texture identifier")
+        images.add(digest)
+        frames, flags, count = unpack_from("<HBI", take(7))
+        if frames or flags > 1 or not 0 < count <= 1536 or count % 6:
+            raise ValueError("Invalid arm effect mesh")
+        take(80*count)
+    if pos != len(data):
+        raise ValueError("Unexpected arm effects data")
+    for digest in sorted(images):
+        path = f"resource_packs/Punchy/textures/punchy/items/{digest}.png"
+        image = (folder / path).read_bytes()
+        if sha256(image).hexdigest()[:24] != digest or not image.startswith(b"\x89PNG"):
+            raise ValueError("Invalid arm effect texture")
+        if files.setdefault(path, image) != image:
+            raise ValueError("Conflicting arm effect texture")
+    files[name] = data
+
+
+
+def package(root, local_clips=None, local_models=None, local_lanterns=None, local_effects=None):
     source = root / "bin" / NAME
     dll = NAME + ".dll"
     files = {name: (source / name).read_bytes() for name in ("manifest.json", dll)}
@@ -93,6 +139,8 @@ def package(root, local_clips=None, local_models=None, local_lanterns=None):
                 raise ValueError(f"Invalid lantern data in {name}")
             files[name] = data
         add_textures(files, folder)
+    if local_effects is not None:
+        add_effects(files, Path(local_effects))
     archive = BytesIO()
     with ZipFile(archive, "w", compression=ZIP_DEFLATED) as out:
         for name, data in files.items():
@@ -106,6 +154,8 @@ def package(root, local_clips=None, local_models=None, local_lanterns=None):
         target = root / "build" / "local-models" / target.name
     elif local_lanterns is not None:
         target = root / "build" / "local-lanterns" / target.name
+    elif local_effects is not None:
+        target = root / "build" / "local-effects" / target.name
     elif local_clips is not None:
         target = root / "build" / "local" / target.name
     target.parent.mkdir(exist_ok=True, parents=True)
@@ -120,5 +170,6 @@ if __name__ == "__main__":
     parser.add_argument("--local-clips", type=Path, help="Include a local first-person export in build/local only")
     parser.add_argument("--local-models", type=Path, help="Include privately converted held items in build/local-models only")
     parser.add_argument("--local-lanterns", type=Path, help="Include a private lantern export independently of 3D Items")
+    parser.add_argument("--local-effects", type=Path, help="Include a private first-person arm overlay export")
     args = parser.parse_args()
-    print(package(ROOT, args.local_clips, args.local_models, args.local_lanterns))
+    print(package(ROOT, args.local_clips, args.local_models, args.local_lanterns, args.local_effects))

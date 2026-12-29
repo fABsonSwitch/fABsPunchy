@@ -11,11 +11,14 @@ LL_TYPE_INSTANCE_HOOK(ObserveEnvironment, ll::memory::HookPriority::Normal, Loca
     if (!cfg->enableMod || !cfg->showArms || !hasRuntimeID() || !isAlive() || isSpectator()) {
         std::lock_guard lock(swingMutex);
         reactions[slot]={};
+        effects::states[slot]={};
         return;
     }
     auto const& item=getCarriedItem();
     auto const& off=getOffhandSlot();
     auto key=selection(*this,item);
+    auto bank=effects::art.load();
+    auto condition=bank ? effects::observe(*this,item,off) : ArmEffects::Input{};
     ReactionPlayback::Input q;
     q.sleeping=isSleeping();
     q.onFire=isOnFire();
@@ -24,6 +27,7 @@ LL_TYPE_INSTANCE_HOOK(ObserveEnvironment, ll::memory::HookPriority::Normal, Loca
     std::lock_guard lock(swingMutex);
     q.equip=slots[slot].equip.playing();
     reactions[slot].tick(key,mTickCount,q);
+    if (bank) effects::states[slot].tick(key,mTickCount,condition);
 }
 
 bool waterCell(BlockSource& world,::BlockPos const& pos) {

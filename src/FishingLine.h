@@ -3,6 +3,7 @@
 #include "HeldModels.h"
 #include <glm/gtc/matrix_transform.hpp>
 #include <atomic>
+#include <array>
 #include <optional>
 
 namespace punchy::fishing {
@@ -80,11 +81,38 @@ inline std::optional<glm::vec3> project(glm::vec3 point,glm::mat4 const& model,g
     return p;
 }
 
+// Bedrock's item renderer normally submits this strip with the sprite.
+// Only replace a missing line after a successful custom rod draw.
+using Line=std::array<glm::vec3,17>;
+inline std::optional<Line> missing(bool submitted,bool native,std::optional<glm::vec3> tipPoint,
+                                   glm::vec3 hook,bool simulated) {
+    if (submitted || native || !tipPoint || !finite(*tipPoint) || !finite(hook) ||
+        squared(hook)>128.f*128.f || squared(hook-*tipPoint)<1.e-8f) return {};
+    glm::vec3 hand=*tipPoint;
+    // The physics renderer recognises the local player by the distance
+    // from the eye to the hand. A long rod can extend past its 1.8 m gate.
+    // Offer it a near hand, then repin its displaced strip to the true tip.
+    if (simulated && squared(hand)>1.f) hand=glm::normalize(hand);
+    float bend=.5f*std::abs(hook.y-hand.y);
+    Line points{};
+    for(int i=0;i<=16;++i) {
+        float u=float(i)/16.f;
+        points[i]=glm::mix(hand,hook,u)-glm::vec3{0,bend*u*(1.f-u),0};
+    }
+    return points;
+}
+inline bool pin(std::span<glm::vec3> points,glm::vec3 hand) {
+    if (points.size()!=17 || !finite(hand)) return false;
+    auto shift=hand-points.front();
+    if (!finite(shift)) return false;
+    for (int i=0;i<16;++i) points[i]+=shift*(1.f-float(i)/16.f);
+    return true;
+}
+
 // The native cast is a 16-segment world-axis strip. Its origin may be
 // relative to either endpoint, so match the span in both directions.
-// Keep the bobber still. Linear correction retains the original sag and
-// lets Physics Pro apply its own wind and collision offsets afterwards.
-inline bool align(std::span<glm::vec3> points,glm::vec3 hook,glm::vec3 hand) {
+// Keep the bobber and any simulated displacements from the chord intact.
+inline bool align(std::span<glm::vec3> points,glm::vec3 hook,glm::vec3 hand,bool simulated=false) {
     if (points.size()!=17 || !finite(hook) || !finite(hand) ||
         squared(hook)<=1.f || squared(hook)>128.f*128.f) return false;
     auto delta=points.front()-points.back();
@@ -93,7 +121,10 @@ inline bool align(std::span<glm::vec3> points,glm::vec3 hook,glm::vec3 hand) {
     if (!(squared(hook-span)<3.24f)) return false;
     for (int i=1;i<16;++i) {
         auto residual=points[i]-points.back()-delta*(1.f-float(i)/16.f);
-        if (!(residual.x*residual.x+residual.z*residual.z<.0001f && std::abs(residual.y)<32.f)) return false;
+        // Physics Pro's rope can already have lateral wind and collision
+        // displacement. Its setting limits line length to 30 blocks.
+        if (!(residual.x*residual.x+residual.z*residual.z<(simulated?32.f*32.f:.0001f) &&
+              std::abs(residual.y)<32.f)) return false;
     }
     auto shift=hand-(hook-span);
     if (!finite(shift)) return false;

@@ -81,6 +81,7 @@ inline Library read(std::filesystem::path const& source) {
     return out;
 }
 bool requestTextures(BaseActorRenderContext& ctx, Library const& library);
+bool drawOverlay(BaseActorRenderContext& ctx, Model const& model, int tick, float alpha);
 void requestTextures(BaseActorRenderContext& ctx, Model const& model);
 bool draw(BaseActorRenderContext& ctx, Model const& model, int tick, uint32_t tint=0x385dc6,
           Actor* holder=nullptr, bool enchanted=false);

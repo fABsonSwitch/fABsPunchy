@@ -2,6 +2,20 @@
 #include "Traversal.h"
 
 namespace punchy::inspection {
+inline clips::Clip const* findClip(clips::Bank const* bank,std::string_view name) {
+    if (!bank || name.empty()) return nullptr;
+    auto it=bank->clips.find(name);
+    if (it==bank->clips.end() || !it->second.renderable || !(it->second.length>0)) return nullptr;
+    auto const& arm=it->second.tracks[clips::RightArm];
+    return arm.position.empty() && arm.rotation.empty() ? nullptr : &it->second;
+}
+
+// Native items and baked models share the same shoulder and wrist. Leave
+// custom renderer callbacks and unattached items on their existing path.
+constexpr bool direct(bool model,bool show,bool bound,Mount mount,std::string_view id) {
+    return model || (show && !bound && mount!=Mount::Native && id.starts_with("minecraft:"));
+}
+
 // 3.2d's directV2 adds the channels to the shoulder rest transform before
 // rotation. Its legacy path rotates a delta in the already bound axes.
 inline glm::mat4 shoulder(glm::vec3 p, glm::vec3 r, bool left) {
