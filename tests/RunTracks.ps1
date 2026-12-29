@@ -13,7 +13,7 @@ try {
     & cl.exe @common /c src/ClipBank.cpp src/HandProfiles.cpp
     if ($LASTEXITCODE) { throw 'Could not compile the shared test sources' }
     foreach ($name in 'SpearMeshTests','RangedAttachmentTests','SteadyGripTests','HandProfilesTests','BarePunchTests','MiningTests','StrikeSelectionTests','StrikePlaybackTests','SpecialPlaybackTests',
-                      'ChangeTests','PassProfileTests','NativeTransferTests','OffhandInspectionTests','OffhandClipTests','RangedLoadTests','UseHookTests','UsePlaybackTests','ConsumeDisplayTests','ConsumePlaybackTests',
+                      'ChangeTests','PassProfileTests','NativeTransferTests','OffhandInspectionTests','OffhandClipTests','OffhandSpriteTests','RangedLoadTests','UseHookTests','UsePlaybackTests','ConsumeDisplayTests','ConsumePlaybackTests',
                       'RidePlaybackTests','WaterPlaybackTests','MobilityTests','CrawlTests','SwordInspectionTests','ClipBankTests') {
         & cl.exe @common "/Fe:$out/$name.exe" "tests/$name.cpp" "$out/ClipBank.obj" "$out/HandProfiles.obj"
         if ($LASTEXITCODE) { throw "Could not compile $name" }

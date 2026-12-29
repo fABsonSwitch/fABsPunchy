@@ -1,0 +1,22 @@
+format = 4
+id = "github.com/fABsonSwitch/fABsPunchy"
+version = "0.1.0-dev.75"
+
+[info]
+name = "fABs’ Punchy!"
+description = "Animated hands, item inspections and adjustable grips in first person. Includes optional 3D item models and Epic Fight integration."
+tags = ["gameplay"]
+logo = "https://raw.githubusercontent.com/fABsonSwitch/fABsPunchy/v{{version}}/icon.png"
+
+[[variants.""]]
+side = "client"
+platform = "win-x64"
+preserve = ["mods/fABsPunchy/config/punchy_config.json", "mods/fABsPunchy/config/hand_profiles.json"]
+
+[variants."".deps]
+"github.com/LiteLDev/LeviLamina" = "26.60.14"
+
+[[variants."".assets]]
+type = "zip"
+urls = ["https://{{id}}/releases/download/v{{version}}/fABsPunchy-{{version}}-client.zip"]
+place = [{ src = "fABsPunchy/", dest = "mods/fABsPunchy/" }]

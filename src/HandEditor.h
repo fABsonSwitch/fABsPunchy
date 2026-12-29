@@ -48,7 +48,7 @@ struct Panel {
     bool off{},close{},error{},pressed{};
     int first{},drag{-1},selected{},rows{};
     size_t tag{};
-    float x{},y{},scale{1},pixel{1},width{},releaseX{-1.f};
+    float x{},y{},scale{1},pixel{1},width{},originX{},releaseX{-1.f};
     std::string_view key() const {
         auto const& h=held[off];
         if(scope==Scope::Tag) return h.tags.empty()?std::string_view{}:h.tags[tag%h.tags.size()];
@@ -67,7 +67,7 @@ struct Panel {
     void slide() {
         if(drag<0 || width<=22)return;
         auto r=profiles::range(target,drag);
-        set(drag,std::lerp(r.min,r.max,std::clamp((x-11)/(width-22),0.f,1.f)));
+        set(drag,std::lerp(r.min,r.max,std::clamp((x-originX-11)/(width-22),0.f,1.f)));
     }
     void adjust(int step) {
         if(!profiles::editable(target,scope,selected))return;
@@ -77,14 +77,19 @@ struct Panel {
     void draw(UIRenderContext& ui,float w,float h,bool click,bool right) {
         static constexpr char const* labels[]{"Offset X","Offset Y","Offset Z","Rotation X","Rotation Y","Rotation Z","Scale","Pivot X","Pivot Y","Pivot Z"};
         mce::Color border(.055f,.055f,.06f,1.f),bg(.245f,.245f,.255f,1.f),light(.84f,.84f,.86f,1.f),white(1.f,1.f,1.f,1.f),gold(1.f,.73f,.08f,1.f);
+        // Leave the hand being edited visible. Pointer events are in screen
+        // coordinates, including drag releases between UI frames.
         width=std::min(236.f,w*.48f);
+        originX=off ? w-width-4 : 0;
         auto a=width;
-        auto hover=[&](float l,float t,float b,float d){return x>=l && x<l+b && y>=t && y<t+d;};
+        auto hover=[&](float l,float t,float b,float d){return x>=originX+l && x<originX+l+b && y>=t && y<t+d;};
         auto box=[&](float l,float t,float b,float d,mce::Color c){
+            l+=originX;
             RectangleArea area{l*scale,(l+b)*scale,t*scale,(t+d)*scale};
             ui.fillRectangle(area,c,1.f);
         };
         auto text=[&](float l,float t,float b,std::string s,mce::Color c,bool center=false){
+            l+=originX;
             auto align=center?::ui::TextAlignment::Center : ::ui::TextAlignment::Left;
             ui.drawDebugText(RectangleArea{l*scale,(l+b)*scale,t*scale,(t+11)*scale},std::move(s),c,1.f,align,
               TextMeasureData{scale,0.f,false,false,false,align},CaretMeasureData{-1,false});

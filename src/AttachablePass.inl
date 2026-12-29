@@ -82,6 +82,12 @@ bool drawHandArrow(Pass const& pass) {
         pass.special.action==SpecialPlayback::Action::Bow;
 }
 
+void maskOffhand(Pass& pass) {
+    if (!pass.renderer || !pass.offAttachmentDrawn || pass.handoff || !(pass.offBank || pass.flatOff)) return;
+    auto& cached=*(*pass.renderer->mHandAnimationState)[HandSlot::Offhand].mItem;
+    pass.offCache.mask(cached,pass.offAttachment,pass.player->getOffhandSlot());
+}
+
 bool drawAttachment(Pass& pass,bool left) {
     if (left ? pass.offAttachmentNative : pass.rangedNative) return false;
     auto item=left ? pass.offAttachment : pass.attachment;
@@ -92,23 +98,39 @@ bool drawAttachment(Pass& pass,bool left) {
     if (drawn || (left ? pass.hideOff : pass.hideMain || (pass.special.hideItem && !pass.special.left)))
         return true;
     auto camera=armToWorld(*pass.view->getTop()._m);
+    if (left && pass.offBank) {
+        // Offhand profiles already include the item transform. Resolve the
+        // same active variant, tint and use stage as a standalone item pass.
+        auto id=item->getTypeName();
+        if (id=="minecraft:lodestone_compass") id="minecraft:compass";
+        auto const& bank=pass.offBank->left;
+        auto entry=bank.find(id);
+        if (entry==bank.end() || &entry->second!=model) return false;
+        drawn=drawDisplay(*pass.context,*pass.player,*item,bank,entry,id,false,pass.offUseTicks,
+                          camera*pass.offModel,pass.offCompleted);
+        if (!drawn) pass.offAttachmentNative=true;
+        else maskOffhand(pass);
+        return drawn;
+    }
     auto motion=left ? wristMatrix(pass.other,true)*pass.offTravel : wristMatrix(pass.motion)*pass.itemTravel;
     auto local=inspection::socket(left);
-    if (item->getTypeName()=="minecraft:shield")
+    auto const id=item->getTypeName();
+    if (id=="minecraft:shield")
         local=attachable::shield(left,pass.companion,SpecialRoute::guardWeight(pass.special,left));
-    else if (item->getTypeName()=="minecraft:trident")
+    else if (id=="minecraft:trident")
         local=attachable::first(attachable::Kind::Trident,false,pass.special.action==SpecialPlayback::Action::Aim);
     auto scope=pass.stack.push(false);
-    // offModel already includes the tuned wrist, pendulum and item profile.
-    *pass.stack.getTop()._m=left && pass.offBank && third::lantern(item->getTypeName())
-        ? camera*pass.offModel : camera*motion*local;
-    bool enchanted=(attachable::ranged(item->getTypeName()) ||
-                    attachable::handheld(item->getTypeName()) ||
-                    editor::nativeWeapon(item->getTypeName(),left)) && item->isEnchanted();
+    *pass.stack.getTop()._m=camera*motion*local;
+    // Replacing the native surface also replaces its enchantment pass.
+    // Decorated shields and Riptide stay with the native renderer above.
+    bool enchanted=(attachable::ranged(id) || attachable::handheld(id) ||
+                    third::spear(id) || id=="minecraft:trident" ||
+                    (left && pass.flatOff) || editor::nativeWeapon(id,left)) && item->isEnchanted();
     drawn=models::draw(*pass.context,*model,pass.tick,0x385dc6,pass.player,enchanted);
     if (!drawn && !left && pass.attachmentFallback)
         drawn=models::draw(*pass.context,*pass.attachmentFallback,pass.tick,0x385dc6,pass.player,enchanted);
-    if (!drawn && (attachable::ranged(item->getTypeName()) || editor::nativeWeapon(item->getTypeName(),left)))
+    if (!drawn && ((left && pass.flatOff) || attachable::ranged(id) || editor::nativeWeapon(id,left)))
         (left ? pass.offAttachmentNative : pass.rangedNative)=true;
+    if (left && drawn) maskOffhand(pass);
     return drawn;
 }

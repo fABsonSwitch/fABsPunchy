@@ -1,4 +1,6 @@
-# fABsPunchy!
+<p align="center"><img src="icon.png" width="192" height="192" alt="fABs’ Punchy!"></p>
+
+# fABs’ Punchy!
 
 First-person hand and item animations for Minecraft Bedrock on Windows, built for LeviLamina.
 

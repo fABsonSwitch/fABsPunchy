@@ -322,6 +322,11 @@ void run(clips::Bank& bank) {
                  std::abs(glm::determinant(p.off.arm)-1)<.001f;
     }
     check(rigid,"360 rigid overlay samples");
+    for(float yaw:{-180.f,-90.f,0.f,90.f,180.f,270.f}) {
+        check(R::Input::boatLook(yaw,yaw+90.f)==0.f,"forward view stays centred on a stock hull");
+        check(R::Input::boatLook(yaw-30.f,yaw+90.f)==-30.f,"port look tracks the hull");
+        check(R::Input::boatLook(yaw+360.f+20.f,yaw+90.f)==20.f,"wrapped starboard look");
+    }
     bank.clips.erase("oar_row");
     check(!at(580,boat).oars,"missing row clip");
 }

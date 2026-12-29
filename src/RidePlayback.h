@@ -20,6 +20,12 @@ public:
         float pitch{},headYaw{}; // Degrees relative to the controlled boat.
         float ridingBase[2]{1,1};
 
+        // Vanilla Bedrock hulls point east at zero yaw. Java's rowing
+        // reference and player view both measure from south (+Z).
+        static float boatLook(float viewYaw,float hullYaw) {
+            return std::remainder(viewYaw-(hullYaw-90.f),360.f);
+        }
+
         // The active hand owns its foreground pose. A two-handed clip
         // owns both, while the other hand can otherwise continue rowing.
         void claim(bool off,bool dual=false,float base=1.f) {

@@ -80,13 +80,23 @@ def package(root, local_clips=None, local_models=None, local_lanterns=None, loca
     required = dict(name=NAME, entry=dll, version=version, type="native", platform="client")
     if not required.items() <= manifest.items():
         raise ValueError("Manifest does not match this client")
+    icon = (root / "icon.png").read_bytes()
+    if (manifest.get("modmenu", {}).get("icon") != "icon.png"
+            or not icon.startswith(b"\x89PNG\r\n\x1a\n")
+            or unpack_from(">II", icon, 16) != (1024, 1024)):
+        raise ValueError("Missing Punchy! icon or incorrect ModMenuBE reference")
+    for path in ("icon.png", "resource_packs/Punchy/pack_icon.png"):
+        if (source / path).read_bytes() != icon:
+            raise ValueError(f"Rebuild the client to refresh {path}")
+        files[path] = icon
     raw = files[dll]
     if len(raw) < 64 or not raw.startswith(b"MZ"):
         raise ValueError("Invalid DLL")
     pe = unpack_from("<I", raw, 60)[0]
     if (raw[pe:pe+6] != b"PE\0\0\x64\x86" or b"ll_mod_load\0" not in raw
             or (NAME + " " + version + " |").encode() not in raw
-            or b"Motion samples views" in raw or b"CHECK grip" in raw or b"tune.txt" in raw):
+            or b"Motion samples views" in raw or b"CHECK grip" in raw or b"tune.txt" in raw
+            or re.search(rb"qa\d{2,4}[-.]", raw.lower().replace(b"\0", b""))):
         raise ValueError("Expected a matching x64 client without diagnostic counters")
     for path in ("manifest.json", "render_controllers/fabs_punchy.json", "animations/fabs_punchy.json",
                  "animation_controllers/fabs_punchy.json"):

@@ -8,7 +8,12 @@
         { "name": "ModMenuBE" }
     ],
     "modmenu": {
-        "name": "fABs Punchy!"
+        "name": "fABs’ Punchy!",
+        "icon": "icon.png",
+        "links": {
+            "source": "https://github.com/fABsonSwitch/fABsPunchy",
+            "issues": "https://github.com/fABsonSwitch/fABsPunchy/issues"
+        }
     },
     "author": "fABsonSwitch",
     "description": "First-person hand and held-item motion for the local player."

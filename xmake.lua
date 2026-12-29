@@ -1,5 +1,5 @@
 set_project("fABsPunchy")
-local version = "0.1.0-dev.74"
+local version = "0.1.0-dev.75"
 set_version(version)
 add_rules("mode.debug", "mode.release")
 set_runtimes("MD")
@@ -58,6 +58,10 @@ target("fABsPunchy")
     after_build(function (target)
         local pack = path.join(os.projectdir(), "resource_packs", "Punchy")
         local dest = path.join(os.projectdir(), "bin", target:name(), "resource_packs", "Punchy")
+        local icon = path.join(os.projectdir(), "icon.png")
+        os.mkdir(dest)
+        os.cp(icon, path.join(os.projectdir(), "bin", target:name(), "icon.png"))
+        os.cp(icon, path.join(dest, "pack_icon.png"))
         for _, file in ipairs({"manifest.json", "animations/fabs_punchy.json", "render_controllers/fabs_punchy.json", "animation_controllers/fabs_punchy.json"}) do
             local out = path.join(dest, file)
             os.mkdir(path.directory(out))

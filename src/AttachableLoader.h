@@ -1,5 +1,6 @@
 #pragma once
 #include "AttachableMesh.h"
+#include "OffhandSprite.h"
 #include "mc/client/game/IClientInstance.h"
 #include "mc/deps/core/file/PathView.h"
 #include "mc/deps/core/file/PathBuffer.h"
@@ -58,7 +59,19 @@ inline models::Library loadNative(IClientInstance& client,std::string_view only=
             library.emplace(std::string{key},spriteMesh(path,display,int(n),alpha));
     };
     try {
-        if (auto weapon=epicWeapon(only); handheld(only) || weapon) {
+        if (only.ends_with(leftKey)) {
+            auto id=only.substr(0,only.size()-leftKey.size());
+            auto path=leftTexture(id);
+            if (path.empty()) return library;
+            auto name=std::string{id.substr(10)};
+            std::string source;
+            if (load("attachables/"+name+".json",source) ||
+                load("attachables/"+name+".entity.json",source) ||
+                load("attachables/"+name+".player.json",source)) return library;
+            if (load("attachables/epicfight."+name+".json",source) &&
+                epicToolTexture(id,source)!=path) return library;
+            addSprite(only,path,leftDisplay(id));
+        } else if (auto weapon=epicWeapon(only); handheld(only) || weapon) {
             std::string entity;
             if (load("attachables/epicfight."+std::string{only.substr(10)}+".json",entity)) {
                 auto path=epicToolTexture(only,entity);

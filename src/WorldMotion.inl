@@ -92,7 +92,7 @@ void sampleWorld(PlayerSlot& state,LocalPlayer& actor,float side,float forward,b
                 q.ride.kind=K::Boat;
                 auto const& view=actor.getRotation();
                 q.ride.pitch=view.x;
-                q.ride.headYaw=view.y-vehicle->getRotation().y;
+                q.ride.headYaw=RidePlayback::Input::boatLook(view.y,vehicle->getRotation().y);
             }
             break;
         default: break;

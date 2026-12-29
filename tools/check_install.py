@@ -1,0 +1,294 @@
+
+"""Check a complete Punchy client ZIP, lip placement and upgrade without installing it."""
+import argparse
+from hashlib import file_digest, sha256
+import json
+import math
+from pathlib import Path
+import re
+import stat
+import struct
+import tomllib
+from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile
+
+ROOT = Path(__file__).resolve().parents[1]
+MOD = "fABsPunchy"
+REPO = "github.com/fABsonSwitch/" + MOD
+DEST = "mods/" + MOD + "/"
+PACK = "resource_packs/Punchy/"
+TEXTURES = PACK + "textures/punchy/items/"
+SETTINGS = {DEST + "config/" + name for name in ("punchy_config.json", "hand_profiles.json")}
+ICONS = {"icon.png", PACK + "pack_icon.png"}
+DLL = MOD + ".dll"
+PACK_JSON = {PACK + "manifest.json"} | {
+    PACK + kind + "/fabs_punchy.json"
+    for kind in ("render_controllers", "animation_controllers", "animations")
+}
+BANKS = {"config/" + bank + suffix + ".bin" for bank in ("held", "lanterns")
+         for suffix in ("", "_third_right", "_third_left", "_offhand")} | {"config/arm_effects.bin"}
+INDEX = "config/first/index.json"
+ANIMATIONS = "config/first/animations/player.animation.json"
+FILES = {DLL, "manifest.json", INDEX, ANIMATIONS} | ICONS | PACK_JSON | BANKS
+PNG = b"\x89PNG\r\n\x1a\n"
+VERSION = r"(\d+)\.(\d+)\.(\d+)(?:-dev\.(\d+))?"
+MIB = 1 << 20
+
+
+def require(ok, reason):
+    if not ok:
+        raise ValueError(reason)
+
+
+def launcher(root, version):
+    build = (root / "xmake.lua").read_text("utf-8-sig")
+    require(re.findall(r'(?m)^local version = "([^"]+)"', build) == [version], "xmake version")
+    spec = tomllib.loads((root / "lip.toml").read_text("utf-8-sig"))
+    require((spec["format"], spec["id"], spec["version"]) == (4, REPO, version), "lip identity")
+    require(spec["info"]["logo"].replace("{{version}}", version) ==
+            f"https://raw.githubusercontent.com/fABsonSwitch/{MOD}/v{version}/icon.png", "lip logo")
+    require(set(spec["variants"]) == {""} and len(spec["variants"][""]) == 1, "one client variant required")
+    variant = spec["variants"][""][0]
+    require((variant["side"], variant["platform"]) == ("client", "win-x64"), "client platform")
+    require(variant["deps"] == {"github.com/LiteLDev/LeviLamina": "26.60.14"}, "loader dependency")
+    preserve = variant["preserve"]
+    require(len(preserve) == len(SETTINGS) and set(preserve) == SETTINGS, "unsafe preservation list")
+    asset, = variant["assets"]
+    url, = asset["urls"]
+    place, = asset["place"]
+    require(asset["type"] == "zip" and place == {"src": MOD + "/", "dest": DEST}, "lip placement")
+    require(url.replace("{{id}}", REPO).replace("{{version}}", version) ==
+            f"https://{REPO}/releases/download/v{version}/{MOD}-{version}-client.zip", "lip asset URL")
+    return place, preserve
+
+
+def binary(raw, version):
+    require(len(raw) >= 64 and raw.startswith(b"MZ"), "invalid DLL")
+    pe, = struct.unpack_from("<I", raw, 60)
+    require(64 <= pe <= len(raw) - 26 and raw[pe:pe+6] == b"PE\0\0\x64\x86"
+            and raw[pe+23] & 0x20 and raw[pe+24:pe+26] == b"\x0b\x02", "expected an x64 DLL")
+    require(b"ll_mod_load\0" in raw and f"{MOD} {version} |".encode() in raw, "wrong DLL build")
+    text = raw.lower().replace(b"\0", b"")
+    require(not re.search(rb"qa\d{2,4}[a-z]?\d?[-._ ]|motion samples views|check grip|tune\.txt|[a-z]:[\\/]+users[\\/]", text),
+            "diagnostic or private path in DLL")
+
+
+def pack_version(files, version):
+    a, b, c, dev = re.fullmatch(VERSION, version).groups()
+    expected = [int(a), int(b), int(dev or c)]
+    pack = json.loads(files[PACK + "manifest.json"])
+    module, = pack["modules"]
+    require(pack["format_version"] == 2 and module["type"] == "resources"
+            and pack["header"]["uuid"] == "4353811c-aabc-4d1d-ab59-040039275fdd"
+            and module["uuid"] == "a6dedbf8-79f5-4907-bf29-3f16c8171088"
+            and pack["header"]["version"] == module["version"] == expected, "resource pack identity")
+    return expected
+
+
+def clips(files):
+    meta = json.loads(files[INDEX])
+    data = files[ANIMATIONS]
+    anim = json.loads(data)
+    require(meta["schema"] == 1 and meta["group"] == "first" and anim.get("format_version") == "1.8.0"
+            and meta["animation_sha256"] == sha256(data).hexdigest(), "animation index mismatch")
+    tracks = anim["animations"]
+    playable = {key for key, info in meta["clips"].items() if "events_only" not in info}
+    # The complete export has 237 playable clips plus a separate events-only track.
+    require(playable == tracks.keys() and len(playable) >= 237, "incomplete first-person tracks")
+    require(all(0 < track["animation_length"] <= 3600 and 0 < meta["clips"][key]["initial_speed"] <= 100
+                and track["bones"] for key, track in tracks.items()), "unusable first-person track")
+    for name in ("hand_out", "hand_in"):
+        key = "animation.fabs_punchy.first." + name
+        require(key in tracks and meta["clips"][key]["initial_speed"] == 2, "hotbar tracks")
+    for name in ("throw_potions_left", "throw_potions_right", "use_drink_left", "use_drink_right"):
+        require("animation.fabs_punchy.first." + name in tracks, "missing " + name)
+
+
+def bank(data, name, images):
+    """Check the PHM3 meshes and PHL1 profiles consumed by the client."""
+    pos = 0
+
+    def take(size):
+        nonlocal pos
+        pos += size
+        require(pos <= len(data), "truncated " + name)
+        return data[pos-size:pos]
+
+    def read(fmt):
+        fmt = "<" + fmt
+        return struct.unpack(fmt, take(struct.calcsize(fmt)))
+
+    def string():
+        size, = read("H")
+        require(0 < size <= 256, "invalid name in " + name)
+        return take(size).decode("ascii")
+
+    profiles = name.endswith("_offhand.bin")
+    effects = name.endswith("arm_effects.bin")
+    magic, count = read("4sI")
+    require(magic == (b"PHL1" if profiles else b"PHM3") and 0 < count <= 8192, "invalid " + name)
+    keys = set()
+    for _ in range(count):
+        key = string()
+        require(key not in keys, "duplicate model in " + name)
+        keys.add(key)
+        if profiles:
+            values = read("10f")
+            require(0 < values[0] <= 16 and all(abs(v) <= 4096 for v in values), "offhand transform")
+            continue
+        batches, = read("H")
+        require(0 < batches <= (1 if effects else 16), "mesh batch count")
+        for _ in range(batches):
+            image = string()
+            if re.fullmatch("[a-f0-9]{24}", image):
+                images.add(TEXTURES + image + ".png")
+            else:
+                require(re.fullmatch(r"minecraft:bow(?:#pulling_[0-2])?", key) and image in {
+                    "blocks/log_oak", "blocks/log_birch_top", "blocks/cactus_side", "blocks/stone", "items/arrow"
+                }, "unexpected texture reference")
+            frames, = read("H")
+            if frames:
+                x, y, flags = read("HHH")
+                require(not effects and frames <= 256 and 0 < x*y <= 256 and flags <= 1, "texture schedule")
+                for _ in range(frames):
+                    index, duration = read("HH")
+                    require(index < x*y and duration, "texture frame")
+            flags, quads = read("BI")
+            require(flags <= 7 and 0 < quads <= 16384, "invalid mesh")
+            if effects:
+                require(flags <= 1 and quads <= 1536 and quads % 6 == 0, "invalid overlay")
+            # Each quad has four vertices of five little-endian floats.
+            vertices = memoryview(take(80 * quads)).cast("f")
+            require(math.isfinite(sum(vertices)) and min(vertices) > -4096 and max(vertices) < 4096,
+                    "invalid vertex")
+    if profiles and "lanterns" in name and pos < len(data):
+        require(take(4) == b"LAP1", "bad lantern profile")
+        for _ in range(2):
+            arm = read("14f")
+            require(arm[0] == 1 and arm[7:10] == (0, 0, 0) and 0 < arm[10] <= 16
+                    and all(abs(v) <= 360 for v in arm)
+                    and all(abs(arm[i]) <= 2 for i in (1, 2, 3, 11, 12, 13)), "bad lantern pose")
+    require(pos == len(data), "trailing data in " + name)
+    return keys
+
+
+def models(files):
+    images = set()
+    meshes = {name: bank(files[name], name, images) for name in BANKS}
+    kinds = ("burn", "legacy", "freeze1", "freeze2", "freeze3", "mud1", "mud2", "mud3",
+             "sweat1", "sweat2", "sweat3", "sweat4")
+    require(meshes["config/arm_effects.bin"] == {side+k for side in ("wr", "wl", "sr", "sl") for k in kinds},
+            "incomplete arm effects")
+    for kind in ("held", "lanterns"):
+        base = "config/" + kind
+        keys = meshes[base + ".bin"]
+        require(keys == meshes[base + "_third_right.bin"] == meshes[base + "_third_left.bin"],
+                "unpaired " + kind + " meshes")
+        require(meshes[base + "_offhand.bin"] == {k for k in keys if "#" not in k}, "offhand model mismatch")
+    lanterns = {"minecraft:lantern", "minecraft:soul_lantern"}
+    lanterns.update("minecraft:" + wax + state + "copper_lantern" for wax in ("", "waxed_")
+                    for state in ("", "exposed_", "weathered_", "oxidized_"))
+    require(meshes["config/lanterns.bin"] == lanterns, "incomplete lanterns")
+    held = meshes["config/held.bin"]
+    required = {"minecraft:" + key for key in ("bow", "crossbow", "crossbow#arrow", "crossbow#firework",
+                "potion", "splash_potion", "lingering_potion", "ominous_bottle", "experience_bottle",
+                "glass_bottle", "honey_bottle", "dragon_breath")}
+    required.update(f"minecraft:{w}#pulling_{i}" for w in ("bow", "crossbow") for i in range(3))
+    for key in ("potion#drink_", "honey_bottle#drink_honey_", "ominous_bottle#omin_drink_"):
+        required.update(f"minecraft:{key}{i}" for i in range(20))
+    # Minimum from the complete held-item export, including the variant keys.
+    require(len(held) >= 851 and required <= held, "incomplete held models")
+    require(images == files.keys() - FILES, "missing or unreferenced item texture")
+    for name in images:
+        raw = files[name]
+        require(raw.startswith(PNG) and TEXTURES + sha256(raw).hexdigest()[:24] + ".png" == name,
+                "item texture digest mismatch")
+
+
+def read_zip(path, version, previous=False):
+    require(path.name == f"{MOD}-{version}-client.zip", "archive filename")
+    require(path.stat().st_size <= 256*MIB, "oversized ZIP")
+    with path.open("rb") as stream:
+        digest = file_digest(stream, "sha256").hexdigest()
+        checksum = path.with_suffix(".zip.sha256").read_text("ascii").rstrip("\r\n")
+        require(checksum == f"{digest}  {path.name}", "ZIP checksum or filename mismatch")
+        stream.seek(0)
+        with ZipFile(stream) as z:
+            require(sum(e.file_size for e in z.infolist()) <= 256*MIB, "oversized archive contents")
+            files = {}
+            seen = set()
+            for entry in z.infolist():
+                raw = entry.filename
+                require(raw == entry.orig_filename and raw.startswith(MOD + "/"), "invalid installation root")
+                name = raw[len(MOD)+1:]
+                require(name in FILES or re.fullmatch(TEXTURES + r"[a-f0-9]{24}\.png", name),
+                        "unexpected or unsafe path " + repr(raw))
+                require(name.casefold() not in seen, "duplicate Windows path")
+                seen.add(name.casefold())
+                require(stat.S_IFMT(entry.external_attr >> 16) in (0, stat.S_IFREG)
+                        and not entry.external_attr & 0x410 and not entry.flag_bits & 1,
+                        "non-regular or encrypted ZIP entry")
+                require(entry.compress_type in (ZIP_DEFLATED, ZIP_STORED)
+                        and 0 < entry.file_size <= 64*MIB, "invalid ZIP entry")
+                files[name] = z.read(entry)
+    # Earlier previews shipped no icons. A new release must include both.
+    missing = FILES - files.keys()
+    require(not missing or (previous and missing == ICONS), "missing files " + repr(sorted(missing)))
+    native = json.loads(files["manifest.json"])
+    require(dict(name=MOD, entry=DLL, version=version, type="native", platform="client").items() <= native.items()
+            and not native.get("dependencies"), "native manifest")
+    binary(files[DLL], version)
+    return files, pack_version(files, version), digest
+
+
+def simulate(files, place, preserve, old):
+    """Compare manual extraction and lip on virtual filesystems. Never extract an input path."""
+    manual = {"mods/" + MOD + "/" + name: data for name, data in files.items()}
+    sources = {MOD + "/" + name: data for name, data in files.items()}
+    placed = {place["dest"] + name[len(place["src"]):]: data for name, data in sources.items()
+              if name.startswith(place["src"])}
+    require(manual == placed and not SETTINGS.intersection(placed), "manual and lip installs differ")
+    settings = {name: b'{"saved":true}\n' + b" " * i for i, name in enumerate(sorted(SETTINGS))}
+    unrelated = {"mods/Other/manifest.json": b"other"}
+    before = {DEST + name: data for name, data in old.items()} | settings | unrelated
+    upgraded = {name: data for name, data in before.items() if not name.startswith(DEST) or name in preserve}
+    upgraded.update(placed)
+    require(upgraded == manual | settings | unrelated, "upgrade changed private data or kept a stale file")
+
+
+def check(version, root=ROOT, archive=None, previous=None):
+    require(re.fullmatch(VERSION, version), "invalid version")
+    place, preserve = launcher(root, version)
+    path = archive or root / "build" / "dist" / f"{MOD}-{version}-client.zip"
+    files, current, digest = read_zip(path, version)
+    icon = (root / "icon.png").read_bytes()
+    require(icon.startswith(PNG) and len(icon) >= 24 and struct.unpack_from(">II", icon, 16) == (1024, 1024)
+            and all(files[name] == icon for name in ICONS)
+            and json.loads(files["manifest.json"])["modmenu"]["icon"] == "icon.png", "icon mismatch")
+    for name in PACK_JSON:
+        require(files[name] == (root / name).read_bytes(), "pack differs from source at " + name)
+        json.loads(files[name])
+    clips(files)
+    models(files)
+    old = {DLL: b"old client", "config/held.bin": b"old models", TEXTURES + "obsolete.png": b"obsolete"}
+    if previous:
+        match = re.fullmatch(MOD + "-(" + VERSION + r")-client\.zip", previous.name)
+        require(match and match[1] != version, "previous archive filename")
+        old, prior, _ = read_zip(previous, match[1], True)
+        require(current >= prior, "resource pack downgrade")
+        if current == prior:
+            packs = [{name: data for name, data in fs.items() if name.startswith(PACK)} for fs in (old, files)]
+            require(packs[0] == packs[1], "changed resource pack needs a new version")
+    simulate(files, place, preserve, old)
+    return f"Verified {MOD} {version}, {len(files)} files, manual and lip install, settings preserved, SHA256 {digest}"
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("version")
+    parser.add_argument("--archive", type=Path, help="complete client ZIP, defaults to build/dist")
+    parser.add_argument("--previous", type=Path, help="previous complete ZIP for the upgrade comparison")
+    args = parser.parse_args()
+    try:
+        print(check(args.version, archive=args.archive, previous=args.previous))
+    except (BadZipFile, OSError, ValueError, KeyError, TypeError, IndexError, AttributeError, struct.error) as exc:
+        parser.error(str(exc))

@@ -112,6 +112,16 @@ int main() {
                 return socketFrame(root,transform,itemBone,h,true,arm,body,rest,n,"minecraft:lantern");
             };
             auto top=glm::translate(root*native,glm::vec3{left ? 3.f : 5.f,3,-3}/16.f)*sprite;
+            if (left) {
+                auto horn=[&](glm::mat4 const& t) {
+                    return socketFrame(root,t,itemBone,Hand::Off,false,arm,body,rest,n,"minecraft:goat_horn");
+                };
+                auto grip=horn(top);
+                assert(grip);
+                for(int i=0;i<4;++i) assert(glm::length(java[i]-(*grip)[i])<.00001f);
+                assert(!horn(glm::scale(top,{1.f,1.1f,1.f})));
+                assert(!horn(glm::translate(top,{0,.05f,0})));
+            }
             auto mesh=check(top);
             assert(mesh);
             for(int i=0;i<4;++i) assert(glm::length(java[i]-(*mesh)[i])<.00001f);

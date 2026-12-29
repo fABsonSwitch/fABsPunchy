@@ -42,6 +42,7 @@
 #include "AttachableLoader.h"
 
 #include "ThirdPerson.h"
+#include "OffhandCache.h"
 #include "BowThird.h"
 #include "mc/world/actor/RenderParams.h"
 #include "mc/client/options/IOptionRegistry.h"
@@ -414,8 +415,9 @@ struct Pass {
     models::Model const* attachmentFallback{};
     bool attachmentDrawn{},rangedNative{};
     ItemStack const* offAttachment{};
+    OffhandCache<ItemStack> offCache{};
     models::Model const* offAttachmentModel{};
-    bool offAttachmentDrawn{}, offAttachmentNative{}, companion{};
+    bool offAttachmentDrawn{}, offAttachmentNative{}, flatOff{}, companion{};
     ArmVisibility* playerVisibility{};
     ArmEffects::Pose effects{};
     BaseActorRenderContext* effectContext{};
@@ -733,6 +735,26 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     // Zoom, charged attacks and all other special uses keep the native pass.
     if (customModel && grip == Grip::Reserved && !busy) grip = Grip::General;
     auto secondary = other.isNull() ? Grip::Fist : gripFor(other.getTypeName());
+    // A scoped spyglass and maps with live pixels keep Bedrock's camera
+    // and map renderer. At rest only admit a paired, equipped left model.
+    std::shared_ptr<ThirdBanks const> idleOff;
+    if (secondary==Grip::Reserved && !busy && !binding && !blockMain && !blockOff &&
+        cfg->items3D && cfg->showArms && !actor->isBlocking()) {
+        auto id=other.getTypeName();
+        if ((id=="minecraft:spyglass" || id=="minecraft:empty_map") &&
+            !SpecialRoute::liveMap(actual.getTypeName()) && !SpecialRoute::liveMap(item.getTypeName()) &&
+            third::allowed(cfg->enableMod,true,view.owner,false,bool(items::lookup(id)),id) &&
+            third::equipped(actor->getOffhandSlot(),other)) {
+            auto bank=thirdBank(id,true);
+            if (bank && bank->profiles.contains(id)) {
+                auto model=bank->left.find(id);
+                if (model!=bank->left.end() && !model->second.empty()) {
+                    idleOff=std::move(bank);
+                    secondary=Grip::General;
+                }
+            }
+        }
+    }
     float emptyWeight{};
     Mobility::Pose world;
     ArmEffects::Pose overlays{};
@@ -1780,7 +1802,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     if (pass.useArmFrame && !other.isNull() && (!busy || consume.active || offHorn || change.offActive) && (!inspect.actor || pass.inspectMesh) && !blockOff &&
         cfg->showArms && !pass.authored && !pass.binding && !pass.brace) {
         auto id = other.getTypeName();
-        auto banks = thirdBank(id,cfg->items3D);
+        auto banks = idleOff ? std::move(idleOff) : thirdBank(id,cfg->items3D);
         if (id=="minecraft:lodestone_compass") id="minecraft:compass";
         if (banks && third::allowed(cfg->enableMod,true,view.owner,false,bool(items::lookup(id)),id)) {
             auto profile = banks->profiles.find(id);
@@ -1792,9 +1814,9 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
                 pass.offAux = other.getAuxValue();
                 pass.offModel = off * pass.offTravel * profile->second;
                 pass.offBank = std::move(banks);
-                // A lantern may be batched with the local player before the
-                // ordinary item callback. Give both placements the same wrist.
-                if (lanternOff && !pass.handoff && !pass.hideOff && !pass.offAttachment &&
+                // Bedrock can submit the offhand inside the player draw and
+                // skip renderItem entirely. Use the sampled grip in either path.
+                if (!pass.handoff && !pass.hideOff && !pass.offAttachment &&
                     third::equipped(actor->getOffhandSlot(),other)) {
                     auto model=pass.offBank->left.find(id);
                     if (model!=pass.offBank->left.end()) {
@@ -1804,6 +1826,25 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
                     }
                 }
             }
+        }
+    }
+    // Flat items can have no standalone left-hand render callback. Use
+    // the real equipped texture after the 3D bank and any other owner.
+    if (pass.useArmFrame && !other.isNull() && !blockOff && cfg->showArms &&
+        !pass.binding && !pass.authored && !pass.brace && !pass.offAttachment && !pass.offBank &&
+        !pass.handoff && !pass.hideOff && (!pass.prop || pass.propMain) && !pass.transfer &&
+        (!inspect.actor || pass.inspectMesh) && (!busy || offHorn || change.offActive) &&
+        attachable::flatLeft(other.getTypeName(),other.getAuxValue()) &&
+        attachable::flatOwner(view.owner,bool(items::lookup(other.getTypeName())),
+                              third::equipped(actor->getOffhandSlot(),other))) {
+        auto key=std::string{other.getTypeName()}+std::string{attachable::leftKey};
+        if (auto model=attachable::nativeModel(ctx.mClientInstance,key)) {
+            pass.flatOff=true;
+            pass.offAttachment=&other;
+            pass.offAttachmentModel=model;
+            pass.context=&ctx;
+            pass.sleeve=travelSleeve(wristMatrix(pass.motion)*pass.travel,wristMatrix(pass.other,true)*offArm);
+            pass.brace=brace=1.f;
         }
     }
     if ((pass.changingOff || (pass.useArmFrame && ((consume.active && consume.left) || offHorn))) &&
@@ -1859,8 +1900,10 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             }
         }
     }
+    pass.renderer=this;
     current = &pass;
     draw();
+    pass.offCache.restore();
     // The old stack may still be empty or batched into the player. Only
     // issue a missing item pass after seeing the player's actual palm.
     if (pass.switchVisual && !pass.switchDrawn && !pass.attachmentDrawn && pass.hasPalm &&
@@ -2022,6 +2065,7 @@ LL_TYPE_INSTANCE_HOOK(HeldItem, ll::memory::HookPriority::Normal, ItemInHandRend
         &*ctx.mScreenContext.camera.worldMatrixStack==&current->stack && !current->handoff &&
         ((main && current->switchVisual) || (!incoming.isNull() && incoming.getId()==attached->getId())) &&
         ((main && (attachable::ranged(attached->getTypeName()) || attachable::handheld(attached->getTypeName()))) ||
+         (!main && (current->offBank || current->flatOff) && third::equipped(*attached,incoming)) ||
          editor::nativeWeapon(attached->getTypeName(),!main))) {
         // The item callback can arrive before the player model during a
         // scroll. Submit its resolved stage here or keep the entire native
@@ -2053,7 +2097,7 @@ LL_TYPE_INSTANCE_HOOK(HeldItem, ll::memory::HookPriority::Normal, ItemInHandRend
         // A changed draw contract belongs to Bedrock. Do not add a late pass.
         hand->attempted=true;
     }
-    if (current && current->applied && !main && current->offAttachmentDrawn && current->offBank &&
+    if (current && current->applied && !main && current->offAttachmentDrawn && (current->offBank || current->flatOff) &&
         current->offAttachment && &actor==current->player && itemScope.outer && third::first==1 && !third::ui &&
         !(unsigned(flags)&(unsigned(ItemContextFlags::UIPass)|unsigned(ItemContextFlags::WorldPass))) &&
         &*ctx.mScreenContext.camera.worldMatrixStack==&current->stack &&
@@ -2151,7 +2195,8 @@ LL_TYPE_INSTANCE_HOOK(HeldItem, ll::memory::HookPriority::Normal, ItemInHandRend
                         auto tint=potion ? models::potionRgb(state.aux) : 0xffffffu;
                         bool castModel=id==fishing::rod && state.cast;
                         if ((!castModel || (current->cast && it->first==fishing::castModel && lineMaterial(*this))) &&
-                            models::draw(ctx,it->second,current->tick,tint)) {
+                            models::draw(ctx,it->second,current->tick,tint,current->player,
+                                         id==fishing::rod && item.isEnchanted())) {
                             if (current->cast && state.cast && it->first==fishing::castModel &&
                                 !ctx.mScreenContext.camera.projectionMatrixStack->stack->empty()) {
                                 auto& cast=*current->cast;

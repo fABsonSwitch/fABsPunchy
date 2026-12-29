@@ -146,8 +146,10 @@ inline std::optional<glm::mat4> socketFrame(glm::mat4 const& root, glm::mat4 con
                 close(translation,glm::vec3{-1.6f,4.24f,0.f}/16.f);
     bool rod = hand == Hand::Main && !block && id=="minecraft:fishing_rod" &&
                close(translation,glm::vec3{1.6f,-.745744f,1.23509f}/16.f);
+    // An offhand horn also uses the stock sprite basis (3, 3, -3)
+    // even though its stack has no block. Check the whole matrix here.
     if (!tool && !rod && !close(translation,expected/16.f) &&
-        !(block && blockSprite(display,hand==Hand::Off))) return {};
+        !((block || hand==Hand::Off) && blockSprite(display,hand==Hand::Off))) return {};
     // ItemInHandLayer uses the arm itself, before the native item animation.
     auto shoulder=arm;
     for (int i=0;i<3;++i) shoulder[3][i]/=16.f;
