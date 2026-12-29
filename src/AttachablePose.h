@@ -6,6 +6,38 @@
 namespace punchy::attachable {
 enum class Kind { Trident, Shield };
 
+// Epic Fight batches these vanilla items into the first-person arm draw.
+// Match only the supported vanilla identifiers, never a third-party suffix.
+constexpr bool handheld(std::string_view id) {
+    if (!id.starts_with("minecraft:")) return false;
+    id.remove_prefix(10);
+    auto split=id.find('_');
+    if (split==id.npos) return false;
+    auto material=id.substr(0,split), tool=id.substr(split+1);
+    return (material=="wooden" || material=="stone" || material=="copper" ||
+            material=="iron" || material=="golden" || material=="diamond" || material=="netherite") &&
+           (tool=="sword" || tool=="shovel" || tool=="axe" || tool=="hoe" || tool=="pickaxe");
+}
+
+// Java 26.4 item/handheld, followed by Punchy 3.2d's per-group tuning.
+// A generated sprite already has the source PNG's orientation. The native
+// renderer's axe and hoe correction would mirror the cutting edge here.
+inline glm::mat4 handheldDisplay(std::string_view id) {
+    constexpr glm::vec3 center{-.04f,-.14f,.11f}, offset{-.04f,-.03f,-.02f};
+    glm::vec3 pivot{},rotation{};
+    if (id.ends_with("_sword")) {
+        pivot={0,.03891051f,.019455194f};
+        rotation={12.256821f,2.8015594f,0};
+    } else if (id.ends_with("_shovel")) {
+        pivot={.03f,.049999997f,-.02f};
+        rotation={-17,89,-4};
+    }
+    auto frame=glm::translate(glm::mat4{1},16.f*(pivot+center));
+    frame=inspection::xyz(frame,rotation);
+    frame=glm::translate(frame,16.f*(offset-center)+glm::vec3{0,4,.5f});
+    return glm::scale(inspection::xyz(frame,{0,-90,55}),glm::vec3{.85f});
+}
+
 inline constexpr std::optional<Kind> kind(std::string_view id) {
     if (id=="minecraft:trident") return Kind::Trident;
     if (id=="minecraft:shield") return Kind::Shield;

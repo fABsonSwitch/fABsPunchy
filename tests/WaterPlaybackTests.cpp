@@ -154,6 +154,41 @@ void falling(clips::Bank& bank) {
     q.waterBelow=8;
     check(!W::canFall(q),"no water fall while gliding");
 }
+void sinking() {
+    W::Sink sink;
+    W::Input q;
+    q.immersed=q.wet=true;
+    sink.step(q,1.125f);
+    check(close(sink.blend,.5f),"submerged idle enters linearly without requiring downward velocity");
+    sink.step(q,1.125f);
+    for (bool left:{false,true}) {
+        float side=left?-1.f:1.f;
+        auto pose=glm::rotate(glm::mat4{1},glm::radians(-20.f*side),{0,1,0});
+        pose=glm::rotate(pose,-.09f,{1,0,0});
+        pose=glm::rotate(pose,.03f*side,{0,0,1});
+        pose=glm::translate(pose,{-.6f*side,4.6400003f,-3.168f});
+        check(same(sink.travel(left)*armFrame(left),armFrame(left)*pose),
+              "idle sink mirrors Java shoulder axes at full weight");
+    }
+    q.jump=true;
+    sink.step(q,.13f);
+    check(close(sink.blend,.5f),"held jump exits idle over 0.26 seconds");
+    sink.step(q,.13f);
+    check(same(sink.travel(false),glm::mat4{1}),"released sink leaves the wrist neutral");
+    q.jump=false;
+    for (auto field:{&W::Input::support,&W::Input::grounded,&W::Input::swimming,&W::Input::moving,
+                     &W::Input::flying,&W::Input::gliding,&W::Input::riding}) {
+        q.*field=true;
+        sink.step(q,.1f);
+        check(!sink.blend,"ground, movement, flight and mounts cannot start submerged idle");
+        q.*field=false;
+    }
+    q.immersed=false;
+    sink.step(q,1);
+    q.immersed=true;
+    sink.step(q,std::numeric_limits<float>::quiet_NaN());
+    check(!sink.blend,"surface water and invalid time never accumulate idle weight");
+}
 void flight() {
     FlightMotion f;
     FlightMotion::Input q{.55f,true};
@@ -209,6 +244,7 @@ int main(int argc,char** argv) {
     walk(bank);
     edges(bank);
     falling(bank);
+    sinking();
     flight();
     reactions(bank);
 }

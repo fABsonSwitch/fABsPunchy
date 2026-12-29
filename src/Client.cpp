@@ -115,6 +115,7 @@ struct PlayerSlot : HandState {
     Traversal traversal{};
     Mobility mobility{};
     Mobility::Input environment{};
+    RidePlayback::Boarding boarding{};
     float walkSpeed{},walkPhase{};
     Crawl crawl{};
     BarePunch punch{};
@@ -712,6 +713,17 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     bool customModel = meshBank && (meshBank->contains(item.getTypeName()) ||
         (item.getTypeName()=="minecraft:lodestone_compass" && meshBank->contains("minecraft:compass")));
     auto attachment = allowLocal ? localAttachment(ctx,item,meshBank.get()) : nullptr;
+    models::Model const* toolFallback{};
+    if (allowLocal && (view.owner==Owner::Build || view.owner==Owner::Idle) &&
+        attachable::handheld(item.getTypeName())) {
+        // Epic Fight's pack can bypass the ordinary held-item callback even
+        // when it has released the arms. Replace that pass only if present.
+        auto const id=item.getTypeName();
+        if (auto native=attachable::nativeModel(ctx.mClientInstance,id)) {
+            attachment=customModel ? &meshBank->at(id) : native;
+            if (customModel) toolFallback=native;
+        }
+    }
     if (!attachment && !busy && customModel && meshBank && item.getTypeName()=="minecraft:spyglass")
         attachment=&meshBank->at("minecraft:spyglass");
     bool rangedWeapon=allowLocal && attachable::ranged(item.getTypeName());
@@ -835,6 +847,21 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
                 auto const& stack = route.offUse ? off : held;
                 route.blocked |= stack.isNull() || active.mItem->isNull() || stack.getId()!=active.mItem->getId();
                 if (!route.blocked) route.elapsed = active.getUsedDuration(actor->getEntityContext());
+                if (!route.blocked && !route.offUse && !cfg->disableArmPhysics &&
+                    SpecialPlayback::spearStage(id,route.elapsed)) {
+                    // SpearStateMachine checks the crosshair on charge.
+                    // This visual cue never reports or performs an attack.
+                    auto const& aim=ctx.mClientInstance.getLatestHitResult();
+                    bool tile=aim.mType==HitResultType::Tile;
+                    float distanceSquared=-1;
+                    if (tile) {
+                        auto eye=actor->getEyePos();
+                        float x=aim.mPos.x-eye.x,y=aim.mPos.y-eye.y,z=aim.mPos.z-eye.z;
+                        distanceSquared=x*x+y*y+z*z;
+                    }
+                    route.spearHit=SpecialRoute::spearContact(aim.mType==HitResultType::Entity,
+                                                            tile,distanceSquared);
+                }
             }
             if (id == "minecraft:fishing_rod" && held.mItem)
                 route.cast = held.mItem->getAnimationFrameFor(actor,false,&held,true) == 1;
@@ -974,6 +1001,11 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
                 state.air.step(airAllowed && !grounded && cfg->enableFallArmAnimation, delta.y, fall);
             }
             state.motionTick = tick;
+        }
+        if (state.boarding.retire(state.environment.ride,tick,state.use.source.input.triggerTick) &&
+            use.name=="interact" && state.use.source.input.kind==UseKind::Entity) {
+            state.use.cancel();
+            useFrame={};
         }
         if (overlay) {
             for (int i=0; i!=2; ++i) {
@@ -1155,11 +1187,24 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
                       hit.active || mine.active || punch.active || actor->mAttackAnim || actor->mOAttackAnim;
         auto q=state.environment;
         q.dt=dt;
+        q.water.jump=jump;
         q.lanternMain=lanternMain;
         q.lanternOff=lanternOff;
         q.disablePhysics=cfg->disableArmPhysics;
         q.water.mainBusy=q.ride.mainBusy=blockMain || occupied || low[0].active;
         q.water.offBusy=q.ride.offBusy=blockOff || occupied || low[1].active;
+        if (q.ride.kind!=RidePlayback::Kind::None && !inspect.actor && !hit.active && !mine.active &&
+            !punch.active && !actor->mAttackAnim && !actor->mOAttackAnim) {
+            auto& ride=q.ride;
+            ride.mainBusy=blockMain || change.mainActive || change.transfer;
+            ride.offBusy=blockOff || change.offActive || change.transfer;
+            if (consume.active) ride.claim(consume.left,consume.dual,0.f);
+            else if (special.active) ride.claim(special.left,special.dual,
+                special.action==SpecialPlayback::Action::Guard ? 1.f-special.weight : 1.f);
+            else if (use.active) ride.claim(useFrame.left,use.dual);
+            else if (busy) ride.claim(offUsing);
+            if (ready.active) ride.claim(ready.left,!ready.left);
+        }
         q.water.offItem=!other.isNull();
         auto const mainType=item.isNull()?std::string{}:item.getTypeName();
         q.water.mainId=mainType;
@@ -1302,7 +1347,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     if (attachment && pass.modelsEnabled) {
         pass.attachment = &item;
         pass.attachmentModel = attachment;
-        pass.attachmentFallback = ranged.fallback;
+        pass.attachmentFallback = toolFallback ? toolFallback : ranged.fallback;
         pass.context = &ctx;
     }
     if (remaining > 0 && !item.isNull()) {
@@ -1592,6 +1637,28 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     if (pass.useArmFrame && !change.mainActive && emptyWeight > 0)
         pass.travel = emptyArmTravel(pass.travel,emptyWeight);
     if (pass.useArmFrame && !pass.authored && !pass.inspectMesh && !inspect.actor && !pass.binding) {
+        // Single-hand use bypasses the ordinary traversal branch. Keep
+        // the other wrist on its mount, including an empty support arm.
+        if (world.mountedPartner[0]) {
+            pass.travel=stroke[0].hand.arm;
+            pass.itemTravel=stroke[0].hand.item;
+        }
+        if (world.mountedPartner[1]) {
+            offArm=stroke[1].hand.arm;
+            pass.offTravel=stroke[1].hand.item;
+            if (other.isNull()) pass.brace=brace=1.f;
+        }
+        bool recoil=!cfg->disableArmPhysics && special.rootImpulse!=0;
+        if (recoil) {
+            auto mainRoot=SpecialRoute::impactRoot(special,false);
+            auto offRoot=SpecialRoute::impactRoot(special,true);
+            pass.travel=mainRoot*pass.travel;
+            pass.itemTravel=mainRoot*pass.itemTravel;
+            offArm=offRoot*offArm;
+            pass.offTravel=offRoot*pass.offTravel;
+        }
+        if (brace>0 && (recoil || world.mountedPartner[0] || world.mountedPartner[1]))
+            pass.sleeve=travelSleeve(wristMatrix(pass.motion)*pass.travel,wristMatrix(left,true)*offArm);
         pass.hideMain=world.hideMain;
         pass.hideOff=world.hideOff;
         if (world.offDrop>0) {
@@ -1678,6 +1745,9 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     if (pass.useArmFrame && pass.show && !pass.binding && !pass.handoff && !pass.modelsEnabled &&
         editor::nativeWeapon(item.getTypeName(),false) && tuned.item!=profiles::identity)
         pass.gripPose=editor::nativeGrip(pass.travel,pass.itemTravel,false);
+    // The controller can hide an empty slot. Establish visibility before
+    // preparing mud, frost and freeze motion for the bare hand.
+    if (item.isNull() && !blockMain) pass.show = true;
     effects::prepare(pass,ctx,overlays,offArm,blockOff);
     if (pass.handoff) {
         auto rightFrame=wristMatrix(pass.motion);
@@ -1716,6 +1786,17 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
                 pass.offAux = other.getAuxValue();
                 pass.offModel = off * pass.offTravel * profile->second;
                 pass.offBank = std::move(banks);
+                // A lantern may be batched with the local player before the
+                // ordinary item callback. Give both placements the same wrist.
+                if (lanternOff && !pass.handoff && !pass.hideOff && !pass.offAttachment &&
+                    third::equipped(actor->getOffhandSlot(),other)) {
+                    auto model=pass.offBank->left.find(id);
+                    if (model!=pass.offBank->left.end()) {
+                        pass.offAttachment=&other;
+                        pass.offAttachmentModel=&model->second;
+                        pass.context=&ctx;
+                    }
+                }
             }
         }
     }
@@ -1738,9 +1819,6 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         pass.offGripPose=editor::nativeGrip(offArm,pass.offTravel,true);
         pass.brace=brace=1.f;
     }
-    // The first-person controller can hide even an empty slot. Request
-    // the skin and sleeve explicitly after held-item transforms are set.
-    if (item.isNull() && !blockMain) pass.show = true;
     // The baked mesh and the skin already share the sampled wrist motion.
     // Keep Bedrock's additional attack rotation out of this draw alone.
     pass.ownsAttack = pass.useArmFrame && (change.mainActive || hit.active || mine.active || punch.active || special.active || use.active || consume.active);
@@ -1929,7 +2007,8 @@ LL_TYPE_INSTANCE_HOOK(HeldItem, ll::memory::HookPriority::Normal, ItemInHandRend
         !(unsigned(flags)&(unsigned(ItemContextFlags::UIPass)|unsigned(ItemContextFlags::WorldPass))) &&
         &*ctx.mScreenContext.camera.worldMatrixStack==&current->stack && !current->handoff &&
         (current->switchVisual || (!incoming.isNull() && incoming.getId()==current->attachment->getId())) &&
-        attachable::ranged(current->attachment->getTypeName())) {
+        (attachable::ranged(current->attachment->getTypeName()) ||
+         attachable::handheld(current->attachment->getTypeName()))) {
         // The item callback can arrive before the player model during a
         // scroll. Submit its resolved stage here or keep the entire native
         // pass. Never route it through the ordinary standby model as well.
@@ -1959,6 +2038,11 @@ LL_TYPE_INSTANCE_HOOK(HeldItem, ll::memory::HookPriority::Normal, ItemInHandRend
         // A changed draw contract belongs to Bedrock. Do not add a late pass.
         hand->attempted=true;
     }
+    if (current && current->applied && !main && current->offAttachmentDrawn && current->offBank &&
+        current->offAttachment && &actor==current->player && itemScope.outer && third::first==1 && !third::ui &&
+        !(unsigned(flags)&(unsigned(ItemContextFlags::UIPass)|unsigned(ItemContextFlags::WorldPass))) &&
+        &*ctx.mScreenContext.camera.worldMatrixStack==&current->stack &&
+        third::equipped(*current->offAttachment,incoming)) return;
     if (!current || current->applied || &actor != current->player ||
         (unsigned(flags) & unsigned(ItemContextFlags::UIPass)) ||
         &*ctx.mScreenContext.camera.worldMatrixStack != &current->stack)

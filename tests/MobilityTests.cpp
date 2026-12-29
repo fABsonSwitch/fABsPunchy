@@ -144,6 +144,120 @@ void lantern() {
     spring.sample(1900,1,.016f,q);
     check(!spring.initialized,"nonfinite input discards spring state");
 }
+void mountedActions(clips::Bank const& bank) {
+    constexpr Selection key{3,0,2,411};
+    using K=RidePlayback::Kind;
+    for (auto kind:{K::Horse,K::Boat}) for (bool off:{false,true}) {
+        Mobility state;
+        Mobility::Input input;
+        input.water.riding=true;
+        input.water.mainBusy=input.water.offBusy=true;
+        input.ride={kind,33};
+        input.ride.forward=1;
+        input.ride.claim(off);
+        Traversal::Layer arms[2]{};
+        auto frame=[&](int tick) {
+            arms[0]=arms[1]={};
+            return state.update(&bank,key,-1,tick,.5f,input,arms,{});
+        };
+        for (int t=0;t<38;++t) frame(t);
+        auto pose=frame(38);
+        check(!pose.mountedPartner[off] && !arms[off].weight &&
+              pose.mountedPartner[!off] && arms[!off].weight==1 &&
+              !same(arms[!off].hand.arm,glm::mat4{1}) &&
+              same(arms[!off].hand.arm,arms[!off].hand.item),
+              "one-handed actions preserve the other wrist and grip on mounts");
+        input.ride.claim(off,true);
+        pose=frame(39);
+        check(!arms[0].weight && !arms[1].weight && !pose.mountedPartner[0] &&
+              !pose.mountedPartner[1] && !pose.hideOff && !pose.offDrop,
+              "two-handed clips retain both arms without hiding a stack");
+        input.ride={K::None,33};
+        pose=frame(40);
+        check(!pose.mountedPartner[0] && !pose.mountedPartner[1] &&
+              !arms[0].weight && !arms[1].weight,"passenger seat never supplies a driver pose");
+        input.ride={kind,35};
+        input.water.mainBusy=input.water.offBusy=false;
+        pose=frame(41);
+        check(!pose.mountedPartner[0] && !pose.mountedPartner[1] &&
+              arms[0].weight==1 && arms[1].weight==1,"return to ordinary mounted pose after use");
+    }
+}
+void submerged(clips::Bank const& bank) {
+    Selection key{7,0,1,411};
+    Mobility state;
+    Mobility::Input q;
+    q.water.wet=q.water.immersed=q.swimEnabled=true;
+    q.dt=.025f;
+    Traversal::Layer arms[2]{};
+    auto frame=[&](int tick,float partial=0.f) {
+        arms[0]=arms[1]={};
+        state.update(&bank,key,-1,tick,partial,q,arms,{});
+    };
+    for(int i=0;i<=90;++i) frame(i/2,.5f*(i%2));
+    check(close(state.sink.blend,1) && arms[0].weight==1 && !arms[1].weight &&
+          same(arms[0].hand.arm,arms[0].hand.item),"idle reaches both wrist and item without exposing another hand");
+    q.water.offItem=true;
+    q.water.mainBusy=true;
+    frame(45);
+    check(!arms[0].weight && arms[1].weight==1 && same(arms[1].hand.arm,state.sink.travel(true)),
+          "busy hand keeps priority over sinking while the other holds a stack");
+    q.water.mainBusy=false;
+    q.water.jump=true;
+    frame(46,.5f);
+    float afterJump=state.sink.blend;
+    frame(46,.5f);
+    check(close(state.sink.blend,afterJump) && afterJump<1,"repeated render cannot accelerate the sink exit");
+    q.water.jump=false;
+    q.swimEnabled=false;
+    frame(47);
+    check(!state.sink.blend && !arms[0].weight && !arms[1].weight,"disabling swim removes the idle sink");
+    q.swimEnabled=true;
+    frame(48);
+    q.ride.vehicle=17;
+    frame(49);
+    check(!state.sink.blend && !arms[0].weight,"passenger seat clears the submerged pose");
+}
+void clocks(clips::Bank const& bank) {
+    Selection key{8,0,3,411};
+    Mobility slow,fast;
+    Mobility::Input q;
+    q.swimEnabled=true;
+    q.flight.gliding=true;
+    q.flight.speed=1.75f;
+    auto sample=[&](Mobility& state,int tick,float partial,float dt) {
+        q.dt=dt;
+        Traversal::Layer arms[2]{};
+        state.update(&bank,key,-1,tick,partial,q,arms,{});
+        return arms[0].hand.arm;
+    };
+    bool exact=true;
+    float glide{},sink{};
+    for (int t=0;t<100;++t) {
+        if (t==20) {
+            q.flight.gliding=false;
+            q.water.immersed=q.water.wet=q.flight.wet=true;
+        }
+        if (t==80) q.water.jump=true;
+        float target=t<20?1.f:0.f;
+        float nextGlide=glide+(target-glide)*(.05f/(t<20?.52f:.24f));
+        float nextSink=std::clamp(sink+.05f/(t>=20 && t<80?2.25f:-.26f),0.f,1.f);
+        for(int j=0;j<6;++j) sample(fast,t,j*.125f,.00625f);
+        auto a=sample(slow,t,.75f,.05f);
+        auto b=sample(fast,t,.75f,.00625f);
+        exact &= same(a,b) && same(b,sample(fast,t,.75f,1.f)) &&
+            close(slow.flight.blend,std::lerp(glide,nextGlide,.75f)) &&
+            close(fast.sink.blend,std::lerp(sink,nextSink,.75f));
+        glide=nextGlide;
+        sink=nextSink;
+    }
+    check(exact,"100 matched ticks of elytra, submerged idle, jump, pause and variable frame rates");
+    q.water.jump=false;
+    sample(slow,102,.5f,.04f);
+    check(close(slow.sink.blend,2.5f*.05f/2.25f),"short skipped-frame gap follows game ticks");
+    sample(slow,7,0,1.f);
+    check(!slow.sink.blend && !slow.flight.blend,"rewinding clears previous movement samples");
+}
 void world(clips::Bank const& bank) {
     constexpr Selection me{1,0,3,411};
     Mobility m;
@@ -225,6 +339,9 @@ int main(int argc,char** argv) {
     if (argc!=2) return 2;
     auto bank=punchy::clips::Bank::read(argv[1]);
     lantern();
+    mountedActions(bank);
+    submerged(bank);
+    clocks(bank);
     world(bank);
     flightSupport(bank);
 }

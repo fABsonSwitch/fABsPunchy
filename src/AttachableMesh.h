@@ -6,6 +6,28 @@
 #include <span>
 
 namespace punchy::attachable {
+// Resolve only the known first-person attachment contract. An unrelated
+// resource pack can replace the file or own a completely different rig.
+inline std::string epicToolTexture(std::string_view id,std::string const& text) {
+    if (!handheld(id) || text.empty() || text.size()>65536) return {};
+    auto doc=nlohmann::json::parse(text,nullptr,false,true);
+    if (doc.is_discarded()) return {};
+    try {
+        auto const& info=doc.at("minecraft:attachable").at("description");
+        if (info.at("identifier").get_ref<std::string const&>()!=id ||
+            info.at("geometry").at("default")!="geometry.epicfight.sword" ||
+            info.at("animations").at("build_view")!="animation.epicfight.held.sword.build_view") return {};
+        auto const& condition=info.at("render_controllers").at(0).at("controller.render.item_default");
+        if (!condition.is_string() || condition.get_ref<std::string const&>().find("v.ef_shield_wrist")==std::string::npos)
+            return {};
+        auto name=std::string{id.substr(10)};
+        if (name.starts_with("wooden_") || name.starts_with("golden_")) name.erase(4,2);
+        auto path="textures/items/"+name;
+        if (info.at("textures").at("default")==path) return path;
+    } catch (nlohmann::json::exception const&) {}
+    return {};
+}
+
 // Only the stock, one-bone, box-UV layout has a defined native-to-hand
 // conversion. Let the game's attachable renderer keep all other layouts.
 inline models::Model readNative(Kind k,std::string const& source) {

@@ -7,8 +7,40 @@
 using namespace punchy;
 using namespace punchy::attachable;
 
+static void pairedTools() {
+    using nlohmann::json;
+    for (std::string material:{"wooden","stone","copper","iron","golden","diamond","netherite"})
+        for (std::string type:{"sword","shovel","pickaxe","hoe","axe"}) {
+            auto id="minecraft:"+material+"_"+type;
+            auto name=material=="wooden"?"wood":material=="golden"?"gold":material;
+            auto tex="textures/items/"+name+"_"+type;
+            json doc;
+            auto& info=doc["minecraft:attachable"]["description"];
+            info["identifier"]=id;
+            info["geometry"]["default"]="geometry.epicfight.sword";
+            info["animations"]["build_view"]="animation.epicfight.held.sword.build_view";
+            info["textures"]["default"]=tex;
+            info["render_controllers"][0]["controller.render.item_default"]="!c.owning_entity->v.ef_shield_wrist";
+            assert(epicToolTexture(id,doc.dump())==tex);
+            assert(epicToolTexture("minecraft:other",doc.dump()).empty());
+            auto frame=handheldDisplay(id);
+            assert(std::abs(glm::determinant(glm::mat3(frame))-.85f*.85f*.85f)<.00001f);
+            assert(glm::length(glm::vec3(frame[3]))<8);
+            info["textures"]["default"]="../custom";
+            assert(epicToolTexture(id,doc.dump()).empty());
+            info["textures"]["default"]=tex;
+            info["geometry"]["default"]="geometry.foreign";
+            assert(epicToolTexture(id,doc.dump()).empty());
+        }
+    assert(!handheld("mod:iron_sword") && !handheld("minecraft:iron_spear") &&
+           !handheld("minecraft:heavy_iron_sword") && !handheld("minecraft:iron_sword_extra"));
+    assert(epicToolTexture("minecraft:iron_axe","{").empty());
+    std::cout<<"Passed 35 paired tool attachments and custom model fallback checks\n";
+}
+
 int main(int argc,char** argv) {
     if (argc<2 || argc>3) return 2;
+    pairedTools();
     auto bank=clips::Bank::read(argv[1]);
     int frames=0;
     for (bool cross:{false,true}) for (int quick=0;quick<=3;++quick) {

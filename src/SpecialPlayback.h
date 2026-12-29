@@ -24,6 +24,7 @@ public:
         float time{},weight{};
         bool active{}, dual{}, hideItem{}, hideHands{}, meshStarted{}, left{};
         int stage{};
+        float rootImpulse{};
     };
     struct Profile { float scale; glm::vec3 offset,rotation; };
     static constexpr Profile mapProfile(bool left) {

@@ -20,8 +20,10 @@ struct Mobility {
         float tuning[2]{1,1};
         bool hideMain{},hideOff{};
         float offDrop{};
+        bool mountedPartner[2]{};
     };
     WaterPlayback water{};
+    WaterPlayback::Sink sink{};
     RidePlayback ride{};
     FlightMotion flight{};
     LanternMotion lantern[2]{};
@@ -29,6 +31,26 @@ struct Mobility {
     int last{-1},offId{-1};
     float lastPartial{-1};
     Selection previous{};
+    struct Weights { float glide{},sink{}; } from{},to{};
+    void advancePoses(Input const& q,int tick,float partial) {
+        // Java captures movement on a 20 Hz tick. Sampling a second view
+        // or a different frame rate must not advance either clock.
+        bool enabled=q.swimEnabled && !q.flight.suppressWalkSway && !q.ride.vehicle;
+        if (!enabled) from.sink=to.sink=0;
+        for (int n=last<0 ? 1 : tick-last;n>0;--n) {
+            from=to;
+            flight.blend=from.glide;
+            flight.step(.05f,q.flight);
+            to.glide=flight.blend;
+            if (enabled) {
+                sink.blend=from.sink;
+                sink.step(q.water,.05f);
+                to.sink=sink.blend;
+            }
+        }
+        flight.blend=std::lerp(from.glide,to.glide,partial);
+        sink.blend=std::lerp(from.sink,to.sink,partial);
+    }
     static void layer(Traversal::Layer& base,clips::Hand const& hand,float weight) {
         if (!(weight>0)) return;
         if (weight>=1 || !(base.weight>0)) { base={hand,weight}; return; }
@@ -48,13 +70,13 @@ struct Mobility {
         // gate below resets it on removal, preserving momentum if only the
         // hotbar slot, wax finish or oxidation stage changes.
         bool advance=tick!=last || partial!=lastPartial;
+        advancePoses(q,tick,partial);
         previous=key;
         offId=other;
         last=tick;
         lastPartial=partial;
         auto surface=water.update(q.swimEnabled ? bank : nullptr,key,tick,partial,q.water);
         auto mount=ride.update(bank,key,tick,partial,q.ride);
-        if (advance) flight.step(std::clamp(q.dt,0.f,1.f/30.f),q.flight);
         auto bare=flight.emptyArm(*bank,tick,partial,q.flight,q.water.offItem || q.ride.vehicle,
                                   q.water.offBusy || reaction.active);
         for (int i=0;i<2;++i) {
@@ -75,13 +97,28 @@ struct Mobility {
             if (glow && !q.disablePhysics)
                 p.lantern[i]=lantern[i].sample(tick,partial,q.dt,q.motion);
             else lantern[i]={};
-            if (busy) { arm={}; continue; }
+            if (busy) {
+                arm={};
+                if (riding && !reaction.active) {
+                    layer(arm,left?mount.off:mount.main,1);
+                    p.mountedPartner[i]=true;
+                }
+                continue;
+            }
             if (walking) layer(arm,left?surface.off:surface.main,surface.weight);
+            bool idle=!arm.weight && (!left || q.water.offItem);
             if (flight.blend>.001f && !q.ride.vehicle && (!left || q.water.offItem)) {
                 auto delta=flight.travel(tick,q.flight,left);
                 layer(arm,{delta,delta},1);
             }
             if (left && bare) layer(arm,*bare,1);
+            // Give authored swimming, landing and riding poses priority.
+            // This motion alone never reveals a hidden empty support hand.
+            if (sink.blend>.001f && idle && !q.flight.gliding) {
+                auto delta=sink.travel(left);
+                if (arm.weight>0) delta=arm.hand.arm*delta;
+                layer(arm,{delta,delta},1);
+            }
             if (riding) layer(arm,left?mount.off:mount.main,1);
             if (reaction.active) {
                 auto const& pose=left?reaction.off:reaction.main;
@@ -89,7 +126,7 @@ struct Mobility {
                 (left?p.hideOff:p.hideMain)=!pose.itemVisible;
             }
         }
-        if (!reaction.active && !q.water.offBusy) {
+        if (!reaction.active && !q.ride.offBusy) {
             p.hideOff|=mount.animateOff && mount.stowOff;
             p.offDrop=mount.offDrop;
         }

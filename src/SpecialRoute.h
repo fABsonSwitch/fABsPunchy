@@ -14,23 +14,48 @@ class SpecialRoute {
     int last{-1};
     struct Impact {
         Selection owner{};
-        int start{-1};
-        bool left{},latched{};
-        S::Pose apply(S::Pose p,Selection key,bool guarding,bool hit,int tick,float partial) {
+        int start{-1},simulated{-1};
+        float previous{},value{},velocity{};
+        bool left{},latched{},spear{};
+        // MovementStateMachine updates the root independently of the
+        // five-tick item animation. Integrate once per simulation tick.
+        void advance(int tick) {
+            while (simulated<tick) {
+                previous=value;
+                velocity+=(-60.f*value-15.5f*velocity)*.05f;
+                value+=velocity*.05f;
+                if (std::abs(value)<.0001f && std::abs(velocity)<.0001f)
+                    value=velocity=0;
+                ++simulated;
+            }
+        }
+        S::Pose apply(S::Pose p,Selection key,bool confirmed,bool hit,int tick,float partial) {
+            bool charging=p.action==S::Action::Spear;
+            if (charging!=spear) {
+                *this={};
+                spear=charging;
+            }
             bool edge=hit && !latched;
             latched=hit;
-            if (p.action!=S::Action::Guard) {
-                start=-1;
-                return p;
+            bool supported=spear || p.action==S::Action::Guard;
+            if (!supported || owner!=key || left!=p.left || tick<simulated) {
+                start=simulated=-1;
+                previous=value=velocity=0;
             }
-            if (edge && guarding) {
+            if (!supported) return p;
+            if (edge && confirmed) {
                 owner=key;
                 left=p.left;
                 start=tick;
+                if (simulated<0) simulated=tick-1;
+                advance(tick-1);
+                velocity+=spear?20.f:10.f;
             }
             if (start<0) return p;
-            if (owner!=key || left!=p.left || tick<start || tick-start>=5) {
-                start=-1;
+            advance(tick);
+            p.rootImpulse=std::lerp(previous,value,partial);
+            if (spear || tick-start>=5) {
+                if (previous==0 && value==0) start=simulated=-1;
                 return p;
             }
             // ShieldImpactPhysics applies after translateToHand, before
@@ -55,8 +80,11 @@ public:
         bool blocked{},usingItem{},offUse{},blocking{},sneaking{};
         bool cast{},charged{},loyalty{},riptide{};
         int elapsed{},quickCharge{},crossbowStack{};
-        bool useHeld{},shieldHit{};
+        bool useHeld{},shieldHit{},spearHit{};
     };
+    static constexpr bool spearContact(bool entity,bool tile,float distanceSquared) {
+        return entity || (tile && distanceSquared>=0 && distanceSquared<9);
+    }
     static constexpr bool nativeZoom(bool scoping,Name active) {
         return scoping || active=="minecraft:spyglass";
     }
@@ -83,6 +111,19 @@ public:
     static float guardWeight(S::Pose const& p,bool left) {
         return p.action==S::Action::Guard && p.left==left ?
             smooth(p.time/.2f)*p.weight : 0.f;
+    }
+    static glm::mat4 impactRoot(S::Pose const& p,bool left) {
+        if (p.action==S::Action::Spear) {
+            if (p.left!=left && !p.dual) return glm::mat4{1};
+            float v=p.rootImpulse*(p.dual?.75f:1.f);
+            auto m=glm::translate(glm::mat4{1},glm::vec3{0,-.5f,2.5f}*(v/16.f));
+            return glm::rotate(m,-.6f*v,{1,0,0});
+        }
+        // In player model space the camera-forward offset is in pixels.
+        // The other arm receives 60 percent of the default guard impulse.
+        float v=p.rootImpulse*(p.left==left ? 1.f : .6f);
+        auto m=glm::translate(glm::mat4{1},{0,0,-5.f*v/16.f});
+        return glm::rotate(m,-.5f*v,{1,0,0});
     }
     void cancel() { *this={}; }
     S::Pose update(clips::Bank const* bank,Input const& in,int tick,float partial,float rate) {
@@ -127,6 +168,8 @@ public:
         auto main=right.update(bank,in.key,in.id,tick,partial,rate,q);
         if (!offShield || main.active || main.hideHands || mainUse) {
             left.cancel();
+            if (main.action==S::Action::Spear)
+                return impact.apply(main,in.key,mainUse,in.spearHit,tick,partial);
             return impact.apply(main,in.key,mainGuard,in.shieldHit,tick,partial);
         }
         auto other=in.key;

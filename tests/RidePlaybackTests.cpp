@@ -214,7 +214,52 @@ void look(clips::Bank const& bank) {
           "boat look never affects horses");
 }
 
+void transitions(clips::Bank const& bank) {
+    R::Boarding boarding;
+    R::Input boat{Boat,60};
+    check(!boarding.retire({},8,8) && boarding.retire(boat,10,8) &&
+          boarding.retire(boat,10,10) && boarding.retire(boat,15,10),
+          "the boarding click yields to rowing for the first six ticks");
+    check(!boarding.retire(boat,15,11) && !boarding.retire(boat,16,10),
+          "fresh interactions and settled seats stay independent");
+    boat.vehicle=61;
+    check(boarding.retire(boat,17,17) && !boarding.retire({None,61},18,18) &&
+          boarding.retire(boat,19,19) && !boarding.retire({Horse,62},20,19),
+          "changing boat, losing control, regaining the seat and mounting a horse");
+    auto const& idle=bank.clips.at("newhorse_riding_idle");
+    for (bool off:{false,true}) {
+        R state,reference;
+        R::Input horse{Horse,23};
+        auto at=[&](int tick, bool occupied) {
+            auto q=horse;
+            if (occupied) q.claim(off,false,0);
+            return state.update(&bank,key,tick,.5f,q);
+        };
+        for (int t=0;t<55;++t) {
+            auto natural=reference.update(&bank,key,t,.5f,horse);
+            auto pose=at(t,t>=30);
+            if (t>=30 && (off ? pose.animateOff : pose.animateMain))
+                check(false,"a foreground hand must keep its pose");
+            if (!same(off?natural.main.arm:natural.off.arm,off?pose.main.arm:pose.off.arm))
+                check(false,"the free arm must keep the exact mounting clock");
+        }
+        auto restored=at(55,false);
+        auto const& c=idle.tracks[off?clips::LeftArm:clips::RightArm];
+        float t=idle.time(55.5f*.05f);
+        float w=.5f*(1.f-std::exp(-.05f/.12f));
+        auto pose=horsePart({off?11.f:-11.f,11.4f,-7.f},
+            curve::sampleValidated(c.position,t,glm::vec3{0})*w,
+            curve::sampleValidated(c.rotation,t,glm::vec3{0})*w);
+        auto held=off?restored.off:restored.main;
+        check(same(held.arm,pose) && same(held.arm,held.item),
+              "horse grip recovers from an absolute action over the 0.12 s riding filter");
+        horse.vehicle=24;
+        check(same(at(56,false).main.arm,reference.update(&bank,key,56,.5f,horse).main.arm),
+              "new mount clears the previous action weight");
+    }
+}
 void run(clips::Bank& bank) {
+    transitions(bank);
     look(bank);
     interactions(bank);
     R state;

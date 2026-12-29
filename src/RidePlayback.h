@@ -18,6 +18,15 @@ public:
         float phaseLeft{-1},phaseRight{-1}; // Optional fractional paddle cycles.
 
         float pitch{},headYaw{}; // Degrees relative to the controlled boat.
+        float ridingBase[2]{1,1};
+
+        // The active hand owns its foreground pose. A two-handed clip
+        // owns both, while the other hand can otherwise continue rowing.
+        void claim(bool off,bool dual=false,float base=1.f) {
+            mainBusy|=!off || dual;
+            offBusy|=off || dual;
+            ridingBase[off]=std::min(ridingBase[off],std::clamp(base,0.f,1.f));
+        }
 
         // BoatPaddles.onForearm leaves the paddle grip free for a worn
         // shield. Active guarding still belongs to the action controller.
@@ -28,6 +37,20 @@ public:
             hasPaddles=left || right;
             paddleLeft=left;
             paddleRight=right;
+        }
+    };
+    struct Boarding {
+        std::uint64_t boat{};
+        int first{-1};
+        // Allow the accepted click to play on foot, then retire only
+        // the boarding interaction when the controlling seat arrives.
+        bool retire(Input const& ride,int tick,int trigger) {
+            if (ride.kind!=Kind::Boat || !ride.vehicle) { *this={}; return false; }
+            if (ride.vehicle!=boat || tick<first) {
+                boat=ride.vehicle;
+                first=tick;
+            }
+            return tick-first<6 && trigger>=0 && trigger<=first;
         }
     };
     struct Pose {
@@ -52,6 +75,7 @@ private:
     struct Frame {
         double phase{};
         float motion{},pace{},drive[2]{},pitch{},headYaw{};
+        float ridingBase[2]{1,1};
         Spring reach[2]{},reverse{},twist{};
     } before{}, now{};
     Selection owner{};
@@ -114,6 +138,8 @@ private:
         if (kind==Kind::Horse) {
             bool moving=q.speed*q.speed>.0004f || q.forward!=0 || q.side!=0;
             now.motion=follow(now.motion,moving?1.f:0.f,moving?.16f:.22f);
+            for (int i=0;i<2;++i)
+                now.ridingBase[i]=follow(now.ridingBase[i],q.ridingBase[i],.12f);
             now.phase+=.05;
             return;
         }
@@ -222,6 +248,11 @@ private:
                 if (keyed) pose=RidingKey::blend(RidingKey::at(c,time),pose,release);
                 if (entry<1) pose=RidingKey::blend({},pose,entry);
             }
+            // HorseRidingStateMachine applies the hand-specific riding
+            // weight to the authored channels after the mount transition.
+            bool off=left!=q.leftMain;
+            float weight=std::lerp(before.ridingBase[off],now.ridingBase[off],alpha);
+            if (weight<1) pose=RidingKey::blend({},pose,weight);
             auto base=camera*pose.frame(glm::vec3(armFrame(left)[3]));
             return clips::Hand{base,base};
         };

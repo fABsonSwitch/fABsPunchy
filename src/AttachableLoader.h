@@ -47,22 +47,29 @@ inline models::Library loadNative(IClientInstance& client,std::string_view only=
             // Invalid or replaced resources keep their normal renderer.
         }
     }
-    for (auto const& frame:rangedFrames) {
-        if (only!=frame.texture) continue;
-        try {
-            auto path=std::string{frame.texture};
+    auto addSprite=[&](std::string_view key,std::string const& path,glm::mat4 const& display) {
             auto image=packs.loadTexture(::ResourceLocation{Core::PathView(path.c_str())});
             unsigned n=image.mWidth;
             if (image.imageFormat!=mce::ImageFormat::RGBA8Unorm || !image.mImageBytes.data() ||
-                n!=image.mHeight || (n!=16 && n!=32 && n!=64) || image.mImageBytes.size()!=4*n*n) break;
+                n!=image.mHeight || (n!=16 && n!=32 && n!=64) || image.mImageBytes.size()!=4*n*n) return;
             std::vector<unsigned char> alpha(n*n);
             for (size_t i=0;i<alpha.size();++i) alpha[i]=image.mImageBytes.data()[4*i+3];
-            library.emplace(path,spriteMesh(path,rangedDisplay(frame.key.starts_with("minecraft:crossbow")),
-                                            int(n),alpha));
-        } catch (std::exception const&) {
-            // Keep the native draw for missing or incompatible resources.
+            library.emplace(std::string{key},spriteMesh(path,display,int(n),alpha));
+    };
+    try {
+        if (handheld(only)) {
+            std::string entity;
+            if (load("attachables/epicfight."+std::string{only.substr(10)}+".json",entity)) {
+                auto path=epicToolTexture(only,entity);
+                if (!path.empty()) addSprite(only,path,handheldDisplay(only));
+            }
+        } else for (auto const& frame:rangedFrames) {
+            if (only!=frame.texture) continue;
+            addSprite(only,std::string{frame.texture},rangedDisplay(frame.key.starts_with("minecraft:crossbow")));
+            break;
         }
-        break;
+    } catch (std::exception const&) {
+        // Keep the native draw for missing or incompatible resources.
     }
     return library;
 }

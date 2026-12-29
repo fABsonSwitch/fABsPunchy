@@ -99,8 +99,11 @@ bool drawAttachment(Pass& pass,bool left) {
     else if (item->getTypeName()=="minecraft:trident")
         local=attachable::first(attachable::Kind::Trident,false,pass.special.action==SpecialPlayback::Action::Aim);
     auto scope=pass.stack.push(false);
-    *pass.stack.getTop()._m=camera*motion*local;
-    bool enchanted=attachable::ranged(item->getTypeName()) && item->isEnchanted();
+    // offModel already includes the tuned wrist, pendulum and item profile.
+    *pass.stack.getTop()._m=left && pass.offBank && third::lantern(item->getTypeName())
+        ? camera*pass.offModel : camera*motion*local;
+    bool enchanted=(attachable::ranged(item->getTypeName()) ||
+                    attachable::handheld(item->getTypeName())) && item->isEnchanted();
     drawn=models::draw(*pass.context,*model,pass.tick,0x385dc6,pass.player,enchanted);
     if (!drawn && !left && pass.attachmentFallback)
         drawn=models::draw(*pass.context,*pass.attachmentFallback,pass.tick,0x385dc6,pass.player,enchanted);

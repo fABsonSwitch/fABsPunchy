@@ -201,10 +201,90 @@ void shieldImpact(clips::Bank& bank) {
               "input-only retention cannot confirm a fresh hit");
     }
 }
+void recoil(clips::Bank& bank) {
+    for (bool off:{false,true}) {
+        SpecialRoute route;
+        SpecialRoute::Input q;
+        q.key=player;
+        q.id=off?"minecraft:iron_sword":shield;
+        q.off=off?shield:Name{};
+        q.offId=off?42:-1;
+        q.blocking=true;
+        auto at=[&](int tick,float alpha){return route.update(&bank,q,tick,alpha,1);};
+        check(!at(3,.5f).rootImpulse,"raising alone cannot cause recoil");
+        q.shieldHit=true;
+        auto first=at(4,.5f);
+        check(close(first.rootImpulse,.05625f) && close(at(4,.5f).rootImpulse,first.rootImpulse),
+              "shield recoil follows the half-tick spring with no double integration");
+        auto own=SpecialRoute::impactRoot(first,off),other=SpecialRoute::impactRoot(first,!off);
+        check(close(own[3].z,-.05625f*5.f/16.f) && close(other[3].z,own[3].z*.6f) &&
+              close(own[1].z,std::sin(-.05625f*.5f)) && close(glm::determinant(own),1.f),
+              "root rotates around X and shifts both grips in model pixels");
+        auto grip=glm::inverse(first.hand.arm)*first.hand.item;
+        check(same(grip,glm::inverse(own*first.hand.arm)*own*first.hand.item),
+              "root kick leaves the shield's separate local tilt intact");
+        double x{},v{10};
+        bool exact=true;
+        for (int t=4;t<80;++t) {
+            q.shieldHit=t<12 || t==17;
+            if (t==17) v+=10;
+            auto previous=x;
+            v+=(-60*x-15.5*v)*.05;
+            x+=v*.05;
+            if (std::abs(x)<.0001 && std::abs(v)<.0001) x=v=0;
+            auto p=at(t,.7f);
+            exact &= close(p.rootImpulse,float(std::lerp(previous,x,.7)));
+        }
+        check(exact && !at(80,.7f).rootImpulse,
+              "76 shield ticks match two confirmed impulses through settling");
+        q.shieldHit=true;
+        check(at(81,.5f).rootImpulse>0,"subsequent impact restarts the spring");
+        if (off) ++q.offId;
+        else ++q.key.slot;
+        check(!at(82,.5f).rootImpulse,"replacing the shield clears outstanding root motion");
+    }
+}
+void spearRecoil(clips::Bank& bank) {
+    check(SpecialRoute::spearContact(true,false,-1) &&
+          SpecialRoute::spearContact(false,true,8.999f) &&
+          !SpecialRoute::spearContact(false,true,9.f) &&
+          !SpecialRoute::spearContact(false,true,-1.f) &&
+          !SpecialRoute::spearContact(false,false,1.f),
+          "spear contact accepts an entity or a block strictly inside three blocks");
+    for (bool dual:{false,true}) {
+        SpecialRoute route;
+        SpecialRoute::Input q;
+        q.key=player;
+        q.id=spear;
+        q.elapsed=dual?124:4;
+        auto at=[&](int tick,float partial=.5f){return route.update(&bank,q,tick,partial,1);};
+        q.spearHit=true;
+        check(!at(1).rootImpulse,"idle crosshair cannot kick a spear");
+        q.usingItem=true;
+        auto p=at(2);
+        auto own=SpecialRoute::impactRoot(p,false),other=SpecialRoute::impactRoot(p,true);
+        float v=.1125f*(dual?.75f:1.f);
+        check(p.action==S::Action::Spear && p.dual==dual && close(p.rootImpulse,.1125f) &&
+              close(own[3].y,-.5f*v/16.f) && close(own[3].z,2.5f*v/16.f) &&
+              close(own[1].z,std::sin(-.6f*v)) && same(other,dual?own:glm::mat4{1}),
+              "spear recoil affects its charging arm and synchronizes a dual pose");
+        check(close(at(2).rootImpulse,p.rootImpulse) && close(at(3,1).rootImpulse,.241875f),
+              "a constant target and repeated render generate one kick");
+        q.spearHit=false;
+        at(4);
+        q.spearHit=true;
+        check(at(5,1).rootImpulse>.38f,"regaining contact gives a new impulse");
+        q.id=shield;
+        q.key.item++;
+        check(!at(6).rootImpulse,"spear motion cannot leak to a shield");
+    }
+}
 void run(clips::Bank& bank) {
     integration(bank);
     shieldAndView(bank);
     shieldImpact(bank);
+    recoil(bank);
+    spearRecoil(bank);
     S state;
     constexpr S::Input use{true,true};
     auto at=[&](Name id,int tick,S::Input input={},Selection key=player,float rate=1.f) {

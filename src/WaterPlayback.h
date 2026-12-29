@@ -18,6 +18,27 @@ public:
         bool mainBusy{}, offBusy{}, touching{};
         std::string_view mainId{}, offId{};
         float vertical{}, fallDistance{}, waterBelow{-1};
+        bool jump{};
+    };
+    // The unsupported idle pose is procedural. Java approaches full
+    // strength even at zero vertical speed, unlike the fall animation.
+    struct Sink {
+        float blend{};
+        void step(Input const& q,float dt) {
+            if (!(dt>0 && std::isfinite(dt))) return;
+            bool idle=q.immersed && !q.support && !q.grounded && !q.swimming && !q.flying &&
+                !q.gliding && !q.riding && !q.moving && !q.jump;
+            blend=std::clamp(blend+dt/(idle?2.25f:-.26f),0.f,1.f);
+        }
+        glm::mat4 travel(bool left) const {
+            if (blend<=.001f) return glm::mat4{1};
+            float side=left?-1.f:1.f;
+            auto const& frame=armFrame(left);
+            auto m=glm::rotate(frame,glm::radians(-20.f)*blend*side,{0,1,0});
+            m=glm::rotate(m,-.09f*blend,{1,0,0});
+            m=glm::rotate(m,.03f*blend*side,{0,0,1});
+            return glm::translate(m,glm::vec3{-.6f*side,4.6400003f,-3.168f}*blend)*glm::inverse(frame);
+        }
     };
     struct Pose {
         Phase phase{};
