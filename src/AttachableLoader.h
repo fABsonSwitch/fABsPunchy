@@ -1,5 +1,7 @@
 #pragma once
 #include "AttachableMesh.h"
+#include "NativeToolPose.h"
+#include "FishingLine.h"
 #include "OffhandSprite.h"
 #include "mc/client/game/IClientInstance.h"
 #include "mc/deps/core/file/PathView.h"
@@ -59,7 +61,23 @@ inline models::Library loadNative(IClientInstance& client,std::string_view only=
             library.emplace(std::string{key},spriteMesh(path,display,int(n),alpha));
     };
     try {
-        if (only.ends_with(leftKey)) {
+        if (only==fishing::rod) {
+            std::string source;
+            if (load("attachables/fishing_rod.json",source) ||
+                load("attachables/fishing_rod.entity.json",source) ||
+                load("attachables/fishing_rod.player.json",source)) return library;
+            auto pose=rodDisplay();
+            addSprite(fishing::rod,"textures/items/fishing_rod_uncast",pose);
+            addSprite(fishing::castModel,"textures/items/fishing_rod_cast",pose);
+        } else if (only=="minecraft:spyglass") {
+            std::string geometry,definition;
+            if (!load("models/entity/spyglass.geo.json",geometry) ||
+                !load("attachables/spyglass.json",definition) || !stockSpyglass(geometry,definition)) return library;
+            auto image=packs.loadTexture(::ResourceLocation{Core::PathView("textures/entity/spyglass")});
+            if (image.imageFormat==mce::ImageFormat::RGBA8Unorm && image.mImageBytes.data() &&
+                image.mWidth==image.mHeight && image.mWidth && image.mWidth%16==0)
+                library.emplace(std::string{only},spyglassMesh());
+        } else if (only.ends_with(leftKey)) {
             auto id=only.substr(0,only.size()-leftKey.size());
             auto path=leftTexture(id);
             if (path.empty()) return library;
@@ -89,6 +107,42 @@ inline models::Library loadNative(IClientInstance& client,std::string_view only=
         // Keep the native draw for missing or incompatible resources.
     }
     return library;
+}
+
+// Flat mode still needs the wrist and the correct line anchor. The active
+// resource stack supplies both rod textures and the in-hand spyglass.
+struct NativeTool {
+    std::shared_ptr<models::Library const> models;
+    std::shared_ptr<glm::vec3 const> line;
+};
+
+inline NativeTool nativeTool(IClientInstance& client,std::string_view id) {
+    struct Cache {
+        IClientInstance const* client{};
+        ResourcePackStack const* stack{};
+        std::optional<NativeTool> rod,spyglass;
+    };
+    if (id!=fishing::rod && id!="minecraft:spyglass") return {};
+    static thread_local Cache cache;
+    auto& packs=client.getResourcePackManager();
+    if (packs.mPendingRestack) return {};
+    auto* stack=packs.mFullStack.get();
+    if (cache.client!=&client || cache.stack!=stack) cache={&client,stack,{},{}};
+    auto& entry=id==fishing::rod ? cache.rod : cache.spyglass;
+    if (!entry) {
+        entry.emplace();
+        auto assets=loadNative(client,id);
+        if (!assets.contains(id)) return {};
+        if (id==fishing::rod) {
+            auto cast=assets.find(fishing::castModel);
+            if (cast==assets.end()) return {};
+            auto tip=rodSpriteTip(cast->second);
+            if (!tip) return {};
+            entry->line=std::make_shared<glm::vec3 const>(*tip);
+        }
+        entry->models=std::make_shared<models::Library const>(std::move(assets));
+    }
+    return *entry;
 }
 
 inline models::Model const* nativeModel(IClientInstance& client,std::string_view id) {

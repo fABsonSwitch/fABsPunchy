@@ -1,4 +1,5 @@
 #include "AttachableMesh.h"
+#include "NativeToolPose.h"
 #include "SpecialRoute.h"
 #include "SwitchDisplay.h"
 #include <cassert>
@@ -68,7 +69,29 @@ static void pairedShields() {
     std::cout<<"Passed native and Epic Fight shield selection and custom fallbacks\n";
 }
 
+static void nativeTools() {
+    auto rod = rodDisplay();
+    auto tip = glm::vec3(rod*glm::vec4{7,7,0,1});
+    assert(glm::length(tip-glm::vec3{-.48f,10.04186f,-9.11233f})<.0001f);
+    std::array<unsigned char,256> alpha{};
+    alpha[1*16+14]=255;
+    auto point=rodSpriteTip(spriteMesh("rod",rod,16,alpha));
+    assert(point && glm::length(*point-tip)<.0001f && !rodSpriteTip({}));
+    assert(!stockSpyglass("{}", "{}") && !stockSpyglass("", "null"));
+    auto spyglass=spyglassMesh();
+    assert(spyglass.size()==1 && spyglass[0].texture=="textures/entity/spyglass");
+    assert(spyglass[0].quads.size()==11);
+    for (auto const& quad:spyglass[0].quads) {
+        for (auto const& v:quad) {
+            assert(v.u>=0 && v.u<=1 && v.v>=0 && v.v<=1);
+            assert(std::abs(v.x)<2 && std::abs(v.y)<9 && std::abs(v.z)<2);
+        }
+    }
+    std::cout<<"Passed native fishing rod and spyglass placement\n";
+}
+
 int main(int argc,char** argv) {
+    nativeTools();
     if (argc<2 || argc>3) return 2;
     pairedTools();
     pairedShields();

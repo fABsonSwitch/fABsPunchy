@@ -55,6 +55,30 @@ std::shared_ptr<ThirdBanks const> thirdBank(std::string_view id,bool items3D) {
     return items3D ? thirdMeshes.load() : nullptr;
 }
 
+// Called by a local stock-rig body pass after its view and foreign-mode
+// guards. Bit 0 is the main hand and bit 1 the offhand. No calls back
+// into the querying DLL. Rendering still validates the actual actor and socket.
+extern "C" __declspec(dllexport) std::uint32_t Punchy_ThirdItemMaskV1(
+    char const* main, char const* off, std::uint32_t usingMask) noexcept {
+    if (!enabled || !main || !off || usingMask>2) return 0;
+    auto cfg=settings::read();
+    if (!cfg || !cfg->enableMod) return 0;
+    try {
+        auto handles=[&](std::string_view id,std::string_view opposite,unsigned bit) {
+            if (id.empty() || id=="minecraft:air") return false;
+            auto banks=thirdBank(id,cfg->items3D);
+            if (!banks || cfg->blockedHand(id,opposite) || items::lookup(id)) return false;
+            if (id=="minecraft:bow" || id=="minecraft:crossbow")
+                return cfg->items3D && third::bow::complete(*banks,id=="minecraft:crossbow");
+            if (!third::supportsItem(id,(usingMask&bit)!=0)) return false;
+            if (id=="minecraft:lodestone_compass") id="minecraft:compass";
+            auto const& bank=bit==1 ? banks->right : banks->left;
+            return bank.find(id)!=bank.end();
+        };
+        return (handles(main,off,1)?1u:0u) | (handles(off,main,2)?2u:0u);
+    } catch (...) { return 0; }
+}
+
 void loadThird(ll::mod::NativeMod& mod) {
     try {
         auto dir = mod.getConfigDir();

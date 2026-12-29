@@ -74,7 +74,7 @@ struct Panel {
         set(selected,profiles::get(target,scope,key(),off)[selected]+step*profiles::range(target,selected).step);
     }
     void save(){error=!profiles::save();}
-    void draw(UIRenderContext& ui,float w,float h,bool click,bool right) {
+    void draw(UIRenderContext& ui,IClientInstance& client,float w,float h,bool click,bool right) {
         static constexpr char const* labels[]{"Offset X","Offset Y","Offset Z","Rotation X","Rotation Y","Rotation Z","Scale","Pivot X","Pivot Y","Pivot Z"};
         mce::Color border(.055f,.055f,.06f,1.f),bg(.245f,.245f,.255f,1.f),light(.84f,.84f,.86f,1.f),white(1.f,1.f,1.f,1.f),gold(1.f,.73f,.08f,1.f);
         // Leave the hand being edited visible. Pointer events are in screen
@@ -107,7 +107,8 @@ struct Panel {
         if(button(53,27,40,"Off",off)&&!off){off=true;scope=Scope::Item;target=held[off].id=="minecraft:air"?Target::Arm:Target::Item;resetScroll();}
         auto cfg=settings::read();
         bool line=fishing::editable(held[off].id,off,
-            cfg->items3D && cfg->showArms && !cfg->blocked(held[off].id),bool(fishing::tip.load()));
+            cfg->showArms && !cfg->blocked(held[off].id),fishing::lineHookReady.load()) &&
+            ((cfg->items3D && fishing::tip.load()) || attachable::nativeTool(client,fishing::rod).line);
         if (!line && target==Target::Line) {target=Target::Item;resetScroll();}
         auto cell=(a-99)/(line?3:2);
         auto tab=[&](int i,Target t,std::string s,bool ok){
@@ -272,7 +273,7 @@ inline void render(ll::event::BeforeUIRenderEvent& e){
                 panel.x=point.x/panel.scale;panel.y=point.y/panel.scale;
             }
             panel.slide();
-            panel.draw(ui,size.x/panel.scale,size.y/panel.scale,click,right);
+            panel.draw(ui,ui.mClient,size.x/panel.scale,size.y/panel.scale,click,right);
             click=right=false;
             close=panel.close;
         }

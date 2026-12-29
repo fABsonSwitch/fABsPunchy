@@ -77,6 +77,24 @@ int main(int argc,char** argv) try {
     CHECK(bow::ammo("minecraft:arrow")==8 && bow::ammo("minecraft:tipped_arrow")==8);
     CHECK(bow::ammo("minecraft:fireworks")==9 && bow::ammo("minecraft:firework_rocket")==9);
     CHECK(bow::ammo("minecraft:air")==0 && bow::ammo("")==0 && bow::ammo("other:rocket")==-1);
+    struct Projectile {
+        std::string_view name;
+        bool isNull() const {return name.empty();}
+        auto getTypeName() const {return name;}
+    };
+    struct Stack { Projectile const* mChargedItem; };
+    Projectile empty{},arrow{"minecraft:arrow"},tipped{"minecraft:tipped_arrow"},
+               rocket{"minecraft:fireworks"},firework{"minecraft:firework_rocket"},custom{"custom:charge"};
+    CHECK(bow::chargedFrame(Stack{},Stack{&empty})==0);
+    CHECK(bow::chargedFrame(Stack{&arrow},Stack{&tipped})==8);
+    CHECK(bow::chargedFrame(Stack{&rocket},Stack{&firework})==9);
+    for(auto loaded:{&arrow,&rocket,&custom}) {
+        CHECK(bow::chargedFrame(Stack{loaded},Stack{})==-1);
+        CHECK(bow::chargedFrame(Stack{},Stack{loaded})==-1);
+    }
+    CHECK(bow::chargedFrame(Stack{&arrow},Stack{&rocket})==-1);
+    CHECK(bow::chargedFrame(Stack{&rocket},Stack{&arrow})==-1);
+    CHECK(bow::chargedFrame(Stack{&custom},Stack{&custom})==-1);
     for(int quick=0;quick<=4;++quick) {
         int duration=25-5*quick;
         for(int t=0;t<=duration+1;++t) {

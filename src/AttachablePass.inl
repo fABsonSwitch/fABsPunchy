@@ -12,6 +12,8 @@ void prepareRanged(BaseActorRenderContext& ctx,Actor const& actor,bool items3D) 
         models::Library native;
         for (auto const& frame:attachable::rangedFrames)
             native[std::string{frame.texture}].emplace_back().texture=frame.texture;
+        for (auto path:{"textures/items/fishing_rod_uncast","textures/items/fishing_rod_cast","textures/entity/spyglass"})
+            native[path].emplace_back().texture=path;
         if (!models::requestTextures(ctx,native)) return;
         client=&ctx.mClientInstance;
         level=actor.mLevel;

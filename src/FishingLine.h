@@ -10,6 +10,7 @@ namespace punchy::fishing {
 inline constexpr auto rod="minecraft:fishing_rod";
 inline constexpr auto castModel="minecraft:fishing_rod#fishing_rod_cast_3d";
 inline std::atomic<std::shared_ptr<glm::vec3 const>> tip;
+inline std::atomic_bool lineHookReady{};
 inline bool finite(glm::vec3 p) {
     return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z);
 }

@@ -64,6 +64,18 @@ constexpr int ammo(std::string_view loaded) {
     if (loaded=="minecraft:fireworks" || loaded=="minecraft:firework_rocket")return 9;
     return -1;
 }
+// A queued render copy and a live crossbow can share the same ID, aux
+// and user tag while carrying different nested ItemInstances. Compare
+// visual frames so equivalent arrow and firework aliases still match.
+template<class Stack> int chargedFrame(Stack const& held,Stack const& submitted) {
+    auto frame=[](Stack const& stack) {
+        if (!stack.mChargedItem || stack.mChargedItem->isNull()) return 0;
+        auto id=ammo(stack.mChargedItem->getTypeName());
+        return id>0?id:-1;
+    };
+    auto loaded=frame(held);
+    return loaded==frame(submitted)?loaded:-1;
+}
 constexpr int replicated(int frame,bool charging,bool secondBow,bool crossbow=false) {
     // Stock controllers select default and pulling_0..2 with
     // query.get_animation_frame. Crossbow frames 4/5 are arrow/rocket.

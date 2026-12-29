@@ -750,6 +750,17 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         }
     }
     auto meshBank = allowLocal ? firstBank(item.getTypeName(),cfg->items3D) : nullptr;
+    std::shared_ptr<glm::vec3 const> nativeTip;
+    if (allowLocal && grip==Grip::Reserved) {
+        auto const id=item.getTypeName();
+        if ((id=="minecraft:spyglass" || (id==fishing::rod && fishing::lineHookReady.load())) &&
+            (!meshBank || !meshBank->contains(id))) {
+            auto tool=attachable::nativeTool(ctx.mClientInstance,id);
+            meshBank=std::move(tool.models);
+            nativeTip=std::move(tool.line);
+        }
+        if (!busy && id=="minecraft:empty_map") grip=Grip::General;
+    }
     bool customModel = meshBank && (meshBank->contains(item.getTypeName()) ||
         (item.getTypeName()=="minecraft:lodestone_compass" && meshBank->contains("minecraft:compass")));
     auto attachment = allowLocal ? localAttachment(ctx,item,meshBank.get()) : nullptr;
@@ -1971,7 +1982,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     if (pass.modelsEnabled && pass.useArmFrame && !pass.binding && !pass.hideMain && !pass.handoff &&
         !item.isNull() && item.getTypeName()==fishing::rod && !actual.isNull() && actual.sameItemAndAuxAndBlockData(item) &&
         actual.hasSameUserData(item) && actor->mLevel && !screen.camera.projectionMatrixStack->stack->empty()) {
-        if (auto point=fishing::tip.load()) {
+        if (auto point=nativeTip ? nativeTip : fishing::tip.load()) {
             auto* hook=actor->getLevel().fetchEntity(*actor->mFishingHookID,false);
             if (hook && !hook->mRemoved && hook->getEntityTypeId()==ActorType::FishingHook &&
                 hook->getOwner()==actor && hook->getDimensionId()==actor->getDimensionId()) {
@@ -2379,6 +2390,9 @@ public:
         } catch (std::exception const& e) {
             mod.getLogger().warn("Animation cache unavailable. Keeping built-in motion. {}", e.what());
         }
+        rodLine=rodLine || RodLine::hook()>=0;
+        fishing::lineHookReady.store(rodLine);
+        if (!rodLine) mod.getLogger().warn("Keeping native fishing line placement");
         try {
             auto path = mod.getConfigDir() / "held.bin";
             if (std::filesystem::exists(path)) {
@@ -2386,9 +2400,7 @@ public:
                 mod.getLogger().info("Loaded {} held item models", data->size());
                 if (auto rod=data->find(fishing::castModel); rod!=data->end() && data->contains(fishing::rod)) {
                     if (auto point=fishing::modelTip(rod->second)) {
-                        rodLine=rodLine || RodLine::hook()>=0;
                         if (rodLine) fishing::tip.store(std::make_shared<glm::vec3 const>(*point));
-                        else mod.getLogger().warn("Keeping native fishing line placement");
                     }
                 }
                 meshes.store(std::move(data));
@@ -2425,6 +2437,7 @@ public:
     bool disable() {
         enabled = false;
         bool usesStopped=useHooks.disable();
+        fishing::lineHookReady.store(false);
         fishing::tip.store(nullptr);
         if (rodLine && RodLine::unhook()) rodLine=false;
         library.store(nullptr);

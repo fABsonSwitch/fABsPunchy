@@ -72,6 +72,8 @@ bool drawWorldBow(ItemStack const& item,AttachableSlotIndex slot,RenderParams& p
     auto const& held=left?actor.getOffhandSlot():actor.getCarriedItem();
     auto const& other=left?actor.getCarriedItem():actor.getOffhandSlot();
     if(!third::equipped(held,item))return false;
+    int charged=crossbow?third::bow::chargedFrame(held,item):0;
+    if(charged<0)return false;
     bool enchanted=held.isEnchanted() || item.isEnchanted();
     if (enchanted && third::bow::GlintScope::claimed(&actor,context,left,crossbow))return true;
     if (data && data->glint)return false;
@@ -79,11 +81,7 @@ bool drawWorldBow(ItemStack const& item,AttachableSlotIndex slot,RenderParams& p
                               Owner::Standalone;
     auto opposite=other.isNull()?std::string{}:other.getTypeName();
     if(!third::bow::enabled(owner,cfg->blockedHand(id,opposite),bool(items::lookup(id))))return false;
-    int frame=-1;
-    if(crossbow && held.mChargedItem && !held.mChargedItem->isNull()) {
-        frame=third::bow::ammo(held.mChargedItem->getTypeName());
-        if(frame<=0)return false;
-    }
+    int frame=charged?charged:-1;
     third::mob::Layout layout;
     if(actor.isPlayer()) {
         auto& player=static_cast<Player&>(actor);
