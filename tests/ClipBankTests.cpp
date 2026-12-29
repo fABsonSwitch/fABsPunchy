@@ -50,6 +50,26 @@ static void checkTraversal(punchy::clips::Bank const& bank) {
             "busy main hand suppresses only its stroke");
     for (int i=0; i<7; ++i) overlay.step(bank,{},1);
     require(overlay.current.mode==T::None,"stopping releases hands");
+    q={};
+    q.wet=true;
+    q.side=.001f;
+    q.forward=-.0008f;
+    require(!q.waterIntent().any() && T::select(q)==T::None,"resting stick drift");
+    q.keys.right=true;
+    overlay.step(bank,q,1);
+    require(overlay.current.mode==T::Surface && overlay.current.weight[0]==0 &&
+            overlay.current.weight[1]>0,"direction key after axis consumption");
+    q.side=.002f;
+    require(q.waterIntent().left && !q.waterIntent().right,"analog input overrides its own axis");
+    q.keys.down=true;
+    q.side=0;
+    q.keys.right=false;
+    require(q.waterIntent().any() && T::select(q)==T::None,"reverse input cancels passive sinking");
+    q.keys.left=q.keys.right=true;
+    q.immersed=true;
+    overlay.step(bank,q,1);
+    require(overlay.current.mode==T::Dive && overlay.current.weight[0]>0 &&
+            overlay.current.weight[1]>0,"opposite side keys engage both strokes");
     for (auto mode : {T::Ladder,T::Dive,T::Surface}) {
         auto clip = T::find(bank,mode);
         require(clip,"missing traversal clip");

@@ -888,6 +888,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     TransferModel handoff;
     bool playing{};
     bool animate;
+    bool mapSupport{};
     {
         std::lock_guard lock(swingMutex);
         auto& state = slots[slot];
@@ -1088,12 +1089,14 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
                            !actor->isSneaking() && !actor->isGliding() && !actor->isInWater() && !busy;
             bool wet = overlay && cfg->enableSwimAnimation && actor->isInWater();
             bool support = wet && supportedInWater(*actor);
+            Traversal::Keys keys{};
             if (animate && bankForEquip && cfg->showArms) {
                 sampleWorld(state,*actor,side,forward,wet,support,immersed,grounded,delta.y,fall,
                             input.swimming,cfg->enableSwimAnimation && overlay);
                 auto& ride=state.environment.ride;
                 if (cfg->disableBoatFirstPersonAnimations) ride.disableRowing();
-                if (movement && ride.kind!=RidePlayback::Kind::None) {
+                bool waterInput=state.environment.swimEnabled && (wet || immersed || state.environment.water.shallow);
+                if (movement && (ride.kind!=RidePlayback::Kind::None || waterInput)) {
                     if (ride.kind==RidePlayback::Kind::Boat) {
                         auto const& paddles=*movement->mIsPaddling;
                         ride.paddles(paddles[unsigned(SharedTypes::Side::Left)],
@@ -1104,16 +1107,19 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
                         !movement->mFlagValues->test(unsigned(::MoveInputComponent::Flag::MoveInputStateLocked));
                     auto down=[&](F key) { return unlocked && movement->mInputState->mFlagValues->test(unsigned(key)); };
                     bool ul=down(F::UpLeft),ur=down(F::UpRight),dl=down(F::DownLeft),dr=down(F::DownRight);
-                    ride.steer(down(F::Up) || ul || ur,down(F::Down) || dl || dr,
-                               down(F::Left) || ul || dl,down(F::Right) || ur || dr);
+                    keys={down(F::Up) || ul || ur,down(F::Down) || dl || dr,
+                          down(F::Left) || ul || dl,down(F::Right) || ur || dr};
+                    if (ride.kind!=RidePlayback::Kind::None)
+                        ride.steer(keys.up,keys.down,keys.left,keys.right);
                 }
             } else state.environment={};
             Traversal::Input motionInput{
                 forward,side,delta.y,grounded,jump,input.climbing && cfg->enableClimbAnimation,
                 wet,immersed && cfg->enableSwimAnimation,support,input.swimming,sprint,
                 blockMain || busy || bool(actor->mAttackAnim) || bool(actor->mOAttackAnim),
-                blockOff
+                blockOff,keys
             };
+            state.environment.water.moving=motionInput.waterIntent().any();
             auto tune = motion_detail::tuning(*cfg, false);
             auto tilt = [](ItemStack const& stack, Grip kind) {
                 return stack.isNull() || (!stack.mBlock && kind != Grip::Blade &&
@@ -1315,6 +1321,17 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
                 playing=change.mainActive || change.offActive;
             }
         }
+        // Only the offhand owns the live raster. Keep the ordinary primary
+        // renderer and its wrist, even when no replacement pack is selected.
+        if (animate && mapGrip && mapGrip->hands.off && !mapGrip->hands.main &&
+            secondary==Grip::Reserved && allowLocal && !busy && !blocking && !rangedWeapon &&
+            !inspect.actor && !playing && !selectedVisual && !special.active && !use.active &&
+            !consume.sync && third::equipped(actual,item)) {
+            auto const id=item.getTypeName();
+            bool sameModel=attachment && meshBank && meshBank->contains(id) && attachment==&meshBank->at(id);
+            mapSupport=maps::companion(id,sameModel) && (!attachment || sameModel || attachable::handheld(id));
+        }
+        bool mapLantern=mapSupport && lanternMain;
         // Explicit actions own their hands. Keep the background movement
         // clocks current so finishing an action does not restart a stroke.
         bool available=animate && cfg->showArms && !binding && grip!=Grip::Reserved && secondary!=Grip::Reserved;
@@ -1340,6 +1357,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             else if (busy) ride.claim(offUsing);
             if (ready.active) ride.claim(ready.left,!ready.left);
         }
+        if (mapLantern) q.water.offBusy=q.ride.offBusy=true;
         q.water.offItem=!other.isNull();
         auto const mainType=item.isNull()?std::string{}:item.getTypeName();
         q.water.mainId=mainType;
@@ -1379,7 +1397,8 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         edge.primaryBusy=occupied || !available || blockMain || blockOff;
         edge.offItem=!other.isNull();
         auto reaction=reactions[slot].sample(bankForEquip.get(),tick,ctx.mFrameAlpha,edge);
-        world=state.mobility.update(available?bankForEquip.get():nullptr,key,
+        // The independent lantern pack keeps its hook motion in both item modes.
+        world=state.mobility.update((available || mapLantern)?bankForEquip.get():nullptr,key,
             other.isNull()?-1:int(other.getId()),tick,ctx.mFrameAlpha,q,stroke,reaction);
         if (bare && !riding && !actor->isGliding() && !immersed &&
             !input.swimming && !input.crawling && !input.climbing && !low[0].active)
@@ -1405,16 +1424,6 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             if (!blockOff) tunedOff = editor::resolve(*profilesNow,other,true);
         }
     }
-    // Only release the ordinary model path after both hand owners and the
-    // live map are settled. Preserve the native pair for special item use,
-    // attachables, handovers, missing models and reserved primary items.
-    bool mapSupport=mapGrip && mapGrip->hands.off && !mapGrip->hands.main &&
-        secondary==Grip::Reserved && allowLocal && cfg->items3D && !busy && !blocking &&
-        !rangedWeapon && !inspect.actor && !playing && !selectedVisual &&
-        !special.active && !use.active && !consume.sync &&
-        !item.isNull() && gripFor(item.getTypeName())!=Grip::Reserved && handItem(item.getTypeName()) &&
-        meshBank && meshBank->contains(item.getTypeName()) && third::equipped(actual,item) &&
-        (!attachment || attachment==&meshBank->at(item.getTypeName()));
     if (mapSupport) secondary=Grip::General;
     if (secondary == Grip::Reserved || grip == Grip::Reserved) {
         if (busy || (tuned == profiles::Pose{} && tunedOff == profiles::Pose{})) return draw();

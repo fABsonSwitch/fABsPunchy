@@ -8,10 +8,23 @@ namespace punchy {
 // does not restart the animation or jump when clip lengths differ.
 struct Traversal {
     enum Mode { None, Ladder, Down, Surface, Dive };
+    struct Keys {
+        bool up{},down{},left{},right{};
+        bool any() const { return up || down || left || right; }
+    };
     struct Input {
         float forward{}, side{}, vertical{};
         bool grounded{}, jump{}, ladder{}, wet{}, immersed{}, support{}, swimming{}, sprint{};
         bool mainBusy{}, offBusy{};
+        Keys keys{};
+        // MovementIntent.fromAxes resolves each axis before trying the
+        // cooked buttons. Opposite lateral keys can request both arms.
+        Keys waterIntent() const {
+            auto k=keys;
+            if (std::abs(forward)>.001f) { k.up=forward>0; k.down=forward<0; }
+            if (std::abs(side)>.001f) { k.left=side>0; k.right=side<0; }
+            return k;
+        }
     };
     struct Layer {
         clips::Hand hand{};
@@ -29,7 +42,8 @@ struct Traversal {
             if (q.vertical > .02f || q.forward > 0 || q.jump) return Ladder;
             if (!q.grounded && q.vertical < -.02f) return Down;
         }
-        if (!(q.forward > 0 || q.side != 0)) return None;
+        auto move=q.waterIntent();
+        if (!(move.up || move.left || move.right)) return None;
         if (q.immersed && (q.swimming || !q.support)) return Dive;
         if (q.wet && !q.support) return Surface;
         return None;
@@ -60,10 +74,11 @@ struct Traversal {
             previous.phase -= integral;
             current.phase -= integral;
         }
-        bool lateral = water(mode) && q.forward <= 0 && !q.mainBusy && !q.offBusy;
+        auto move=q.waterIntent();
+        bool lateral = water(mode) && !move.up && !q.mainBusy && !q.offBusy;
         for (int i=0; i!=2; ++i) {
             bool blocked = i ? q.offBusy : q.mainBusy;
-            bool wanted = active && !blocked && (!lateral || (i ? q.side < 0 : q.side > 0));
+            bool wanted = active && !blocked && (!lateral || (i ? move.right : move.left));
             // Five ticks for the quarter-second entrance and return.
             current.weight[i] = blocked ? 0.f : std::clamp(current.weight[i]+(wanted ? .2f : -.2f),0.f,1.f);
             if (blocked) previous.weight[i] = 0;

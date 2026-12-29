@@ -82,7 +82,6 @@ void sampleWorld(PlayerSlot& state,LocalPlayer& actor,float side,float forward,b
     w.support=support;
     w.immersed=submerged;
     w.swimming=swimming;
-    w.moving=side!=0 || forward!=0;
     w.grounded=grounded;
     w.flying=actor.isFlying();
     w.gliding=actor.isGliding();

@@ -140,9 +140,9 @@
       "bones": {
         "leftarm": {
           "position": [
-            "(v.fabs_punchy_map_left ?? 0) ? (((v.fabs_punchy_support ?? 0) ? 0 : -17.040533) - v.bob_animation * math.sin(-q.walk_distance * 180) * v.hand_bob * 9.75) : (-14.50 + variable.is_horizontal_splitscreen * 2.0 + variable.is_vertical_splitscreen * 8.7)",
-            "(v.fabs_punchy_map_left ?? 0) ? (((v.fabs_punchy_support ?? 0) ? 0 : -7.148826 - 10 * (2 - (v.fabs_punchy_map_left ?? 0))) + v.bob_animation * (math.abs(math.cos(-q.walk_distance * 180)) * v.hand_bob * 15 - v.short_arm_offset_left)) : (-8.250 + variable.short_arm_offset_left)",
-            "(v.fabs_punchy_map_left ?? 0) ? ((v.fabs_punchy_support ?? 0) ? 0 : 6.203308) : (11.50 + variable.is_horizontal_splitscreen * 0.5)"
+            "(v.fabs_punchy_map_left ?? 0) ? (((v.fabs_punchy_support ?? 0) ? 0 : -17.180533) - v.bob_animation * math.sin(-q.walk_distance * 180) * v.hand_bob * 9.75) : (-14.50 + variable.is_horizontal_splitscreen * 2.0 + variable.is_vertical_splitscreen * 8.7)",
+            "(v.fabs_punchy_map_left ?? 0) ? (((v.fabs_punchy_support ?? 0) ? 0 : -6.228826 - 10 * (2 - (v.fabs_punchy_map_left ?? 0))) + v.bob_animation * (math.abs(math.cos(-q.walk_distance * 180)) * v.hand_bob * 15 - v.short_arm_offset_left)) : (-8.250 + variable.short_arm_offset_left)",
+            "(v.fabs_punchy_map_left ?? 0) ? ((v.fabs_punchy_support ?? 0) ? 0 : 5.823308) : (11.50 + variable.is_horizontal_splitscreen * 0.5)"
           ],
           "rotation": [
             "(v.fabs_punchy_map_left ?? 0) ? ((v.fabs_punchy_support ?? 0) ? 0 : 79.96017) : (195.0)",

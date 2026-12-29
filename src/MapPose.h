@@ -3,9 +3,20 @@
 #include <algorithm>
 #include <cmath>
 #include <optional>
+#include <string_view>
+#include "Motion.h"
 #include <glm/gtc/matrix_transform.hpp>
 
 namespace punchy::maps {
+
+// Active spyglass zoom has already yielded to the native camera. Its
+// idle model must be present before moving the wrist. Empty maps can
+// use a stock sprite. Other reserved tools keep their native pass.
+constexpr bool companion(std::string_view id,bool hasIdleModel) {
+    if (!id.starts_with("minecraft:") || id=="minecraft:air") return false;
+    if (id=="minecraft:spyglass") return hasIdleModel;
+    return id=="minecraft:empty_map" || gripFor(id)!=Grip::Reserved;
+}
 
 struct Hands {
     std::optional<float> main,off;
@@ -17,6 +28,10 @@ struct Hands {
         return std::clamp(h,0.f,1.f);
     }
 };
+
+// Left-hand adjustment in player animation pixels, shared by the sheet
+// and the paired model sleeve. Matches map_hold_off_hand in the pack.
+inline constexpr glm::vec3 leftShift{-.14f,.92f,-.38f};
 
 // The native paper uses the world lens (70 degrees at the reference FOV).
 // This square fits the 3.2d main-hand map in that lens, top left to bottom right.
@@ -39,6 +54,7 @@ inline glm::mat4 sheet(float handHeight,bool left=false) {
         result[3]+=result[0];
         result[0]=-result[0];
         for (int i=0;i<4;++i) result[i].x=-result[i].x;
+        result[3]+=glm::vec4{leftShift*glm::vec3{1,1,-1}*.05859375f,0};
     }
     return result;
 }
@@ -48,7 +64,8 @@ inline glm::mat4 sheet(float handHeight,bool left=false) {
 // to the unmodified player frame, just like the live sheet.
 inline glm::mat4 offArm(float height) {
     static auto const raised=[] {
-        auto arm=glm::translate(glm::mat4{1},{5-17.040533f,2+7.148826f,6.203308f});
+        auto bind=glm::vec3{5-17.040533f,2+7.148826f,6.203308f};
+        auto arm=glm::translate(glm::mat4{1},bind+leftShift*glm::vec3{1,-1,1});
         arm=glm::rotate(arm,glm::radians(-188.56324f),{0,0,1});
         arm=glm::rotate(arm,glm::radians(-6.46188f),{0,1,0});
         arm=glm::rotate(arm,glm::radians(79.96017f),{1,0,0});

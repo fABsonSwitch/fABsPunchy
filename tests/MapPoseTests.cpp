@@ -1,4 +1,5 @@
 #include "ArmFrame.h"
+#include "LanternMotion.h"
 #include "Traversal.h"
 #include "MapPose.h"
 #include <cassert>
@@ -12,6 +13,16 @@ static glm::vec2 project(glm::vec3 point,float w=1122,float h=630) {
 }
 
 int main() {
+    for (bool model:{false,true}) {
+        for (auto id:{"minecraft:lantern","minecraft:soul_lantern","minecraft:apple",
+                      "minecraft:empty_map","minecraft:iron_sword","minecraft:stone"})
+            assert(maps::companion(id,model));
+        for (auto id:{"minecraft:filled_map","minecraft:map","minecraft:bow","minecraft:crossbow",
+                      "minecraft:shield","minecraft:fishing_rod","minecraft:iron_spear",
+                      "minecraft:trident","minecraft:air","mod:lantern",""})
+            assert(!maps::companion(id,model));
+        assert(maps::companion("minecraft:spyglass",model)==model);
+    }
     auto const sheet=maps::sheet(1.f);
     glm::vec3 u=sheet[0],v=sheet[1],z=sheet[2],tl=sheet[3];
     assert(std::abs(glm::length(u)-.5f)<1.e-6f && std::abs(glm::length(v)-.5f)<1.e-6f);
@@ -68,10 +79,20 @@ int main() {
     assert(!maps::placement(glm::mat4{1},glm::mat4{0},1));
     auto const left=maps::sheet(1.f,true);
     assert(glm::determinant(glm::mat3(left))>0);
+    assert(glm::distance(project(left[3]),{230,420})<3.f);
+    assert(glm::distance(project(left[3]+left[0]),{467,374})<3.f);
+    assert(glm::distance(project(left[3]+left[0]+left[1]),{520,587})<3.f);
+    for (float length:{9.5f,10.f}) {
+        auto wrist=project(root*maps::offArm(1.f)*glm::vec4{-1,length,-2,1});
+        auto a=project(left[3]),b=project(left[3]+left[1]);
+        auto edge=std::lerp(a.x,b.x,(wrist.y-a.y)/(b.y-a.y));
+        assert(wrist.x>edge && wrist.x-edge<16.f);
+    }
     for (float x:{0.f,.1f,.5f,.9f,1.f}) for (float y:{0.f,.5f,1.f}) {
         auto p=sheet*glm::vec4{1-x,y,0,1};
         auto q=left*glm::vec4{x,y,0,1};
-        assert(glm::length(q-p*glm::vec4{-1,1,1,1})<1.e-6f);
+        auto shift=glm::vec4{maps::leftShift*glm::vec3{1,1,-1}*.05859375f,0};
+        assert(glm::length(q-p*glm::vec4{-1,1,1,1}-shift)<1.e-6f);
         assert(project(q+left[0]*.01f).x>project(q).x);
         assert(project(q+left[1]*.01f).y>project(q).y);
         assert((q-left[2]*.01f).z>q.z);
@@ -91,6 +112,12 @@ int main() {
         auto sway=glm::rotate(glm::mat4{1},.1f*std::sin(t),{1,0,0});
         auto target=glm::inverse(view)*sway*root*maps::offArm(.5f+.5f*std::sin(t*.5f));
         auto motion=glm::rotate(glm::translate(glm::mat4{1},{.15f*std::cos(t),0,0}),t,{0,0,1});
+        if (frame%2) {
+            auto item=motion;
+            LanternMotion::apply(motion,item,{30.f*std::sin(t),20.f*std::cos(t)},false);
+            auto hook=glm::vec4(LanternMotion::hook(false),1);
+            assert(glm::length(motion*hook-item*hook)<1.e-5f);
+        }
         auto parent=armToWorld(view)*motion*armModelFrame();
         auto sleeve=sleeveFromLocal(glm::inverse(parent)*target);
         auto angle=glm::radians(sleeve.turn+glm::vec3{95,48,-115});
