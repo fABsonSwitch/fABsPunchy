@@ -93,6 +93,8 @@ int check() {
     assert(defaults->enableSway && defaults->enableCustomWalk && defaults->enableSprintArmSwing);
     assert(defaults->enableFallArmAnimation && defaults->enableClimbAnimation);
     assert(defaults->enableSwimAnimation && defaults->enableCrawlAnimation);
+    assert(defaults->enableElytraFlightAnimation && defaults->enableFreezeShake &&
+           defaults->enableFreezeArmOverlay && defaults->enableMud && defaults->enableBurn);
     assert(defaults->animationSpeed == 5.5f && defaults->sprintArmSwingIntensity == 1.f);
     assert(defaults->sprintArmSwingSpeed == 0.f && defaults->inspectKey == 'I' && defaults->inspectOldKey == 'J');
     assert(defaults->inspectReworkKey == 0 && defaults->editorKey == 'P');
@@ -157,7 +159,7 @@ int check() {
     assert(start(dir) && !registered && stop());
     fixture(*api);
     assert(start(dir) && registered);
-    assert(categories == 3 && flags == 10 && numbers == 4 && keyCount == 4 && saves == 1);
+    assert(categories == 4 && flags == 15 && numbers == 4 && keyCount == 4 && saves == 1);
     assert(getModels(nullptr) == 1.);
     setModels(nullptr, .2);
     setModels(nullptr, std::numeric_limits<double>::quiet_NaN());
@@ -209,6 +211,7 @@ int check() {
         if (setting.field != &Config::enableMod) setToggle(&setting, 0);
     }
     for (auto& setting : movement) setToggle(&setting, 0);
+    for (auto& setting : effects) setToggle(&setting, 0);
     setNumber(&sliders[0], 7.2);
     setNumber(&sliders[1], -2.5);
     setNumber(&sliders[2], -.4);
@@ -249,6 +252,8 @@ int check() {
     assert(!loaded->showArms && !loaded->enableSway && !loaded->enableCustomWalk && !loaded->enableSprintArmSwing);
     assert(!loaded->enableFallArmAnimation && !loaded->enableClimbAnimation);
     assert(!loaded->enableSwimAnimation && !loaded->enableCrawlAnimation);
+    assert(!loaded->enableElytraFlightAnimation && !loaded->enableFreezeShake &&
+           !loaded->enableFreezeArmOverlay && !loaded->enableMud && !loaded->enableBurn);
     assert(loaded->animationSpeed == 7.2f && loaded->sprintArmSwingIntensity == -2.5f && loaded->sprintArmSwingSpeed == -.4f);
     char ids[64]{};
     getExclusions(nullptr, ids, sizeof(ids));

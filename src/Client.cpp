@@ -416,6 +416,7 @@ struct Pass {
     bool attachmentDrawn{},rangedNative{};
     ItemStack const* offAttachment{};
     OffhandCache<ItemStack> offCache{};
+    OffhandCache<ItemStack> crossbowCache{};
     models::Model const* offAttachmentModel{};
     bool offAttachmentDrawn{}, offAttachmentNative{}, flatOff{}, companion{};
     ArmVisibility* playerVisibility{};
@@ -793,6 +794,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     CrawlPose low[2]{};
     Change::Pose change;
     std::string projectile;
+    bool finalPull{};
     TransferModel handoff;
     bool playing{};
     bool animate;
@@ -1160,6 +1162,9 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             };
             bool outgoing=(change.mainActive && !change.raising) || state.equip.mainChanged(carried,held.main);
             projectile=state.ranged.select(carried,item.getId(),outgoing,tick,charge(selected),charge(item));
+            finalPull=state.ranged.finalPull(carried,rangedStackId(selected),tick,remaining,rangedUse,
+                !outgoing && projectile.empty() && special.meshStarted &&
+                special.action==SpecialPlayback::Action::Load);
         } else state.ranged={};
         if(changesAllowed && !change.mainActive && hold==Change::Hold::Free) {
             if(hit.active)state.equip.rememberAction({hit.hand.arm,
@@ -1245,11 +1250,13 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             bool hotOff=!secondaryStack.isNull() && ArmEffects::hot(secondaryStack.getTypeName());
             auto otherPhase=change.offActive && !change.transfer ? (hotOff?Phase::In:Phase::Out) : Phase::None;
             overlays=effects::states[slot].sample(key,tick,ctx.mFrameAlpha,
-                !actual.isNull() && ArmEffects::hot(actual.getTypeName()),hotOff,phase,otherPhase);
+                !actual.isNull() && ArmEffects::hot(actual.getTypeName()),hotOff,phase,otherPhase,
+                {cfg->enableFreezeShake,cfg->enableFreezeArmOverlay,cfg->enableMud,cfg->enableBurn});
         }
         q.ride.mainItem=RidePlayback::Input::occupiesGrip(mainType);
         q.ride.offItem=RidePlayback::Input::occupiesGrip(offType);
         q.dive=state.traversal.current.mode==Traversal::Dive;
+        q.flight.disabled=!cfg->enableElytraFlightAnimation;
         q.flight.swimTrack=q.dive;
         q.flight.offChanging=change.offActive;
         q.flight.suppressWalkSway=!view.sway || riding;
@@ -1366,7 +1373,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     pass.offUseTicks=remaining;
     RangedAttachment ranged;
     if (rangedWeapon && pass.modelsEnabled) {
-        ranged=rangedAttachment(ctx,*actor,item,meshBank.get(),remaining,special.meshStarted,projectile);
+        ranged=rangedAttachment(ctx,*actor,item,meshBank.get(),remaining,special.meshStarted,projectile,finalPull);
         attachment=ranged.model;
         // A missing draw stage belongs to the native attachable. The
         // ordinary item path only knows the unloaded standby model.
@@ -1904,6 +1911,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     current = &pass;
     draw();
     pass.offCache.restore();
+    pass.crossbowCache.restore();
     // The old stack may still be empty or batched into the player. Only
     // issue a missing item pass after seeing the player's actual palm.
     if (pass.switchVisual && !pass.switchDrawn && !pass.attachmentDrawn && pass.hasPalm &&

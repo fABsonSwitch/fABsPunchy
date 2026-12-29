@@ -46,6 +46,20 @@ struct Sim {
 int failed=0;
 void check(bool ok,std::string const& what) { std::cout<<(ok?"PASS ":"FAIL ")<<what<<'\n'; failed+=!ok; }
 int main(int,char** argv) {
+    {
+        Selection held{7,0,4,bow};
+        RangedLoad load;
+        auto use=[&](int tick,int remaining,int stack=14,bool loading=true) {
+            return load.finalPull(held,stack,tick,remaining,remaining>0,loading);
+        };
+        check(!use(21,2) && !use(22,0),"early cancellation keeps the empty model");
+        check(!use(31,1) && use(32,0) && use(32,0) && !use(33,0),"bridge only the acknowledgement tick");
+        check(!use(41,1) && !use(42,0,15) && !use(42,0),"different stack invalidates final pull");
+        check(!use(51,1) && !use(52,0,14,false),"confirmed load takes precedence");
+        use(61,1);
+        held.slot++;
+        check(!use(62,0),"slot change never inherits a pull");
+    }
     auto bank=clips::Bank::read(argv[1]);
     std::string const arrow="minecraft:arrow", rocket="minecraft:firework_rocket";
     for(auto const& p:{arrow,rocket}) {

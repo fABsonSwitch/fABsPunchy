@@ -27,7 +27,7 @@ LL_TYPE_INSTANCE_HOOK(ObserveEnvironment, ll::memory::HookPriority::Normal, Loca
     std::lock_guard lock(swingMutex);
     q.equip=slots[slot].equip.playing();
     reactions[slot].tick(key,mTickCount,q);
-    if (bank) effects::states[slot].tick(key,mTickCount,condition);
+    if (bank) effects::states[slot].tick(key,mTickCount,condition,cfg->enableMud);
 }
 
 bool waterCell(BlockSource& world,::BlockPos const& pos) {

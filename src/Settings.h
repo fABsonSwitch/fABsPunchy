@@ -21,6 +21,11 @@ struct Config {
     bool enableClimbAnimation{true};
     bool enableSwimAnimation{true};
     bool enableCrawlAnimation{true};
+    bool enableElytraFlightAnimation{true};
+    bool enableFreezeShake{true};
+    bool enableFreezeArmOverlay{true};
+    bool enableMud{true};
+    bool enableBurn{true};
     float animationSpeed{5.5f};
     float sprintArmSwingIntensity{1.f};
     float sprintArmSwingSpeed{}; // Zero is the normal pace.

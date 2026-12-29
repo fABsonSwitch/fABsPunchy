@@ -17,6 +17,22 @@ constexpr bool enabled(Owner owner,bool blocked,bool provider) {
     return !blocked && !provider &&
            (owner==Owner::Standalone || owner==Owner::Idle || owner==Owner::Build);
 }
+// Epic Fight keeps its articulated player in the same map after returning
+// to Build. Only the local Build pass uses the stock rig in its place.
+// Require the known tool bones so unrelated custom rigs still veto a draw.
+template<class Range,class Name>
+bool cachedEpic(Owner owner,Range const& joints,Name name) {
+    if(owner!=Owner::Build || joints.size()!=75)return false;
+    unsigned mask{};
+    for(auto const& joint:joints) {
+        std::string_view key=name(joint);
+        if(key=="rightforearm" || key=="rightForearm")mask|=1;
+        else if(key=="leftforearm" || key=="leftForearm")mask|=2;
+        else if(key=="efbow")mask|=4;
+        else if(key=="efcrossbow")mask|=8;
+    }
+    return mask==15;
+}
 // A glint request can follow a successful base draw. Limit suppression
 // to the same actor draw, view, slot and weapon. A tick spans many views.
 class GlintScope {

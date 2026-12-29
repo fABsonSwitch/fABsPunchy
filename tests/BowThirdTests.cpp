@@ -13,6 +13,17 @@ static bool close(glm::mat4 const& a,glm::mat4 const& b) {
 }
 int main(int argc,char** argv) try {
     if(argc!=2)return 2;
+    // QA236 retained a 75-joint Epic rig next to the active stock player.
+    std::array<std::string_view,75> epic{};
+    epic[31]="leftforearm";epic[42]="rightForearm";epic[63]="efcrossbow";epic[64]="efbow";
+    auto name=[](std::string_view key){return key;};
+    for (auto owner:{Owner::Standalone,Owner::Idle,Owner::Combat,Owner::Legacy,Owner::Moves,Owner::Build})
+        CHECK(bow::cachedEpic(owner,epic,name)==(owner==Owner::Build));
+    CHECK(!bow::cachedEpic(Owner::Build,std::array<std::string_view,17>{},name));
+    for (auto i:{31,42,63,64}) {
+        auto unknown=epic;unknown[i]="custom";
+        CHECK(!bow::cachedEpic(Owner::Build,unknown,name));
+    }
     auto dir=std::filesystem::path(argv[1]);
     Pair banks{models::read(dir/"held_third_right.bin"),models::read(dir/"held_third_left.bin")};
     CHECK(bow::complete(banks,false));

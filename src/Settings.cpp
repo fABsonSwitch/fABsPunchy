@@ -68,6 +68,13 @@ Toggle movement[]{
     {"enableClimbAnimation", "Climbing", "Animate the arms on ladders and vines.", &Config::enableClimbAnimation},
     {"enableSwimAnimation", "Swimming", "Animate the arms while swimming.", &Config::enableSwimAnimation},
     {"enableCrawlAnimation", "Crawling", "Animate the arms while crawling.", &Config::enableCrawlAnimation},
+    {"enableElytraFlightAnimation", "Elytra flight", "Spread your arms while gliding with an elytra.", &Config::enableElytraFlightAnimation},
+};
+Toggle effects[]{
+    {"enableFreezeShake", "Shivering", "Let your hands shake as you freeze.", &Config::enableFreezeShake},
+    {"enableFreezeArmOverlay", "Frost", "Show frost on cold hands.", &Config::enableFreezeArmOverlay},
+    {"enableMud", "Mud", "Show mud after digging in muddy blocks.", &Config::enableMud},
+    {"enableBurn", "Heat", "Show a burn mark while holding a hot item.", &Config::enableBurn},
 };
 struct Slider {
     Text id, label, tip;
@@ -170,7 +177,7 @@ Config decode(Json const& data) {
     Config c;
     c.autoPerspective = data.value("autoPerspective", false);
     c.items3D = data.value("items3D", true);
-    for (auto group : {std::span<Toggle>(general), std::span<Toggle>(movement)})
+    for (auto group : {std::span<Toggle>(general), std::span<Toggle>(movement), std::span<Toggle>(effects)})
         for (auto const& t : group) c.*t.field = data.value(t.id, c.*t.field);
     for (auto const& s : sliders) c.*s.field = float(std::clamp(data.value(s.id, double(c.*s.field)), s.low, s.high));
     for (auto const& b : binds) {
@@ -195,7 +202,7 @@ Config decode(Json const& data) {
     return c;
 }
 void encode(Json& data, Config const& c) {
-    for (auto group : {std::span<Toggle>(general), std::span<Toggle>(movement)})
+    for (auto group : {std::span<Toggle>(general), std::span<Toggle>(movement), std::span<Toggle>(effects)})
         for (auto const& t : group) data[t.id] = c.*t.field;
     for (auto const& s : sliders) data[s.id] = std::round(double(c.*s.field) * 10000.) / 10000.;
     for (auto const& b : binds) data[b.id] = c.*b.field;
@@ -352,6 +359,7 @@ bool configure(Api const& api) {
         !api.addButton(mod, "reset", "Restore defaults", "Reset motion, exclusions and key bindings. Saved hand profiles are kept.", reset, nullptr) ||
         !api.addCategory(mod, "movement", "Movement") || !switches(movement) ||
         !slider(sliders[1]) || !slider(sliders[2]) ||
+        !api.addCategory(mod, "arm_effects", "Arm effects") || !switches(effects) ||
         !api.addCategory(mod, "keys", "Shortcuts")) return false;
     for (auto& b : binds)
         if (!api.addEnum(mod, b.id, b.label, "Choose Unbound to disable. Reusing a key swaps the two bindings.",

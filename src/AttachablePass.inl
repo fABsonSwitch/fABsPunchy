@@ -32,7 +32,8 @@ struct RangedAttachment {
 };
 
 RangedAttachment rangedAttachment(BaseActorRenderContext& ctx,LocalPlayer& player,ItemStack const& item,
-                                  models::Library const* bank,int remaining,bool meshStarted,std::string_view loaded) {
+                                  models::Library const* bank,int remaining,bool meshStarted,std::string_view loaded,
+                                  bool finalPull) {
     bool crossbow=item.getTypeName()=="minecraft:crossbow";
     auto const& held=player.getCarriedItem();
     auto const& current=!held.isNull() && held.getId()==item.getId() ? held : item;
@@ -45,6 +46,7 @@ RangedAttachment rangedAttachment(BaseActorRenderContext& ctx,LocalPlayer& playe
             if (crossbow) quick=EnchantUtils::getEnchantLevel(Enchant::Type::QuickCharge,current);
         }
     }
+    if (crossbow && finalPull && remaining==0) elapsed=25;
     auto const& frame=attachable::rangedFrames[attachable::rangedFrame(crossbow,elapsed,quick,loaded,meshStarted)];
     auto native=attachable::nativeModel(ctx.mClientInstance,frame.texture);
     if (bank) {
@@ -132,5 +134,12 @@ bool drawAttachment(Pass& pass,bool left) {
     if (!drawn && ((left && pass.flatOff) || attachable::ranged(id) || editor::nativeWeapon(id,left)))
         (left ? pass.offAttachmentNative : pass.rangedNative)=true;
     if (left && drawn) maskOffhand(pass);
+    // The loading animation can also submit a stock sprite from the renderer's
+    // main-hand copy. Mask that copy only once the replacement is on screen.
+    if (!left && drawn && pass.renderer && id=="minecraft:crossbow" &&
+        pass.special.action==SpecialPlayback::Action::Load && !pass.switchVisual && !pass.handoff) {
+        auto& cached=*(*pass.renderer->mHandAnimationState)[HandSlot::Mainhand].mItem;
+        pass.crossbowCache.mask(cached,pass.attachment,pass.player->getCarriedItem());
+    }
     return drawn;
 }

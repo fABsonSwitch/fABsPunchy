@@ -20,6 +20,25 @@ bool same(glm::mat4 const& a,glm::mat4 const& b) {
     return true;
 }
 void effects() {
+    bool independent=true;
+    for (unsigned bits=0;bits<16;++bits) {
+        ArmEffectOptions options{bool(bits&1),bool(bits&2),bool(bits&4),bool(bits&8)};
+        E test;
+        E::Input input;
+        input.skin=E::Skin::Wide;
+        input.freeze=1;
+        input.mud=true;
+        for (int n=0;n<50;++n) {
+            test.tick(key,n,input,options.mud);
+            auto p=test.sample(key,n,0,true,true,Phase::None,Phase::None,options);
+            if (n!=49) continue;
+            independent&=(p.freeze>0)==options.shake && (p.hands[0].mud>0)==options.mud &&
+                !p.hands[1].mud && (test.mud>0)==options.mud;
+            for(auto const& hand:p.hands)
+                independent&=(hand.frost>0)==options.frost && (hand.burn>0)==options.burn;
+        }
+    }
+    check(independent,"16 independent shiver, frost, mud and burn settings");
     E e;
     E::Input q;
     auto at=[&](int t,float p=0.f) {

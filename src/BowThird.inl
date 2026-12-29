@@ -1,10 +1,13 @@
 // Called only for the world attachable. Leave the ordinary held-item
 // routes reserved for bows so this is the only replacement submission.
 std::optional<glm::mat4> bowArm(Actor& actor,glm::mat4 const& root,bool left,
-                                third::mob::Layout layout) {
+                                third::mob::Layout layout,Owner owner) {
     if(!actor.mAnimationComponent.get()) return {};
     std::optional<glm::mat4> result;
     for (auto const& [index,bones]:*actor.mAnimationComponent.get()->mBoneOrientations) {
+        if (third::bow::cachedEpic(owner,bones,[](auto const& b)->std::string_view {
+            return b.mName->getString();
+        }))continue;
         BoneOrientation const *body{}, *arm{}, *item{};
         for(auto const& b:bones) {
             auto const& name=b.mName->getString();
@@ -127,7 +130,7 @@ bool drawWorldBow(ItemStack const& item,AttachableSlotIndex slot,RenderParams& p
     if(stack.stack->empty())return false;
     // At renderAttachableNoChecks the actor transform already consumes
     // model pixels. The arm socket math expects an actor in block units.
-    auto pose=bowArm(actor,third::bow::root(*stack.getTop()._m),left,layout);
+    auto pose=bowArm(actor,third::bow::root(*stack.getTop()._m),left,layout,owner);
     if(!pose)return false;
     auto scope=stack.push(false);
     *stack.getTop()._m=*pose;

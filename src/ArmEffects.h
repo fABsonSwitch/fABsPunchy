@@ -7,6 +7,9 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 namespace punchy {
+struct ArmEffectOptions {
+    bool shake{true},frost{true},mud{true},burn{true};
+};
 struct ArmEffects {
     enum class Skin { Unsupported,Wide,Slim,Legacy };
     enum class Equip { None,In,Out };
@@ -84,21 +87,24 @@ struct ArmEffects {
     bool matches(Selection key) const {
         return key.actor && key.actor==owner.actor && key.dimension==owner.dimension;
     }
-    void tick(Selection key,int now,Input const& q) {
+    void tick(Selection key,int now,Input const& q,bool mudEnabled=true) {
         if (!matches(key) || now<last || now-last>4) *this={};
         if (!key.actor || now<0 || last==now) return;
         owner=key;
         last=now;
         skin=q.skin;
-        if (q.mud) mud=std::min(1.f,mud+.02f);
-        else if (q.wet) mud=0;
+        if (mudEnabled) {
+            if (q.mud) mud=std::min(1.f,mud+.02f);
+            else if (q.wet) mud=0;
+        }
         for (int i=0;i<2;++i) {
             previous[i]=cold[i];
             cold[i]=std::clamp(cold[i]+(q.cold[i]?1:-1),0,80);
         }
         freeze=std::isfinite(q.freeze) ? std::clamp(q.freeze,0.f,1.f) : 0.f;
     }
-    Pose sample(Selection key,int now,float partial,bool hotMain,bool hotOff,Equip main,Equip off) {
+    Pose sample(Selection key,int now,float partial,bool hotMain,bool hotOff,Equip main,Equip off,
+                ArmEffectOptions options={}) {
         Pose p;
         if (!matches(key) || now<last || now-last>1 || !(partial>=0 && partial<=1) ||
             skin==Skin::Unsupported) return p;
@@ -109,13 +115,15 @@ struct ArmEffects {
         p.freeze=freeze>0 ? std::min(1.f,freeze+partial/140.f) : 0;
         float tip=p.freeze-24.f/140.f;
         int stage=tip<=0 ? 0 : tip<.33f ? 1 : tip<.66f ? 2 : 3;
-        p.hands[0].mud=mud<=0 ? 0 : mud<.34f ? 1 : mud<.67f ? 2 : 3;
+        // Shivering and frost use the same temperature but separate controls.
+        if (!options.shake) p.freeze=0;
+        if (options.mud) p.hands[0].mud=mud<=0 ? 0 : mud<.34f ? 1 : mud<.67f ? 2 : 3;
         for (int i=0;i<2;++i) {
             auto& h=p.hands[i];
             int held=cold[i]>=60 ? 2 : cold[i] || previous[i] ? 1 : 0;
-            h.frost=std::max(stage,held);
+            if (options.frost) h.frost=std::max(stage,held);
             h.alpha=held>stage ? std::min(1.f,std::lerp(float(previous[i]),float(cold[i]),partial)/40) : 1.f;
-            h.burn=heat[i].sample(double(now)+partial,i?hotOff:hotMain,i?off:main);
+            if (options.burn) h.burn=heat[i].sample(double(now)+partial,i?hotOff:hotMain,i?off:main);
         }
         return p;
     }
