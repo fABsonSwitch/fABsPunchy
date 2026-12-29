@@ -23,6 +23,7 @@
 #include <chrono>
 #include "mc/world/level/BlockSource.h"
 #include "mc/world/level/block/Block.h"
+#include "mc/world/level/block/VanillaStates.h"
 #include "Change.h"
 #include "NativeTransfer.h"
 #include "RangedLoad.h"
@@ -96,6 +97,7 @@
 #include "mc/deps/minecraft_renderer/renderer/Mesh.h"
 #include "mc/deps/minecraft_renderer/renderer/MeshData.h"
 #include "FishingLine.h"
+#include "MapPose.h"
 #include "HandEditor.h"
 
 #ifndef LL_PLAT_C
@@ -268,27 +270,45 @@ LL_TYPE_INSTANCE_HOOK(ObserveSwing, ll::memory::HookPriority::Normal, LocalPlaye
     return accepted;
 }
 
-// The pack reads this variable only on the local first-person controller.
-// Bedrock owns the map and its pixels. During a two-handed map draw,
-// expose a local adjustment to the raised wrist on the stock player rig.
+// Scope each grip to its own equipped map. Both the raster and
+// player arm keep their native render passes and resource bindings.
 struct MapGrip {
     static inline thread_local MapGrip* active{};
+    static inline std::atomic_bool ready{};
     MapGrip* previous{active};
     Actor* actor;
     MolangVariableMap& variables;
-    MolangVariableIndex id{MolangVariableIndex::Unknown};
+    BaseActorRenderContext& ctx;
+    maps::Hands hands;
+    MolangVariableIndex id{MolangVariableIndex::Unknown},leftId{MolangVariableIndex::Unknown};
 
-    MapGrip(Actor* player,MolangVariableMap& map) : actor(player),variables(map) {
-        static const HashedString full("variable.fabs_punchy_map_lift"), key("fabs_punchy_map_lift");
-        id=MolangVariable::getVariableIndex(full.getHash());
-        if (id==MolangVariableIndex::Unknown) id=MolangVariable::getVariableIndex(key.getHash());
-        if (id!=MolangVariableIndex::Unknown) variables.setMolangVariable(id,MolangScriptArg(1.6f));
-        active=this;
+    MapGrip(Actor* player,MolangVariableMap& map,BaseActorRenderContext& context,maps::Hands pose)
+        : actor(player),variables(map),ctx(context),hands(pose) {
+        auto index=[](HashedString const& full,HashedString const& key) {
+            auto i=MolangVariable::getVariableIndex(full.getHash());
+            return i==MolangVariableIndex::Unknown ? MolangVariable::getVariableIndex(key.getHash()) : i;
+        };
+        if (hands.main) {
+            static const HashedString full("variable.fabs_punchy_map_grip"), key("fabs_punchy_map_grip");
+            id=index(full,key);
+            if (id==MolangVariableIndex::Unknown) hands.main.reset();
+            else variables.setMolangVariable(id,MolangScriptArg(hands.emptyOff ? 1.f : 2.f));
+        }
+        if (hands.off) {
+            static const HashedString full("variable.fabs_punchy_map_left"), key("fabs_punchy_map_left");
+            leftId=index(full,key);
+            if (leftId==MolangVariableIndex::Unknown) hands.off.reset();
+            // The stock swap controller skips the offhand map. One means
+            // fully lowered, two fully raised. Zero keeps the native pose.
+            else variables.setMolangVariable(leftId,MolangScriptArg(1.f+*hands.off));
+        }
+        if (hands.main || hands.off) active=this;
     }
     MapGrip(MapGrip const&)=delete;
     ~MapGrip() {
         active=previous;
         if (id!=MolangVariableIndex::Unknown) variables.setMolangVariable(id,MolangScriptArg(0.f));
+        if (leftId!=MolangVariableIndex::Unknown) variables.setMolangVariable(leftId,MolangScriptArg(0.f));
     }
 };
 
@@ -422,6 +442,7 @@ struct Pass {
     bool hasPalm{};
     glm::mat4 travel{1}, offTravel{1}, itemTravel{1};
     bool useArmFrame{};
+    bool mapSupport{};
     bool nativeEmpty{};
     bool inspectMesh{};
     std::shared_ptr<ThirdBanks const> offBank{};
@@ -563,6 +584,7 @@ bool potionModel(std::string_view id,bool left) {
 
 #include "AttachablePass.inl"
 #include "ChangeRender.inl"
+#include "MapRender.inl"
 
 LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandRenderer,
     &ItemInHandRenderer::renderFirstPerson, void, ::BaseActorRenderContext& ctx,
@@ -716,11 +738,28 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     bool const allowLocal = !binding && !blockMain && cfg->showArms && !item.isNull() &&
         (view.owner == Owner::Standalone || view.owner == Owner::Build || view.owner == Owner::Idle);
     std::optional<MapGrip> mapGrip;
-    if (allowLocal && third::first==1 && !third::ui && !ctx.mIsRenderingOnMap &&
-        !screen.isDrawingUI && item.getTypeName()=="minecraft:filled_map" &&
-        !actual.isNull() && actual.getTypeName()=="minecraft:filled_map" &&
-        other.isNull() && actor->getOffhandSlot().isNull())
-        mapGrip.emplace(actor,*actor->mMolangVariables);
+    bool rightMap=allowLocal && item.getTypeName()=="minecraft:filled_map";
+    bool leftMap=cfg->showArms && !blockOff && !binding && !other.isNull() &&
+        other.getTypeName()=="minecraft:filled_map" &&
+        (view.owner==Owner::Standalone || view.owner==Owner::Build || view.owner==Owner::Idle) &&
+        (!cfg->items3D || !items::lookup(other.getTypeName()));
+    if ((rightMap || leftMap) && third::first==1 && !third::ui && !ctx.mIsRenderingOnMap &&
+        !screen.isDrawingUI && !screen.isDrawingPersistentUIElement && MapGrip::ready.load() &&
+        !ctx.mClientInstance.isSplitScreenActive() && actor->mLevel) {
+        auto loaded=[&](ItemStack const& held,ItemStack const& drawn) {
+            return third::equipped(held,drawn) && held.mUserData &&
+                   actor->getLevel().getMapSavedData(held.mUserData.get());
+        };
+        auto const& off=hands[HandSlot::Offhand];
+        auto const& equippedOff=actor->getOffhandSlot();
+        maps::Hands pose;
+        pose.emptyOff=other.isNull() && equippedOff.isNull();
+        if (rightMap && loaded(actual,item))
+            pose.main=maps::Hands::height(main.mPreviousHeight,main.mHeight,ctx.mFrameAlpha);
+        if (leftMap && loaded(equippedOff,other))
+            pose.off=maps::Hands::height(off.mPreviousHeight,off.mHeight,ctx.mFrameAlpha);
+        if (pose.main || pose.off) mapGrip.emplace(actor,*actor->mMolangVariables,ctx,pose);
+    }
     // Resolve the incoming mesh while the previous stack is lowering.
     // Bedrock normally submits the new stack three ticks later. Waiting
     // for that draw can expose its flat fallback for one or two frames.
@@ -1366,6 +1405,17 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             if (!blockOff) tunedOff = editor::resolve(*profilesNow,other,true);
         }
     }
+    // Only release the ordinary model path after both hand owners and the
+    // live map are settled. Preserve the native pair for special item use,
+    // attachables, handovers, missing models and reserved primary items.
+    bool mapSupport=mapGrip && mapGrip->hands.off && !mapGrip->hands.main &&
+        secondary==Grip::Reserved && allowLocal && cfg->items3D && !busy && !blocking &&
+        !rangedWeapon && !inspect.actor && !playing && !selectedVisual &&
+        !special.active && !use.active && !consume.sync &&
+        !item.isNull() && gripFor(item.getTypeName())!=Grip::Reserved && handItem(item.getTypeName()) &&
+        meshBank && meshBank->contains(item.getTypeName()) && third::equipped(actual,item) &&
+        (!attachment || attachment==&meshBank->at(item.getTypeName()));
+    if (mapSupport) secondary=Grip::General;
     if (secondary == Grip::Reserved || grip == Grip::Reserved) {
         if (busy || (tuned == profiles::Pose{} && tunedOff == profiles::Pose{})) return draw();
         // Unrecognised items keep their own native renderer and grip.
@@ -1466,6 +1516,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             pass.elapsedUse=item.getTypeName()=="minecraft:honey_bottle" ? 40.f : 32.f;
         }
     }
+    pass.mapSupport=mapSupport;
     pass.actor = key.actor;
     pass.subclient = slot;
     pass.tick = tick;
@@ -2039,7 +2090,7 @@ LL_TYPE_INSTANCE_HOOK(ArmModel, ll::memory::HookPriority::Normal, DataDrivenMode
     std::optional<MapGrip> mapGrip;
     if (auto* map=MapGrip::active; map && third::first==1 && !third::ui && !data.mIsInUI &&
         !data.mItemStack && data.mActor==map->actor && &data.mVariables!=&map->variables)
-        mapGrip.emplace(map->actor,data.mVariables);
+        mapGrip.emplace(map->actor,data.mVariables,map->ctx,map->hands);
     auto draw = [&] { origin(std::move(renderer), data, position, camera); };
     if (!current && !third::first && !third::ui && data.mActor && !data.mItemStack) {
         third::bow::GlintScope scope(data.mActor);
@@ -2081,7 +2132,20 @@ LL_TYPE_INSTANCE_HOOK(ArmModel, ll::memory::HookPriority::Normal, DataDrivenMode
         auto cameraFrame=current->view->stack->empty() ? cameraOrigin() : armToWorld(*current->view->getTop()._m);
         if (!nativeSleeve(nativeFrame,cameraFrame,current->supportArm,sleeve)) return draw();
     }
-    ArmVisibility visible(data.mVariables, separate && current->show, (separate || preserveMain) ? current->brace : 0.f,
+    bool leftMap=false;
+    if (auto* map=MapGrip::active; !isItem && current->mapSupport && current->useArmFrame &&
+        !current->authored && map && map->hands.off && map->actor==current->player &&
+        !current->stack.stack->empty() && !current->view->stack->empty()) {
+        // Solve the left shoulder against the player's original render
+        // matrix before the right hand replaces it. The paper remains on
+        // the same native camera parent as a pair of maps.
+        auto target=*current->stack.getTop()._m*maps::offArm(*map->hands.off);
+        auto parent=armToWorld(*current->view->getTop()._m)*wristMatrix(current->motion)*
+                    current->travel*armModelFrame();
+        sleeve=sleeveFromLocal(glm::inverse(parent)*target);
+        leftMap=true;
+    }
+    ArmVisibility visible(data.mVariables, separate && current->show, leftMap ? 1.f : (separate || preserveMain) ? current->brace : 0.f,
                           sleeve, itemPose, separate && current->ownsAttack,
                           separate ? current->offGripPose : clips::ItemBonePose{});
     if (current->authored) {
@@ -2365,6 +2429,7 @@ LL_TYPE_INSTANCE_HOOK(HeldItem, ll::memory::HookPriority::Normal, ItemInHandRend
 
 class Mod {
     uses::Hooks useHooks;
+    bool mapPhoto{},mapMesh{};
     bool swing{}, arm{}, held{}, first{}, environment{},worldBow{},rodLine{};
 public:
     static Mod& instance() {
@@ -2408,6 +2473,10 @@ public:
         } catch (std::exception const& e) {
             mod.getLogger().warn("Keeping native item models. {}",e.what());
         }
+        mapPhoto=mapPhoto || mapRender::Photo::hook()>=0;
+        mapMesh=mapMesh || mapRender::Mesh::hook()>=0;
+        MapGrip::ready.store(mapPhoto && mapMesh);
+        if (!MapGrip::ready.load()) mod.getLogger().warn("Keeping native map placement");
         loadThird(mod);
         loadLanterns(mod);
         effects::load(mod);
@@ -2438,6 +2507,9 @@ public:
         enabled = false;
         bool usesStopped=useHooks.disable();
         fishing::lineHookReady.store(false);
+        MapGrip::ready.store(false);
+        if (mapMesh && mapRender::Mesh::unhook()) mapMesh=false;
+        if (mapPhoto && mapRender::Photo::unhook()) mapPhoto=false;
         fishing::tip.store(nullptr);
         if (rodLine && RodLine::unhook()) rodLine=false;
         library.store(nullptr);
@@ -2459,7 +2531,7 @@ public:
         effects::states = {};
         for (auto& prop : props) prop.clear();
         bool editorStopped = editor::stop();
-        return settings::stop() && usesStopped && editorStopped && !keyboard && !first && !held && !arm && !swing && !environment && !worldBow && !rodLine;
+        return settings::stop() && usesStopped && editorStopped && !keyboard && !first && !held && !arm && !swing && !environment && !worldBow && !rodLine && !mapPhoto && !mapMesh;
     }
 };
 } // namespace client

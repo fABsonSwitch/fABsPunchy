@@ -14,7 +14,7 @@ try {
     if ($LASTEXITCODE) { throw 'Could not compile the shared test sources' }
     foreach ($name in 'SpearMeshTests','RangedAttachmentTests','SteadyGripTests','HandProfilesTests','BarePunchTests','MiningTests','StrikeSelectionTests','StrikePlaybackTests','SpecialPlaybackTests',
                       'ChangeTests','PassProfileTests','NativeTransferTests','OffhandInspectionTests','OffhandClipTests','OffhandSpriteTests','RangedLoadTests','UseHookTests','UsePlaybackTests','ConsumeDisplayTests','ConsumePlaybackTests',
-                      'RidePlaybackTests','WaterPlaybackTests','MobilityTests','CrawlTests','SwordInspectionTests','ClipBankTests') {
+                      'RidePlaybackTests','WaterPlaybackTests','MobilityTests','CrawlTests','SwordInspectionTests','MapPoseTests','ClipBankTests') {
         & cl.exe @common "/Fe:$out/$name.exe" "tests/$name.cpp" "$out/ClipBank.obj" "$out/HandProfiles.obj"
         if ($LASTEXITCODE) { throw "Could not compile $name" }
         if ($name -in 'HandProfilesTests','SpearMeshTests') { & "$out/$name.exe" } else { & "$out/$name.exe" $bankPath }

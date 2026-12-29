@@ -71,23 +71,85 @@
             -20.0,
             -155.0
           ],
-          "scale": [
-            1.15,
-            1.15,
-            1.15
+          "scale": "(v.fabs_punchy_map_grip ?? 0) == 1 ? 0 : 1.15"
+        },
+        "rightarm": {
+          "position": [
+            "(v.fabs_punchy_map_grip ?? 0) ? (17.040533 - v.bob_animation * math.sin(-q.walk_distance * 180) * v.hand_bob * 9.75) : (12.50 + variable.is_vertical_splitscreen * 1.75)",
+            "(v.fabs_punchy_map_grip ?? 0) ? (-7.148826 + v.bob_animation * (math.abs(math.cos(-q.walk_distance * 180)) * v.hand_bob * 15 - v.short_arm_offset_right)) : (-7.5 - variable.map_angle * 8.0 + variable.is_vertical_splitscreen * 0.5 - variable.short_arm_offset_right)",
+            "(v.fabs_punchy_map_grip ?? 0) ? (6.203308) : (5.25 - variable.map_angle * 8.0 + variable.short_arm_offset_right)"
+          ],
+          "rotation": [
+            "(v.fabs_punchy_map_grip ?? 0) ? (79.96017) : (77.5)",
+            "(v.fabs_punchy_map_grip ?? 0) ? (6.46188) : (7.5)",
+            "(v.fabs_punchy_map_grip ?? 0) ? (188.56324) : (160.0)"
+          ],
+          "scale": "(v.fabs_punchy_map_grip ?? 0) ? (1.066667) : (1)"
+        }
+      }
+    },
+    "animation.player.first_person.map_hold_main_hand": {
+      "loop": true,
+      "bones": {
+        "rightarm": {
+          "position": [
+            "(v.fabs_punchy_map_grip ?? 0) ? (17.040533 - v.bob_animation * math.sin(-q.walk_distance * 180) * v.hand_bob * 9.75) : (14.50 - variable.is_vertical_splitscreen * 0.75)",
+            "(v.fabs_punchy_map_grip ?? 0) ? (-7.148826 + v.bob_animation * (math.abs(math.cos(-q.walk_distance * 180)) * v.hand_bob * 15 - v.short_arm_offset_right)) : (-8.25 + variable.short_arm_offset_right + math.sin(variable.first_person_item_rotation_factor * (1.0 - variable.attack_time) * (1.0 - variable.attack_time) * 200.0) * 2.75 - variable.first_person_item_rotation_factor * variable.attack_time * 3.0 - variable.is_horizontal_splitscreen)",
+            "(v.fabs_punchy_map_grip ?? 0) ? (6.203308) : (11.5 + math.sin(variable.first_person_item_rotation_factor * variable.attack_time * 120.0) * 3.5 + variable.is_horizontal_splitscreen * 3.5)"
+          ],
+          "rotation": [
+            "(v.fabs_punchy_map_grip ?? 0) ? (79.96017) : (195.0)",
+            "(v.fabs_punchy_map_grip ?? 0) ? (6.46188) : (182.5)",
+            "(v.fabs_punchy_map_grip ?? 0) ? (188.56324) : (-5.0)"
+          ],
+          "scale": "(v.fabs_punchy_map_grip ?? 0) ? (1.066667) : (0.75)"
+        }
+      }
+    },
+    "animation.player.first_person.map_hold_attack": {
+      "loop": true,
+      "bones": {
+        "leftarm": {
+          "position": [
+            "math.sin(variable.first_person_item_rotation_factor * variable.attack_time * 112.0) * -10.75",
+            "math.sin(variable.first_person_item_rotation_factor * (1.0 - variable.attack_time) * (1.0 - variable.attack_time) * 200.0) * 3.75 - variable.first_person_item_rotation_factor * variable.attack_time * 1.25 + variable.short_arm_offset_left",
+            "math.sin(variable.first_person_item_rotation_factor * variable.attack_time * 120.0) * 5.75"
+          ],
+          "rotation": [
+            "variable.map_angle * 90.0",
+            "-15.0 * math.sin(variable.first_person_item_rotation_factor * (1.0 - variable.attack_time) * -100.0)",
+            0.0
           ]
         },
         "rightarm": {
           "position": [
-            "12.50 + variable.is_vertical_splitscreen * 1.75",
-            "-7.5 - variable.map_angle * 8.0 + variable.is_vertical_splitscreen * 0.5 - variable.short_arm_offset_right + (v.fabs_punchy_map_lift ?? 0) * math.clamp(1 - 2 * v.map_angle, 0, 1) * (1 - v.is_vertical_splitscreen) * (1 - v.is_horizontal_splitscreen) * (1 - v.is_using_vr)",
-            "5.25 - variable.map_angle * 8.0 + variable.short_arm_offset_right"
+            "(v.fabs_punchy_map_grip ?? 0) ? (0) : (math.sin(variable.first_person_item_rotation_factor * variable.attack_time * 112.0) * -6.25)",
+            "(v.fabs_punchy_map_grip ?? 0) ? (0) : (math.sin(variable.first_person_item_rotation_factor * (1.0 - variable.attack_time) * (1.0 - variable.attack_time) * 200.0) * 1.75 + variable.short_arm_offset_right)",
+            "(v.fabs_punchy_map_grip ?? 0) ? (0) : (math.sin(variable.first_person_item_rotation_factor * variable.attack_time * 120.0) * 5.25)"
           ],
           "rotation": [
-            77.5,
-            7.5,
-            160.0
+            "(v.fabs_punchy_map_grip ?? 0) ? (0) : (variable.map_angle * 90.0)",
+            0,
+            0
           ]
+        }
+      }
+    },
+    "animation.player.first_person.map_hold_off_hand": {
+      "loop": true,
+      "bones": {
+        "leftarm": {
+          "position": [
+            "(v.fabs_punchy_map_left ?? 0) ? (((v.fabs_punchy_support ?? 0) ? 0 : -17.040533) - v.bob_animation * math.sin(-q.walk_distance * 180) * v.hand_bob * 9.75) : (-14.50 + variable.is_horizontal_splitscreen * 2.0 + variable.is_vertical_splitscreen * 8.7)",
+            "(v.fabs_punchy_map_left ?? 0) ? (((v.fabs_punchy_support ?? 0) ? 0 : -7.148826 - 10 * (2 - (v.fabs_punchy_map_left ?? 0))) + v.bob_animation * (math.abs(math.cos(-q.walk_distance * 180)) * v.hand_bob * 15 - v.short_arm_offset_left)) : (-8.250 + variable.short_arm_offset_left)",
+            "(v.fabs_punchy_map_left ?? 0) ? ((v.fabs_punchy_support ?? 0) ? 0 : 6.203308) : (11.50 + variable.is_horizontal_splitscreen * 0.5)"
+          ],
+          "rotation": [
+            "(v.fabs_punchy_map_left ?? 0) ? ((v.fabs_punchy_support ?? 0) ? 0 : 79.96017) : (195.0)",
+            "(v.fabs_punchy_map_left ?? 0) ? ((v.fabs_punchy_support ?? 0) ? 0 : -6.46188) : (182.5)",
+            "(v.fabs_punchy_map_left ?? 0) ? ((v.fabs_punchy_support ?? 0) ? 0 : -188.56324) : (2.5)"
+          ],
+          "scale": "(v.fabs_punchy_map_left ?? 0) ? ((v.fabs_punchy_support ?? 0) ? 1 : 1.066667) : 0.75"
         }
       }
     }

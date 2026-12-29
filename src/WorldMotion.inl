@@ -34,6 +34,30 @@ bool waterCell(BlockSource& world,::BlockPos const& pos) {
     auto const& id=world.getLiquidBlock(pos).getTypeName();
     return id=="minecraft:water" || id=="minecraft:flowing_water";
 }
+// FallOverWater looks down from the centre of the feet. On a missed
+// liquid hit, recover only a clear column above an exposed vanilla fluid.
+// Keep collision shapes, waterlogged blocks and mixed fluids on the ray path.
+float openWaterDistance(BlockSource& world, ::Vec3 const& start) {
+    int top=int(world.getMaxHeight()), bottom=int(world.getMinHeight());
+    if (top<=bottom || !std::isfinite(start.y) || start.y<bottom || start.y>top+256.f ||
+        !(std::abs(start.x)<32000000.f && std::abs(start.z)<32000000.f)) return -1;
+    int x=int(std::floor(start.x)), z=int(std::floor(start.z));
+    int last=std::max(bottom,int(std::floor(start.y-256.f)));
+    for (int y=std::min(top-1,int(std::floor(start.y)));y>=last;--y) {
+        auto const& cell=world.getBlock(::BlockPos{x,y,z});
+        auto const& id=cell.getTypeName();
+        if (id=="minecraft:air") continue;
+        if (id!="minecraft:water" && id!="minecraft:flowing_water") return -1;
+        int level=cell.getState<int>(::VanillaStates::LiquidDepth()).value_or(-1);
+        if (level<0 || level>15) return -1;
+        // Java FlowingFluid maps falling water to level 8. With air above
+        // the surface height is the water amount divided by nine.
+        float height=float(level>=8 ? 8 : 8-level)/9.f;
+        float distance=(start.y-float(y))-height;
+        return distance>=0.f && distance<=256.f ? distance : -1.f;
+    }
+    return -1;
+}
 float waterDistance(LocalPlayer& actor) {
     auto& world=actor.getDimensionBlockSource();
     auto start=actor.getFeetPos();
@@ -43,7 +67,8 @@ float waterDistance(LocalPlayer& actor) {
     auto hit=world.clip(start,end,true,ShapeType::Collision,256,false,false,&actor,
         [](BlockSource const&,Block const&,bool){return true;},true);
     if (!hit.mIsHitLiquid || !waterCell(world,hit.mLiquid) ||
-        (hit.mType==HitResultType::Tile && hit.mPos.y>hit.mLiquidPos.y+.001f)) return -1;
+        (hit.mType==HitResultType::Tile && hit.mPos.y>hit.mLiquidPos.y+.001f))
+        return openWaterDistance(world,start);
     return start.y-hit.mLiquidPos.y;
 }
 void sampleWorld(PlayerSlot& state,LocalPlayer& actor,float side,float forward,bool wet,bool support,
