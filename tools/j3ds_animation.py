@@ -63,7 +63,12 @@ def animation(z: ZipFile, name: str) -> Animation:
         raise ValueError(f"Frame does not divide {name}")
     columns, rows = w // width, h // height
     cells = _integer(columns * rows, 1, _MAX_STEPS)
-    duration = _integer(spec.get("frametime", 1), 1, 65535)
+    # Java's integer codec reads Number.intValue(). The lingering potion's
+    # smoke strip declares 1.2, i.e. one game tick per frame.
+    duration = spec.get("frametime", 1)
+    if type(duration) is float and 1 <= duration < 65536:
+        duration = int(duration)
+    duration = _integer(duration, 1, 65535)
     interpolate = spec.get("interpolate", False)
     entries = spec.get("frames", [])
     if type(interpolate) is not bool or not isinstance(entries, list) or len(entries) > _MAX_STEPS:

@@ -121,7 +121,9 @@ int main(int argc, char** argv) try {
     using namespace punchy::clips;
     if (argc != 2) return 1;
     auto bank = Bank::read(argv[1]);
-    if (bank.clips.size() != 224 || bank.keys != 38029) return 2;
+    bool const base = bank.clips.size()==224 && bank.keys==38029;
+    bool const overlay = bank.clips.size()==237 && bank.keys==40025;
+    if (!base && !overlay) return 2;
     if (bank.eventsOnly.size() != 1 || bank.eventsOnly.at("new_inspect_spear").renderable ||
         bank.eventsOnly.at("new_inspect_spear").cues.size() != 1)
         throw std::runtime_error("Missing event-only spear entry");
@@ -140,7 +142,8 @@ int main(int argc, char** argv) try {
             }
         }
     }
-    if (sounds != 60 || commands != 296 || loops != 46 || holds != 35)
+    if (sounds != 60 || commands != (overlay ? 312 : 296) ||
+        loops != (overlay ? 50 : 46) || holds != (overlay ? 38 : 35))
         throw std::runtime_error("Incomplete timeline or loop metadata");
     auto const& pet = bank.clips.at("hamster_pet");
     for (float t : {11.0417f, 11.05f, 11.0833f, 11.25f, 11.375f, 11.45f, 11.5f}) {
@@ -151,7 +154,7 @@ int main(int argc, char** argv) try {
             rebase(left,bank.rig.sides[1],true).itemVisible != visible)
             throw std::runtime_error("Unsafe off-screen item transform");
     }
-    std::puts("PASS 1 event-only entry, 296 timeline and 60 sound cues, hold/loop modes and hidden prop");
+    std::printf("PASS 1 event-only entry, %d timeline and %d sound cues, hold/loop modes and hidden prop\n",commands,sounds);
     checkTraversal(bank);
     checkActions(bank);
     {

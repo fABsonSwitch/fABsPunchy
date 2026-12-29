@@ -12,7 +12,20 @@ NAME = "fABsPunchy"
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def package(root, local_clips=None, local_models=None):
+def add_textures(files, folder):
+    textures = sorted((folder / "resource_packs/Punchy/textures/punchy/items").glob("*.png"))
+    if not textures:
+        raise ValueError("Missing held item textures")
+    for path in textures:
+        raw = path.read_bytes()
+        if path.stem != sha256(raw).hexdigest()[:24] or not raw.startswith(b"\x89PNG"):
+            raise ValueError("Invalid packed texture")
+        key = path.relative_to(folder).as_posix()
+        if files.setdefault(key, raw) != raw:
+            raise ValueError("Conflicting item textures")
+
+
+def package(root, local_clips=None, local_models=None, local_lanterns=None):
     source = root / "bin" / NAME
     dll = NAME + ".dll"
     files = {name: (source / name).read_bytes() for name in ("manifest.json", dll)}
@@ -62,13 +75,24 @@ def package(root, local_clips=None, local_models=None):
                 if len(bank) < 8 or bank[:4] != b"PHM3" or not 0 < unpack_from("<I",bank,4)[0] <= 8192:
                     raise ValueError("Invalid third-person held item cache")
                 files[name] = bank
-        for path in sorted((folder/"resource_packs/Punchy/textures/punchy/items").glob("*.png")):
-            raw = path.read_bytes()
-            if path.stem != sha256(raw).hexdigest()[:24] or not raw.startswith(b"\x89PNG"):
-                raise ValueError("Invalid packed texture")
-            files[path.relative_to(folder).as_posix()] = raw
-        if not any(name.endswith(".png") for name in files):
-            raise ValueError("Missing held item textures")
+        profile = "config/held_offhand.bin"
+        if (folder / profile).exists():
+            data = (folder / profile).read_bytes()
+            if (not all(name in files for name in hands) or len(data)<8 or data[:4]!=b"PHL1" or
+                    not 0 < unpack_from("<I",data,4)[0] <= 8192):
+                raise ValueError("Invalid first-person offhand profiles")
+            files[profile] = data
+        add_textures(files, folder)
+    if local_lanterns is not None:
+        folder = Path(local_lanterns)
+        for suffix in ("", "_third_left", "_third_right", "_offhand"):
+            name = f"config/lanterns{suffix}.bin"
+            data = (folder / name).read_bytes()
+            magic = b"PHL1" if suffix == "_offhand" else b"PHM3"
+            if len(data) <= 8 or unpack_from("<4sI", data) != (magic, 10):
+                raise ValueError(f"Invalid lantern data in {name}")
+            files[name] = data
+        add_textures(files, folder)
     archive = BytesIO()
     with ZipFile(archive, "w", compression=ZIP_DEFLATED) as out:
         for name, data in files.items():
@@ -80,6 +104,8 @@ def package(root, local_clips=None, local_models=None):
     target = root / "build" / "dist" / f"{NAME}-{version}-client.zip"
     if local_models is not None:
         target = root / "build" / "local-models" / target.name
+    elif local_lanterns is not None:
+        target = root / "build" / "local-lanterns" / target.name
     elif local_clips is not None:
         target = root / "build" / "local" / target.name
     target.parent.mkdir(exist_ok=True, parents=True)
@@ -93,5 +119,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--local-clips", type=Path, help="Include a local first-person export in build/local only")
     parser.add_argument("--local-models", type=Path, help="Include privately converted held items in build/local-models only")
+    parser.add_argument("--local-lanterns", type=Path, help="Include a private lantern export independently of 3D Items")
     args = parser.parse_args()
-    print(package(ROOT, args.local_clips, args.local_models))
+    print(package(ROOT, args.local_clips, args.local_models, args.local_lanterns))

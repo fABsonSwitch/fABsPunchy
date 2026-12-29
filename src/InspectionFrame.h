@@ -1,0 +1,72 @@
+#pragma once
+#include "Traversal.h"
+
+namespace punchy::inspection {
+// 3.2d's directV2 adds the channels to the shoulder rest transform before
+// rotation. Its legacy path rotates a delta in the already bound axes.
+inline glm::mat4 shoulder(glm::vec3 p, glm::vec3 r, bool left) {
+    float side = left ? -1.f : 1.f;
+    auto frame = glm::scale(glm::mat4{1},glm::vec3{1,-1,-1}/16.f);
+    frame = glm::translate(frame,glm::vec3{-11*side,11.4f,-7}+p*glm::vec3{1,-1,1});
+    r = glm::radians(r+glm::vec3{-100.03983f,-6.46188f*side,-8.56324f*side});
+    frame = glm::rotate(frame,r.z,{0,0,1});
+    frame = glm::rotate(frame,r.y,{0,1,0});
+    return glm::rotate(frame,r.x,{1,0,0});
+}
+
+inline glm::mat4 socket(bool left) {
+    return glm::translate(Traversal::gripFrame(left),glm::vec3{left ? -.04f : .04f,.14f,-.11f}*16.f);
+}
+
+inline glm::mat4 xyz(glm::mat4 pose,glm::vec3 angles) {
+    auto r = glm::radians(angles);
+    pose = glm::rotate(pose,r.x,{1,0,0});
+    pose = glm::rotate(pose,r.y,{0,1,0});
+    return glm::rotate(pose,r.z,{0,0,1});
+}
+
+// Keep the grip pivot in pre-display space. In v2 the grip rotation is
+// conjugated by Rx(-90) Ry(180), then scale applies about the item origin.
+inline clips::Hand at(clips::Clip const& clip,float t,bool left,bool ore=false) {
+    if (!clip.v2) return Traversal::at(clip,t,left);
+    auto const& a = clip.tracks[left ? clips::LeftArm : clips::RightArm];
+    auto sample = [t](auto const& track) { return curve::sampleValidated(track,t,glm::vec3{0}); };
+    auto arm = shoulder(sample(a.position),sample(a.rotation),left) * glm::inverse(armFrame(left));
+    auto const& g = clip.tracks[left ? clips::LeftGrip : clips::RightGrip];
+    auto p = sample(g.position);
+    auto r = glm::radians(sample(g.rotation));
+    auto s = curve::sampleValidated(g.scale,t,glm::vec3{1});
+    static auto const axes = xyz(glm::mat4{1},{-90,180,0});
+    auto turn = glm::rotate(glm::mat4{1},r.z,{0,0,1});
+    turn = glm::rotate(turn,r.y,{0,1,0});
+    turn = glm::rotate(turn,r.x,{1,0,0});
+    auto origin = socket(left);
+    auto pivot = glm::vec3{left ? .04f : -.04f,-.14f,.11f};
+    if (ore) pivot += glm::vec3{.00999999f,-.029999971f,.18871593f};
+    pivot *= 16.f;
+    auto item = glm::translate(arm * origin,glm::vec3{-p.x,-p.z,p.y}+pivot);
+    item = item * glm::transpose(axes) * turn * axes;
+    item = glm::scale(glm::translate(item,-pivot),{s.x,s.z,s.y});
+    return {arm,item*glm::inverse(origin)};
+}
+
+// The 3D gem uses its left display bank. The ore uses the centered native
+// block. The profiles are Punched J3DS DIAMOND and Punchy FULL_BLOCK.
+inline glm::mat4 propFrame(glm::mat4 const& item,bool ore) {
+    auto pose = item * socket(true);
+    auto pivot = glm::vec3{.04f,-.14f,.11f};
+    if (ore) {
+        auto offset = glm::vec3{.00999999f,-.029999971f,.18871593f};
+        pose = glm::scale(pose,glm::vec3{.95758754f});
+        pose = glm::translate(pose,offset*16.f);
+    }
+    pose = glm::translate(pose,pivot*16.f);
+    pose = xyz(pose,ore ? glm::vec3{4.0000153f,24,-3} : glm::vec3{4.090912f,19.090912f,-9.886368f});
+    auto translation = ore ? glm::vec3{.23000006f,.23f,.01999996f} :
+                             glm::vec3{.070303001f,.004090996f,-.02f};
+    pose = glm::translate(pose,(translation-pivot)*16.f);
+    if (!ore) return pose;
+    pose = glm::translate(pose,{0,2.5f,0});
+    return glm::scale(xyz(pose,{75,-45,0}),glm::vec3{6.f});
+}
+} // namespace punchy::inspection

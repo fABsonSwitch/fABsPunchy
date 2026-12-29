@@ -25,10 +25,14 @@ class AnimationTests(unittest.TestCase):
         self.assertEqual(struct.unpack("<8H", data), (2, 1, 2, 0, 0, 2, 1, 90))
 
     def test_bounded(self):
-        for spec in ({"frametime": 0}, {"height": 7}, {"frames": [0]*257}, {"frames": [2]},
+        for spec in ({"frametime": 0}, {"frametime": .9}, {"frametime": True},
+                     {"height": 7}, {"frames": [0]*257}, {"frames": [2]},
                      {"frames": [{"index": 0, "time": 65536}]}, {"width": 1, "height": 1}):
             with self.subTest(spec=spec), self.assertRaises(ValueError):
                 schedule(spec)
+
+    def test_smoke_frametime(self):
+        self.assertEqual(schedule({"frametime": 1.2}), schedule({"frametime": 1}))
 
     @unittest.skipUnless(os.environ.get("J3DS_SOURCE"), "local pack not supplied")
     def test_source(self):

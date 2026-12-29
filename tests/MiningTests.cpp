@@ -31,6 +31,29 @@ int main(int argc,char** argv) {
         return 2;
     }
     auto bank = clips::Bank::read(argv[1]);
+    {
+        Mining cut;
+        constexpr auto shears = "minecraft:shears";
+        auto const& clip = bank.clips.at("shears_right");
+        auto first = cut.update(&bank,player,shears,100,.5f,1,held);
+        check(first.phase == Mining::Loop && close(first.time,.06f) && first.brace > 0,
+              "shears use 3.2d legacy mining at 2.4x");
+        for (int i=1; i<=64; ++i) {
+            auto frame = cut.update(&bank,player,shears,100+i,.75f,1,held);
+            auto t = std::fmod((i+.75f)*.05f*clip.speed,clip.length);
+            if (!frame.active || !close(frame.time,t) || frame.brace!=1 ||
+                !same(frame.hand,Traversal::at(clip,t,false)) || !same(frame.support,Traversal::at(clip,t,true))) {
+                check(false,"both shears arms follow loop");
+            }
+        }
+        check(true,"both shears arms follow four loop crossings");
+        auto stop = cut.update(&bank,player,shears,165,0,1,released);
+        check(stop.phase==Mining::End && stop.active && stop.time>1,"release finishes the current shears loop");
+        check(!cut.update(&bank,player,shears,176,0,1,released).active,"shears returns to rest");
+        auto bankNoShears=bank;
+        bankNoShears.clips.erase("shears_right");
+        check(!cut.update(&bankNoShears,player,shears,177,0,1,held).active,"missing shears does not substitute punches");
+    }
     struct Example { char const *item,*start; bool full{}; };
     constexpr Example cases[]{
         {"","new_punch_start"}, {"minecraft:diamond","new_punch_start"},

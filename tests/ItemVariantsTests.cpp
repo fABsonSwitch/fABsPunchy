@@ -1,6 +1,8 @@
 #include "../src/ItemVariants.h"
 #include <cstdlib>
 #include <iostream>
+#include <limits>
+#include <set>
 
 using punchy::models::variantKey;
 using punchy::models::VariantState;
@@ -48,7 +50,37 @@ int main() {
             expect(id,{.remaining=tick},std::string(item)+"_drink_"+std::to_string(stage));
         }
     }
-    expect("minecraft:splash_potion",{.remaining=20});
+    std::set<std::string> oldBank, newBank{
+        "minecraft:potion#drink_0", "minecraft:honey_bottle#drink_honey_0", "minecraft:ominous_bottle#omin_drink_0"
+    };
+    for (auto item : {"potion","ominous_bottle","honey_bottle"}) {
+        auto id = std::string("minecraft:") + item;
+        bool honey = id == "minecraft:honey_bottle";
+        std::string prefix = honey ? "drink_honey_" : id == "minecraft:potion" ? "drink_" : "omin_drink_";
+        // Thresholds in tenths of elapsed ticks. Exercise the floats on both
+        // sides of each switch to catch integer rounding and boundary errors.
+        auto at = honey ? std::array{5,8,12,30,40,45,50,90,150,170,200,230,250,280,330,350,370,380,390,400}
+                        : std::array{5,8,12,30,40,45,50,90,120,135,150,165,180,195,210,230,250,270,290,320};
+        auto prior = honey ? prefix+"19" : std::string{};
+        expect(id,{.elapsed=0},prior);
+        expect(id,{.elapsed=std::numeric_limits<float>::quiet_NaN()});
+        expect(id,{.elapsed=std::numeric_limits<float>::infinity()});
+        for (size_t i=0; i<at.size(); ++i) {
+            auto tick = static_cast<float>(at[i]) / 10.f;
+            auto stem = prefix+std::to_string(i);
+            expect(id,{.elapsed=std::nextafter(tick,0.f)},prior);
+            expect(id,{.elapsed=tick},stem);
+            expect(id,{.elapsed=std::nextafter(tick,50.f)},stem);
+            prior = stem;
+        }
+        VariantState usingItem{.remaining=3,.elapsed=.85f};
+        if (variantKey(id,usingItem,oldBank) != id+"#"+item+"_drink_4" ||
+            variantKey(id,usingItem,newBank) != id+"#"+prefix+"1") return 1;
+        checks += 2;
+    }
+    for (auto item : {"splash_potion","lingering_potion","glass_bottle","dragon_breath","experience_bottle"})
+        expect(std::string("minecraft:")+item,{.remaining=20,.elapsed=15.f});
+    expect("custom:potion",{.elapsed=.8f});
     expect("minecraft:fishing_rod",{.aux=1});
     expect("minecraft:fishing_rod",{.cast=true},"fishing_rod_cast_3d");
     for (auto item : {"compass","recovery_compass"}) {

@@ -1,5 +1,6 @@
 """Geometry and UV checks independent of local resource packs."""
 from pathlib import Path
+import os
 import sys
 import unittest
 
@@ -74,6 +75,53 @@ class HeldGeometry(unittest.TestCase):
               "faces":{"north":{"texture":"#0","uv":[0,0,16,16]}}}]}
         with self.assertRaisesRegex(ValueError,"Circular"):
             mesh(item,{})
+
+    def test_tint_needs_both_source_and_face(self):
+        from held_models import mesh_batches
+        face = {"texture":"#0", "uv":[0,0,16,16]}
+        item = {"textures":{"0":"item/liquid"}, "elements":[{"from":[0]*3,"to":[1]*3,
+                "faces":{"south":face,"north":dict(face,tintindex=0)}}]}
+        name = "assets/minecraft/textures/item/liquid.png"
+        self.assertEqual(len(mesh_batches(item,{})[name,False]),160)
+        tinted = mesh_batches(item,{},potion_tint=True)
+        self.assertEqual(len(tinted[name,False]),80)
+        self.assertEqual(len(tinted[name,True]),80)
+
+    @unittest.skipUnless(os.environ.get("J3DP_SOURCE"), "local Just 3D Potions ZIP not supplied")
+    def test_potion_pack(self):
+        import json
+        from zipfile import ZipFile
+        from held_models import potion_rules, mesh_batches, asset
+        from j3ds_animation import animation
+        with ZipFile(os.environ["J3DP_SOURCE"]) as pack:
+            hands = [potion_rules(pack,"thirdperson_"+side+"hand") for side in ("right","left")]
+            self.assertEqual(hands[0].variants,hands[1].variants)
+            self.assertEqual(sum(map(len,hands[0].variants.values())),68)
+            for item,refs in hands[0].variants.items():
+                for ref in refs:
+                    model = json.loads(pack.read(asset(ref,"models","json")))
+                    tint = ref in hands[0].tint_defaults
+                    self.assertEqual(tint, "potion" in item)
+                    right, left = (mesh_batches(model,{},third_hand=hand,potion_tint=tint)
+                                   for hand in ("right","left"))
+                    self.assertEqual(right.keys(),left.keys())
+                    self.assertNotEqual(right,left)
+                    self.assertEqual(any(t for _,t in right),tint)
+            smoke = animation(pack,"assets/minecraft/textures/item/smoke.png")
+            self.assertEqual(smoke.frames,tuple((i,1) for i in range(41)))
+            for item in ("honey_bottle","potion","ominous_bottle"):
+                tree = json.loads(pack.read(asset(item,"items","json")))["model"]
+                if item == "honey_bottle":
+                    rule = tree["fallback"]["on_true"]
+                    self.assertTrue(rule["fallback"]["model"].endswith("/drink_honey_19"))
+                    expected = [15,17,20,23,25,28,33,35,37,38,39,40]
+                else:
+                    rule = tree["cases"][0]["model"]
+                    expected = [12,13.5,15,16.5,18,19.5,21,23,25,27,29,32]
+                self.assertFalse(rule["remaining"])
+                self.assertEqual(rule["scale"],1)
+                self.assertEqual([e["threshold"] for e in rule["entries"]],
+                                 [.5,.8,1.2,3,4,4.5,5,9]+expected)
 
 
 if __name__=="__main__":

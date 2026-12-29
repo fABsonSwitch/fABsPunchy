@@ -30,7 +30,10 @@ struct Inspection {
     InspectStyle style{};
     bool offhand{};
     constexpr bool usesSupport(float time) const {
-        return (style == InspectStyle::General && time >= 3.7917f && time < 9.0417f) ||
+        // golden_dandelion_inspect is dual_handed with no hidden-offhand
+        // event. Its support track withdraws the bare arm after two seconds.
+        return (style == InspectStyle::GoldenDandelion && time >= 0.f && time < 6.5f) ||
+               (style == InspectStyle::General && time >= 3.7917f && time < 9.0417f) ||
                (style == InspectStyle::Pickaxe && time >= .7083f && time < 12.f);
     }
     constexpr std::string_view prop(float time) const {

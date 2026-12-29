@@ -1,0 +1,144 @@
+#pragma once
+#include "Ownership.h"
+#include "Traversal.h"
+
+namespace punchy {
+enum class UseKind { Air, Block, Entity, Drop };
+
+// One instance per rendered hand. The caller supplies accepted uses after
+// owner, blacklist, continuous-use and slot checks, never raw button state.
+class UsePlayback {
+    using Name = std::string_view;
+public:
+    struct Input {
+        int triggerTick{-1};
+        UseKind kind{UseKind::Air};
+        bool left{}, fallback{};
+    };
+    struct Pose {
+        clips::Hand hand{}, support{};
+        Name name{};
+        float time{}, weight{};
+        bool active{}, dual{};
+        Name supportItem{};
+        bool meshStarted{};
+    };
+
+    // The supplied 3.2d tuning has no separate place clip. Block/entity
+    // interactions share the generic action unless a useItem entry wins.
+    static constexpr Name select(Name id, UseKind kind, bool left = false, bool fallback = false) {
+        if (fallback && (kind != UseKind::Block || id != "minecraft:bone_meal")) return {};
+        if (gripFor(id) == Grip::Reserved || id == "minecraft:goat_horn" ||
+            (!id.empty() && !id.starts_with("minecraft:"))) return {};
+        if (id == "minecraft:shears") return left ? "shears_left" : "shears_right";
+        if (id == "minecraft:flint_and_steel") return left ? "set_fire_left" : "set_fire_right";
+        if (id.ends_with("_shovel")) return "new_mining_use_digging";
+        if (id.ends_with("_hoe")) return "mining_use_foward_2";
+        if (id.ends_with("_axe")) return "mining_use_foward";
+        if (id == "minecraft:egg" || id == "minecraft:snowball" || id == "minecraft:ender_pearl" ||
+            id == "minecraft:ender_eye" || id == "minecraft:experience_bottle" ||
+            id == "minecraft:splash_potion" || id == "minecraft:lingering_potion" ||
+            id == "minecraft:wind_charge") return "throw_item";
+        return "interact";
+    }
+private:
+    struct Pair { clips::Hand main{}, other{}; };
+    struct Action {
+        Name name{};
+        int start{};
+        float speed{}, entrance{};
+        bool left{}, dual{};
+        Pair from{};
+    } action{};
+    Selection owner{};
+    int last{-1}, seen{-1}, acceptFrom{};
+
+    static clips::Clip const* find(clips::Bank const& bank, Name name) {
+        if (name.empty()) return nullptr;
+        auto i = bank.clips.find(name);
+        if (i == bank.clips.end()) return nullptr;
+        auto const& c = i->second;
+        return c.renderable && !c.v2 && c.length > 0 && std::isfinite(c.length) &&
+            c.speed > 0 && std::isfinite(c.speed) ? &c : nullptr;
+    }
+    // Mix translation and rotation at the two local pivots. Interpolating
+    // the final matrices directly would pull the tool out of the palm.
+    static clips::Hand mix(clips::Hand const& a, clips::Hand const& b, bool left, float u) {
+        if (u <= 0) return a;
+        if (u >= 1) return b;
+        auto const& arm = armFrame(left);
+        auto const& grip = Traversal::gripFrame(left);
+        auto ai = glm::inverse(arm), gi = glm::inverse(grip);
+        auto main = arm * Traversal::blend(ai*a.arm*arm,ai*b.arm*arm,u) * ai;
+        auto local = [&](clips::Hand const& h) { return gi * glm::inverse(h.arm) * h.item * grip; };
+        return {main,main * grip * Traversal::blend(local(a),local(b),u) * gi};
+    }
+    Pose sample(clips::Clip const& clip, double tick) const {
+        float elapsed = float((tick-action.start)*.05);
+        float weight = 1.f-smooth((elapsed-clip.length/action.speed)/.25f);
+        if (!(weight > 0)) return {};
+        float time = std::min(clip.length,elapsed*action.speed);
+        float u = smooth(elapsed/action.entrance);
+        auto side = [&](clips::Hand const& from, bool left) {
+            auto target = Traversal::at(clip,time,left);
+            return mix({},mix(from,target,left,u),left,weight);
+        };
+        bool fire = action.name.starts_with("set_fire_");
+        bool shears = action.name.starts_with("shears_");
+        return {side(action.from.main,action.left),
+                action.dual ? side(action.from.other,!action.left) : clips::Hand{},
+                action.name,time,weight,true,action.dual,
+                fire ? Name{"minecraft:flint"} : Name{},shears && time >= .2917f};
+    }
+public:
+    void cancel() { action = {}; }
+    bool playing() const { return !action.name.empty(); }
+
+    // rate is the normalized animation setting (5.5 gives 1). Clips with
+    // no speed cue run at the global rate. The interact cue takes precedence
+    // over the manager's ordinary clip multiplier.
+    Pose update(clips::Bank const* bank, Selection key, Name id, int tick, float partial,
+                float rate, Input input) {
+        if (!key.actor || tick < 0 || !(partial >= 0 && partial <= 1) ||
+            !(rate > 0) || !std::isfinite(rate) || !bank) {
+            cancel();
+            return {};
+        }
+        if (last >= 0 && (key != owner || tick < last)) {
+            cancel();
+            acceptFrom = tick;
+            seen = -1;
+        }
+        last = tick;
+        owner = key;
+        auto clip = find(*bank,action.name);
+        if (!clip || action.left != input.left) {
+            cancel();
+            clip = nullptr;
+        }
+        if (input.triggerTick >= acceptFrom && input.triggerTick > seen && input.triggerTick <= tick) {
+            seen = input.triggerTick;
+            auto name = select(id,input.kind,input.left,input.fallback);
+            auto next = find(*bank,name);
+            if (next && tick-seen <= (input.fallback ? 18 : 25)) {
+                auto previous = clip ? sample(*clip,seen) : Pose{};
+                float speed = name == "interact" ? next->speed :
+                    (name == "throw_item" || name.starts_with("set_fire_") || name == "mining_use_foward_2")
+                        ? 5.5f*rate : next->speed*rate;
+                if (!std::isfinite(speed) || speed <= 0) { cancel(); return {}; }
+                float entrance = .2f/speed;
+                if (previous.active && previous.name == name) entrance = .15f;
+                else if (previous.dual) entrance = .12f;
+                action = {name,seen,speed,entrance,input.left,
+                    name.starts_with("shears_") || name.starts_with("set_fire_"),
+                    {previous.hand,previous.support}};
+                clip = next;
+            }
+        }
+        if (!clip) return {};
+        auto result = sample(*clip,double(tick)+partial);
+        if (!result.active && !sample(*clip,tick).active) cancel();
+        return result;
+    }
+};
+} // namespace punchy

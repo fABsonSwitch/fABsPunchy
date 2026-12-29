@@ -1,6 +1,7 @@
 #pragma once
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <string>
 #include <string_view>
 
@@ -11,6 +12,7 @@ struct VariantState {
     bool cast{};             // Bedrock fishing rod icon frame 1
     int compassFrame{-1};    // CompassSpriteCalculator's 32-frame atlas index
     int axolotlVariant{-1};  // Bucket entity variant, independent of stack aux
+    float elapsed{-1.f};     // Active hand's elapsed use ticks, including partial tick
 };
 
 // The empty result tells the renderer to keep the base model. These are
@@ -61,7 +63,25 @@ inline std::string variantKey(std::string_view bedrockId, VariantState const& st
         result += char('0' + state.compassFrame % 10);
         return result;
     }
-    if (state.remaining >= 0 && (item == "potion" || item == "ominous_bottle" || item == "honey_bottle")) {
+    if (item == "potion" || item == "ominous_bottle" || item == "honey_bottle") {
+        if (state.elapsed >= 0 && std::isfinite(state.elapsed)) {
+            // Just 3D Potions 1.2 selects the last elapsed threshold reached.
+            static constexpr std::array<float,20> regular{
+                .5f,.8f,1.2f,3,4,4.5f,5,9,12,13.5f,15,16.5f,18,19.5f,21,23,25,27,29,32
+            };
+            static constexpr std::array<float,20> honey{
+                .5f,.8f,1.2f,3,4,4.5f,5,9,15,17,20,23,25,28,33,35,37,38,39,40
+            };
+            bool const isHoney = item == "honey_bottle";
+            auto const& times = isHoney ? honey : regular;
+            auto frame = std::upper_bound(times.begin(),times.end(),state.elapsed) - times.begin() - 1;
+            // Honey's using_item=true fallback is explicitly the last frame.
+            // The other bottles keep their resting model until tick 0.5.
+            if (frame < 0 && !isHoney) return {};
+            return key(isHoney ? "drink_honey_" : item == "potion" ? "drink_" : "omin_drink_")
+                + std::to_string(frame < 0 ? 19 : frame);
+        }
+        if (state.remaining < 0) return {};
         // Java range_dispatch picks the greatest threshold <= remaining.
         // Honey starts at 35, the others at 25. Below the last threshold
         // the fallback remains stage 4 until the use ends.
@@ -69,5 +89,17 @@ inline std::string variantKey(std::string_view bedrockId, VariantState const& st
         return key(item) + "_drink_" + char('0' + stage);
     }
     return {};
+}
+
+// Older Just 3D Stuffs caches still have the five remaining-time stages.
+// Check the hand's own cache so profiles can be replaced independently.
+template <class Bank>
+inline std::string variantKey(std::string_view id, VariantState state, Bank const& bank) {
+    if (state.elapsed >= 0 &&
+        ((id == "minecraft:potion" && !bank.contains("minecraft:potion#drink_0")) ||
+         (id == "minecraft:ominous_bottle" && !bank.contains("minecraft:ominous_bottle#omin_drink_0")) ||
+         (id == "minecraft:honey_bottle" && !bank.contains("minecraft:honey_bottle#drink_honey_0"))))
+        state.elapsed = -1.f;
+    return variantKey(id,state);
 }
 } // namespace punchy::models

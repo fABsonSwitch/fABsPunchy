@@ -1,6 +1,7 @@
-"""Build the optional main-hand mesh cache from local Java resource packs."""
+"""Build held mesh caches from local Java resource packs."""
 import argparse
 import collections
+from contextlib import nullcontext
 import hashlib
 import json
 import math
@@ -53,7 +54,7 @@ def uv(face):
     return [(a/16, b/16) for a,b in base[turns%4:] + base[:turns%4]]
 
 
-def profiles(patch):
+def profiles(patch,hand="right"):
     groups, members, specific = {}, {}, {}
     for path in sorted(patch.namelist()):
         if "/punchy/compat/" not in path or not path.endswith(".json"):
@@ -64,9 +65,41 @@ def profiles(patch):
                 members[name] = g["name"]
         for category, table in (("item", groups), ("itemSpecific", specific)):
             for name, data in root.get(category, {}).items():
-                if "right" in data.get("transforms", {}):
-                    table[name] = data["transforms"]["right"]
-    return {**{i:groups[g] for i,g in members.items() if g in groups}, **specific}
+                if hand in data.get("transforms", {}):
+                    table[name] = data["transforms"][hand]
+    # Stock 3.2d FLINT and itemSpecific.flint are inherited where the
+    # compatible pack has no more specific transform. Units are blocks.
+    defaults = {
+        "right": {
+            "minecraft:flint_and_steel": dict(offX=-.059999995,offY=-.27,offZ=-.01,
+                                               rotX=-1,rotY=-1,rotZ=8,pivotY=.049999997),
+            "minecraft:flint": dict(scale=.72000027,offY=-.18,pivotX=-.13999999,pivotZ=.01),
+        },
+        "left": {
+            "minecraft:flint_and_steel": dict(scale=.97,offX=.059999995,offY=-.25000003,offZ=.09999999,
+                                               rotX=-1,rotY=-167,rotZ=-4,pivotX=.09999999,pivotY=.049999997,pivotZ=-.03),
+            "minecraft:flint": dict(scale=.72000027,offY=-.18,pivotX=.13999999,pivotZ=.01),
+        },
+    }[hand]
+    return {**defaults, **{i:groups[g] for i,g in members.items() if g in groups}, **specific}
+
+
+def offhand_profiles(base,patch,root):
+    """Reuse left display geometry in first person, with the left profile."""
+    from j3ds_rules import inspect_items
+    transforms = profiles(patch,"left")
+    rules = inspect_items(base,"thirdperson_lefthand")
+    data = bytearray(b"PHL1"+struct.pack("<I",len(rules.java_ids)))
+    for item,source in sorted(rules.java_ids.items()):
+        profile = transforms.get(source,{})
+        values = [profile.get("scale",1)]
+        values.extend(profile.get(k+c,0) for k in ("off","rot","pivot") for c in "XYZ")
+        if not 0 < values[0] <= 16 or any(not abs(v)<=4096 for v in values):
+            raise ValueError(f"Invalid left-hand profile: {source}")
+        data.extend(string(item))
+        data.extend(struct.pack("<10f",*values))
+    (root/"config/held_offhand.bin").write_bytes(data)
+    return len(rules.java_ids)
 
 
 def transform(model, profile):
@@ -122,6 +155,11 @@ def asset(name, category, suffix):
 
 
 def mesh(model, profile, *, third_hand=None):
+    return {name: data for (name, _), data in
+            mesh_batches(model,profile,third_hand=third_hand).items()}
+
+
+def mesh_batches(model, profile, *, third_hand=None, potion_tint=False):
     textures = model.get("textures", {})
     out = collections.defaultdict(bytearray)
     place = transform(model,profile) if third_hand is None else third_transform(model,third_hand)
@@ -135,7 +173,10 @@ def mesh(model, profile, *, third_hand=None):
                 key = textures[key[1:]]
             else:
                 raise ValueError("Circular texture reference")
-            buf = out[asset(key,"textures","png")]
+            # Both a declared potion colour source and a matching face
+            # index are required. Other bottles use index 0 for fixed art.
+            tint = potion_tint and face.get("tintindex") == 0
+            buf = out[asset(key,"textures","png"),tint]
             for index, coord in zip(FACES[side],uv(face),strict=True):
                 block = (*points[index],*coord)
                 if not all(math.isfinite(x) and abs(x)<4096 for x in block):
@@ -218,15 +259,38 @@ def lighting_layers(raw):
     return out or [(raw,0)]
 
 
-def build(base,patch,root,*,third_hand=None):
+POTION_ITEMS = frozenset("minecraft:"+name for name in (
+    "potion", "splash_potion", "lingering_potion", "ominous_bottle",
+    "experience_bottle", "glass_bottle", "honey_bottle", "dragon_breath"))
+
+
+def potion_rules(pack, context):
+    """Check the supported 1.2 held variants before replacing any items."""
+    from j3ds_rules import inspect_items
+    rules = inspect_items(pack,context)
+    if rules.models.keys() != POTION_ITEMS or rules.unhandled or rules.missing:
+        raise ValueError("Expected the complete Just 3D Potions 1.2 pack")
+    drinks = {"minecraft:potion":"drink_", "minecraft:honey_bottle":"drink_honey_",
+              "minecraft:ominous_bottle":"omin_drink_"}
+    for item, refs in rules.variants.items():
+        stems = {ref.rsplit("/",1)[-1] for ref in refs if ref != rules.models[item]}
+        expected = {drinks[item]+str(i) for i in range(20)} if item in drinks else set()
+        if stems != expected:
+            raise ValueError("Incompatible drink variants for "+item)
+    return rules
+
+
+def build(base,patch,root,*,third_hand=None,potions=None):
     from j3ds_rules import inspect_items
     from j3ds_animation import bake_texture
-    schedules = {}
     texture_keys = set()
     if third_hand not in (None,"right","left"):
         raise ValueError("Invalid third-person hand")
     context = "thirdperson_"+(third_hand or "right")+"hand"
     rules = inspect_items(base,context)
+    replacements = potion_rules(potions,context) if potions is not None else None
+    if replacements and not POTION_ITEMS <= rules.models.keys():
+        raise ValueError("Base pack is missing potion or bottle entries")
     transforms = profiles(patch) if third_hand is None else {}
     textures = root/"resource_packs/Punchy/textures/punchy/items"
     textures.mkdir(parents=True,exist_ok=True)
@@ -235,41 +299,47 @@ def build(base,patch,root,*,third_hand=None):
     entries, used, missing = [], {}, {}
     count = 0
     jobs = {}
-    for item, variants in rules.variants.items():
-        for ref in variants:
-            key = item if ref == rules.models[item] else item+"#"+ref.rsplit("/",1)[-1]
+    for item in rules.models:
+        source, inventory = (potions,replacements) if replacements and item in POTION_ITEMS else (base,rules)
+        for ref in inventory.variants[item]:
+            key = item if ref == inventory.models[item] else item+"#"+ref.rsplit("/",1)[-1]
             if key in jobs:
                 raise ValueError(f"Duplicate variant: {key}")
-            jobs[key] = (ref, rules.java_ids[item])
-    for item, (ref, java_id) in sorted(jobs.items()):
+            tint = inventory.tint_defaults.get(ref) == (0x385dc6,)
+            jobs[key] = (ref, inventory.java_ids[item], source, tint)
+    for item, (ref, java_id, source, tint) in sorted(jobs.items()):
         path = asset(ref,"models","json")
-        if path not in base.namelist():
+        if path not in source.namelist():
             missing[item] = path
             continue
-        model = json.loads(base.read(path))
+        model = json.loads(source.read(path))
         profile = transforms.get(java_id,{})
         if third_hand is None and java_id == "minecraft:fishing_rod":
             model = rod_parts_display(model,patch,ref)
-        chunks = mesh(model,profile,third_hand=third_hand)
+        chunks = mesh_batches(model,profile,third_hand=third_hand,potion_tint=tint)
         if not chunks:
+            if source is potions:
+                raise ValueError("Empty potion mesh: "+ref)
             missing[item] = "no cuboids: "+ref
             continue
         buf = bytearray(string(item))
         batches = []
-        for name, data in sorted(chunks.items()):
-            if name not in used:
-                raw, schedules[name] = bake_texture(base, name)
-                used[name] = []
+        for (name, tinted), data in sorted(chunks.items()):
+            texture = (source,name)
+            if texture not in used:
+                raw, schedule = bake_texture(source, name)
+                used[texture] = []
                 for layer,flags in lighting_layers(raw):
-                    if name == "assets/minecraft/textures/item/items/potion_overlay.png":
-                        flags |= 4
                     key = hashlib.sha256(layer).hexdigest()[:24]
                     if key not in texture_keys:
                         (textures/(key+".png")).write_bytes(layer)
                         texture_keys.add(key)
-                    used[name].append((key,flags))
-            for key,flags in used[name]:
-                batches.append((key,flags,schedules[name],data))
+                    used[texture].append((key,flags,schedule))
+            for key,flags,schedule in used[texture]:
+                batches.append((key,flags | (4 if tinted else 0),schedule,data))
+        if source is potions:
+            # Draw liquid, spills and labels before the translucent shell.
+            batches.sort(key=lambda batch: batch[1] & 1)
         if len(batches) > 16:
             raise ValueError(f"Too many material layers: {item}")
         buf.extend(struct.pack("<H",len(batches)))
@@ -292,9 +362,13 @@ if __name__=="__main__":
     parser.add_argument("patch",type=Path)
     parser.add_argument("out",type=Path)
     parser.add_argument("--third",action="store_true",help="Also bake right and left third-person held models")
+    parser.add_argument("--potions",type=Path,help="Replace the eight bottles with Just 3D Potions 1.2")
     args=parser.parse_args()
-    with ZipFile(args.models) as base, ZipFile(args.patch) as patch:
-        report=build(base,patch,args.out)
+    with ZipFile(args.models) as base, ZipFile(args.patch) as patch, \
+            (ZipFile(args.potions) if args.potions else nullcontext()) as potions:
+        report=build(base,patch,args.out,potions=potions)
         if args.third:
-            report["third"]={hand:build(base,None,args.out,third_hand=hand) for hand in ("right","left")}
+            report["third"]={hand:build(base,None,args.out,third_hand=hand,potions=potions)
+                             for hand in ("right","left")}
+            report["offhand"]=offhand_profiles(base,patch,args.out)
         print(json.dumps(report,indent=2))

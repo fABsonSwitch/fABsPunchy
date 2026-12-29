@@ -17,6 +17,7 @@
           ]
         },
         "rightitem": {
+          "scale": "(v.fabs_punchy_attachment ?? 0) ? 0.0 : 1.0",
           "rotation": [
             "(v.fabs_punchy_roll_x ?? 0)",
             "(v.fabs_punchy_roll_y ?? 0)",

@@ -30,6 +30,21 @@ constexpr bool worldPass(unsigned flags, bool firstPass, bool uiPass, bool neste
     return !firstPass && !uiPass && !nested && (flags & (2u | 32u)) && !(flags & (1u | 4u | 64u));
 }
 
+constexpr bool lantern(std::string_view id) noexcept {
+    if (!id.ends_with("lantern") || !id.starts_with("minecraft:")) return false;
+    id.remove_prefix(10);
+    if (id=="lantern" || id=="soul_lantern") return true;
+    if (id.starts_with("waxed_")) id.remove_prefix(6);
+    return id=="copper_lantern" || id=="exposed_copper_lantern" ||
+           id=="weathered_copper_lantern" || id=="oxidized_copper_lantern";
+}
+
+constexpr bool spear(std::string_view id) noexcept {
+    return id=="minecraft:wooden_spear" || id=="minecraft:stone_spear" || id=="minecraft:copper_spear" ||
+           id=="minecraft:iron_spear" || id=="minecraft:golden_spear" || id=="minecraft:diamond_spear" ||
+           id=="minecraft:netherite_spear";
+}
+
 constexpr bool supportsItem(std::string_view id, bool usingItem) noexcept {
     if (!id.starts_with("minecraft:")) return false;
     auto grip = gripFor(id);
@@ -37,9 +52,7 @@ constexpr bool supportsItem(std::string_view id, bool usingItem) noexcept {
     // Static third-person models only. Zoom, attacks and map drawing remain native.
     if (usingItem) return false;
     return id=="minecraft:empty_map" || id=="minecraft:spyglass" || id=="minecraft:fishing_rod" ||
-           id=="minecraft:wooden_spear" || id=="minecraft:stone_spear" || id=="minecraft:copper_spear" ||
-           id=="minecraft:iron_spear" || id=="minecraft:golden_spear" || id=="minecraft:diamond_spear" ||
-           id=="minecraft:netherite_spear";
+           spear(id);
 }
 constexpr bool allowed(bool enabled, bool items3D, Owner owner, bool blocked,
                        bool provider, std::string_view id, bool usingItem = false) noexcept {
@@ -70,11 +83,23 @@ inline std::optional<glm::mat4> socketFrame(glm::mat4 const& root, glm::mat4 con
     };
     bool slim = close(rest,{side*5.f,-2.5f,0});
     if (!slim && !close(rest,{side*5.f,-2.f,0})) return {};
-    // The live arm and item axes coincide on standard player rigs. Exclude
-    // independently posed, reparented and articulated provider sockets.
-    for (int i=0;i<3;++i)
-        if (!close(glm::vec3(bone[i]),glm::vec3(arm[i]))) return {};
-    if (!close(glm::vec3(bone[3]),glm::vec3(arm * glm::vec4{side,7,z,1}))) return {};
+    if (hand==Hand::Main && !block && spear(id)) {
+        // The vanilla spear channel slides rightItem by (0,d,-d) and
+        // pitches it about local X. Never apply that second grip to J3DS.
+        if (std::abs(glm::determinant(arm))<1.e-7f) return {};
+        auto local = glm::inverse(arm)*bone;
+        float d=local[3].y-7.f;
+        auto y=glm::vec3(local[1]);
+        if (!finite(local) || d<-.001f || d>1.501f ||
+            !close(glm::vec3(local[3]),{side,7.f+d,z-d}) ||
+            !close(glm::vec3(local[0]),{1,0,0}) || std::abs(y.x)>.001f ||
+            std::abs(glm::dot(y,y)-1.f)>.001f ||
+            !close(glm::vec3(local[2]),{0,-y.z,y.y})) return {};
+    } else {
+        for (int i=0;i<3;++i)
+            if (!close(glm::vec3(bone[i]),glm::vec3(arm[i]))) return {};
+        if (!close(glm::vec3(bone[3]),glm::vec3(arm * glm::vec4{side,7,z,1}))) return {};
+    }
     for (int i=0; i<3; ++i) bone[3][i] *= 1.f / 16.f;
     auto socket = root * bone;
     auto det = glm::determinant(glm::mat3(socket));
@@ -91,9 +116,10 @@ inline std::optional<glm::mat4> socketFrame(glm::mat4 const& root, glm::mat4 con
     bool rod = hand == Hand::Main && !block && id=="minecraft:fishing_rod" &&
                close(translation,glm::vec3{1.6f,-.745744f,1.23509f}/16.f);
     if (!tool && !rod && !close(translation,expected/16.f)) return {};
-    // ItemInHandLayer expects (side,10,-2) in shoulder pixels. The stock
-    // socket includes (side,7,z), so translate the difference in arm axes.
-    socket = glm::translate(socket,glm::vec3{0,3,-2.f-z}/16.f);
+    // ItemInHandLayer uses the arm itself, before the native item animation.
+    auto shoulder=arm;
+    for (int i=0;i<3;++i) shoulder[3][i]/=16.f;
+    socket = glm::translate(root*shoulder,glm::vec3{side,10,-2}/16.f);
     // PlayerModel.translateToHand adjusts slim shoulder X before arm rotation.
     if (slim) socket[3] += root * (body[0] * (-side*.5f/16.f));
     auto orient = glm::rotate(socket, glm::radians(-90.f), {1,0,0});
@@ -101,3 +127,106 @@ inline std::optional<glm::mat4> socketFrame(glm::mat4 const& root, glm::mat4 con
     return glm::scale(orient, glm::vec3{1.f / 16.f});
 }
 } // namespace punchy::third
+
+namespace punchy::third::mob {
+enum class Rig { Native, Ground, Humanoid, Skeleton, WitherSkeleton, Parched, Illager, Vex };
+struct Layout {
+    Rig rig{Rig::Native};
+    size_t bones{}, alternate{};
+    bool single{};
+    constexpr bool matches(size_t size) const {
+        return size && (bones==size || alternate==size);
+    }
+};
+
+// Counts and bind offsets from the stock 26.60.5 entity geometry. Restrict
+// each species to its own body so an armour layer cannot stand in for it.
+constexpr Layout layout(std::string_view entity) {
+    if (!entity.starts_with("minecraft:")) return {};
+    entity.remove_prefix(10);
+    // HoldingEntityRenderState uses GROUND. Neither arm bank has that transform.
+    if (entity=="witch" || entity=="villager" || entity=="villager_v2" ||
+        entity=="wandering_trader" || entity=="fox" || entity=="panda" || entity=="dolphin")
+        return {Rig::Ground};
+    if (entity=="skeleton" || entity=="stray") return {Rig::Skeleton,10};
+    if (entity=="bogged") return {Rig::Skeleton,11};
+    if (entity=="wither_skeleton") return {Rig::WitherSkeleton,10};
+    if (entity=="parched") return {Rig::Parched,9};
+    if (entity=="vindicator") return {Rig::Illager,10};
+    if (entity=="evocation_illager") return {Rig::Illager,9,0,true};
+    if (entity=="vex") return {Rig::Vex,8};
+    if (entity=="zombie" || entity=="husk" || entity=="pillager") return {Rig::Humanoid,10};
+    if (entity=="zombie_villager") return {Rig::Humanoid,10,11};
+    if (entity=="drowned") return {Rig::Humanoid,15,16};
+    if (entity=="zombie_pigman") return {Rig::Humanoid,9,0,true};
+    if (entity=="zombie_villager_v2" || entity=="piglin" || entity=="piglin_brute" ||
+        entity=="armor_stand") return {Rig::Humanoid,11};
+    return {};
+}
+
+constexpr bool supports(Rig kind, std::string_view id) {
+    // Keep attachables and frame selection that requires a Player native.
+    return kind!=Rig::Native && kind!=Rig::Ground && id.starts_with("minecraft:") &&
+           gripFor(id)!=Grip::Reserved && gripFor(id)!=Grip::Fist &&
+           id!="minecraft:compass" && id!="minecraft:lodestone_compass" &&
+           id!="minecraft:recovery_compass";
+}
+
+struct Display {
+    glm::mat4 pose;
+    bool left;
+};
+
+inline std::optional<Display> socket(Rig kind, bool left, bool block,
+        glm::mat4 const& root,glm::mat4 const& top,glm::mat4 bone,
+        glm::mat4 arm,glm::mat4 const& body,glm::vec3 rest) {
+    if (kind==Rig::Native || kind==Rig::Ground || !finite(root) || !finite(top) ||
+        !finite(bone) || !finite(body) || !finite(arm)) return {};
+    float side=left ? 1.f : -1.f;
+    auto close=[](glm::vec3 a,glm::vec3 b){
+        return glm::all(glm::lessThan(glm::abs(a-b),glm::vec3{.001f}));
+    };
+    glm::vec3 expected{side,7,1};
+    if (kind==Rig::Illager && !left) expected={-.5f,6,.5f};
+    if (kind==Rig::WitherSkeleton && !left) expected.x=0;
+    if (kind==Rig::Vex) expected={side*.25f,2.75f,0};
+    if (kind==Rig::Vex) {
+        if (!close(rest,{side*1.75f,3.75f,0})) return {};
+    } else if (!close(rest,{side*(kind==Rig::Parched ? 5.5f : 5.f),-2,0}) &&
+               !close(rest,{side*5.f,22,0})) return {};
+    for (int i=0;i<3;++i)
+        if (!close(glm::vec3(bone[i]),glm::vec3(arm[i]))) return {};
+    if (!close(glm::vec3(bone[3]),glm::vec3(arm*glm::vec4{expected,1}))) return {};
+    for (int i=0;i<3;++i) {
+        bone[3][i]/=16.f;
+        arm[3][i]/=16.f;
+    }
+
+    // Use the physical arm that produced this pass, including left-handed
+    // main slots. Only the native sprite, tool and block binds are known.
+    auto anchor=root*bone;
+    auto det=glm::determinant(glm::mat3(anchor));
+    if (!std::isfinite(det) || std::abs(det)<1.e-7f) return {};
+    auto display=glm::inverse(anchor)*top;
+    if (!finite(display) || std::abs(glm::determinant(glm::mat3(display)))<1.e-7f) return {};
+    auto local=glm::vec3(display[3]);
+    bool tool=!block && !left && close(local,glm::vec3{-1.6f,4.24f,0}/16.f);
+    glm::vec3 offset=block ? glm::vec3{0,3,-5} : left ? glm::vec3{3.5f,2,-4} : glm::vec3{5,3,-3};
+    if (!tool && !close(local,offset/16.f)) return {};
+
+    // SkeletonModel moves the shoulder before rotation. VexModel applies
+    // its own scale and offset before the shared ItemInHandLayer transform.
+    auto pose=root*arm;
+    if (kind==Rig::Skeleton || kind==Rig::WitherSkeleton || kind==Rig::Parched)
+        pose[3]+=root*(body[0]*(-side/16.f));
+    if (kind==Rig::Vex) {
+        pose=glm::scale(pose,glm::vec3{.55f});
+        pose=glm::translate(pose,glm::vec3{-side*.75f,-2.5f,1.25f}/16.f);
+    }
+    pose=glm::translate(pose,glm::vec3{side,10,-2}/16.f);
+    pose=glm::rotate(pose,glm::radians(-90.f),{1,0,0});
+    pose=glm::rotate(pose,glm::radians(180.f),{0,1,0});
+    if (!finite(pose)) return {};
+    return Display{glm::scale(pose,glm::vec3{1.f/16}),left};
+}
+} // namespace punchy::third::mob

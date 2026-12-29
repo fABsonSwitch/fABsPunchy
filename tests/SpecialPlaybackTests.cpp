@@ -1,0 +1,223 @@
+#include "SpecialRoute.h"
+#include "StrikeSelection.h"
+#include <cstdio>
+#include <cstdlib>
+
+namespace {
+using namespace punchy;
+using S=SpecialPlayback;
+using enum S::Action;
+using Name=std::string_view;
+constexpr Selection player{1,0,2,400};
+constexpr Name bow="minecraft:bow", crossbow="minecraft:crossbow", shield="minecraft:shield";
+constexpr Name trident="minecraft:trident", rod="minecraft:fishing_rod", spear="minecraft:iron_spear";
+void check(bool yes,char const* label) {
+    std::printf("%s %s\n",yes?"PASS":"FAIL",label);
+    if (!yes) std::exit(1);
+}
+bool close(float a,float b) {return std::abs(a-b)<.0001f;}
+bool same(glm::mat4 const& a,glm::mat4 const& b) {
+    for (int i=0;i<4;++i) if (!(glm::length(a[i]-b[i])<.00005f)) return false;
+    return true;
+}
+bool good(clips::Hand const& h) {
+    return close(glm::determinant(h.arm),1.f) && close(glm::determinant(h.item),1.f);
+}
+void integration(clips::Bank& bank) {
+    SpecialRoute route;
+    SpecialRoute::Input in;
+    in.key=player;
+    in.id=rod;
+    auto frame=[&](int tick) { return route.update(&bank,in,tick,.5f,1); };
+    check(!frame(0).active,"rod initial state");
+    in.cast=true;
+    auto cast=frame(1);
+    check(cast.name=="throw_fishing_rod" && frame(2).time>cast.time,"cast once on observed hook appearance");
+    in.cast=false;
+    check(frame(3).name=="pull_fishing_rod","reel on hook disappearance");
+    in.key.slot++;
+    in.cast=true;
+    check(!frame(4).active,"no rod transition across selected slot");
+    in.cast=false;
+    check(!frame(10).active,"no stale action after skipped frames");
+    in={};
+    in.id=bow;
+    in.key=player;
+    in.usingItem=true;
+    auto draw=frame(11);
+    check(draw.dual && !draw.left && draw.supportItem=="minecraft:arrow","mainhand draw with temporary prop");
+    draw=frame(14);
+    check(same(SpecialRoute::itemFrame(draw,bow,false),
+               Traversal::pivotGrip(draw.hand,{-.05f,.05f,-.01f},false)),"actual bow pivot");
+    in.blocked=true;
+    check(!frame(15).active,"blocked hand clears use");
+    in.blocked=false;
+    in.usingItem=false;
+    check(!frame(16).active,"no stale shot on provider release");
+    in.id="minecraft:iron_sword";
+    in.off=shield;
+    in.offId=10;
+    in.blocking=true;
+    auto guard=frame(17);
+    check(guard.action==Guard && guard.left && !guard.dual &&
+          !same(frame(21).hand.arm,glm::mat4{1}),"offhand native guard uses actual left track");
+    in.blocking=false;
+    in.sneaking=true;
+    check(frame(22).active && frame(26).active && frame(29).active,"crouch retains guard during blocking gap");
+    in.sneaking=false;
+    check(frame(30).active && frame(33).active && !frame(35).active,"guard release fade");
+    in.id=shield;
+    in.blocking=true;
+    check(!frame(36).left && frame(36).action==Guard,"main shield wins unqualified guard");
+    in.offUse=in.usingItem=true;
+    check(frame(37).left && frame(37).action==Guard,"active slot selects offhand guard");
+    in={};
+    in.id=crossbow;
+    in.key=player;
+    in.quickCharge=3;
+    in.usingItem=true;
+    frame(38);
+    frame(42);
+    auto load=frame(45);
+    check(load.action==Load && load.meshStarted && close(load.time,.9375f),"native Quick Charge III");
+    in.charged=true;
+    in.usingItem=false;
+    frame(46);
+    in.charged=false;
+    auto shot=frame(47);
+    check(shot.action==Shot && frame(48).time>shot.time,"one shot on loaded to empty");
+    in.id=trident;
+    in.key.item++;
+    in.usingItem=true;
+    in.loyalty=true;
+    in.elapsed=11;
+    check(frame(49).action==Aim,"native item-in-use duration");
+    in.id="";
+    in.key.item=-1;
+    in.usingItem=false;
+    check(frame(50).name=="use_trident_throw_loyalty","same-slot launch after native removal");
+    in.id=spear;
+    in.key.item=400;
+    in.usingItem=true;
+    in.elapsed=124;
+    check(frame(51).hideItem && frame(51).stage==3,"third spear stage exposed to renderer");
+    in.id="minecraft:spyglass";
+    in.key.item++;
+    check(frame(52).hideHands,"zoom stays native");
+}
+void run(clips::Bank& bank) {
+    integration(bank);
+    S state;
+    constexpr S::Input use{true,true};
+    auto at=[&](Name id,int tick,S::Input input={},Selection key=player,float rate=1.f) {
+        return state.update(&bank,key,id,tick,0,rate,input);
+    };
+    auto start=at(bow,0,use);
+    check(start.name=="use_bow_right" && start.dual && start.supportItem=="minecraft:arrow","bow entrance");
+    auto draw=at(bow,10,use);
+    check(draw.meshStarted && draw.supportItem.empty() && close(draw.time,.5f) &&
+          same(draw.hand.arm,Traversal::at(bank.clips.at("use_bow_right"),.5f,false).arm),
+          "bow mesh cue and actual draw");
+    check(close(at(bow,70,use).time,3.222f) && at(bow,71).action==Bow && !at(bow,76).active,
+          "bow hold and default release without synthetic shot");
+    state.cancel();
+    check(at(bow,1,{true,true,true}).name=="use_bow_left","left draw");
+    state.cancel();
+    check(at(crossbow,0,use).name=="use_crossbow_right" &&
+          !at(crossbow,15,use).meshStarted && at(crossbow,16,use).meshStarted,"crossbow mesh cue");
+    auto done=use;
+    done.elapsedTicks=25;
+    check(at(crossbow,25,done).action==Load && at(crossbow,31,{.charged=true}).action==Load &&
+          !at(crossbow,48,{.charged=true}).active,"loaded crossbow finishes existing cycle");
+    auto shot=at(crossbow,49,{.triggerTick=49,.charged=true});
+    check(shot.name=="use_crossbow_shot" && close(at(crossbow,50,{.charged=true}).time,.05f) &&
+          close(at(crossbow,51).time,.10f),"predicted and observed shot once");
+    state.cancel();
+    at(crossbow,0,{.charged=true});
+    check(at(crossbow,1).action==Shot,"observed shot only");
+    state.cancel();
+    S::Input quick{true,true,true};
+    quick.chargeTicks=10;
+    check(at(crossbow,0,quick).name=="use_crossbow_left" && at(crossbow,4,quick).meshStarted &&
+          close(at(crossbow,4,quick).time,.5f),"left quick charge");
+    check(at(crossbow,5,{.left=true}).active && !at(crossbow,10,{.left=true}).active,
+          "aborted crossbow charge");
+    state.cancel();
+    check(at(shield,0,{.blocking=true}).name=="use_shield" &&
+          close(at(shield,20,{.held=true}).time,.625f) && !at(shield,21,{.blocked=true}).active,
+          "shield native blocking, residual hold and owner cancellation");
+    state.cancel();
+    auto aim=use;
+    aim.elapsedTicks=10;
+    check(at(trident,0,aim).name=="use_trident" && at(trident,1).action==Aim,"short trident does not throw");
+    for (int variant=0;variant<3;++variant) {
+        state.cancel();
+        aim.elapsedTicks=11;
+        aim.loyalty=variant>=1;
+        aim.riptide=variant==2;
+        at(trident,0,aim);
+        auto p=at("",1,{},{1,0,2,-1});
+        Name expected=variant==0?"use_trident_throw":variant==1?"use_trident_throw_loyalty":
+            "use_trident_throw_riptide";
+        check(p.name==expected && p.action==Throw && !at("",2,{},{1,0,3,-1}).active,expected.data());
+    }
+    state.cancel();
+    at(trident,0,aim);
+    check(!at(trident,1,{},{1,0,3,400}).active,"no launch across slot change");
+    state.cancel();
+    auto charge=use;
+    check(at(spear,0,charge).name=="use_spear_pose_1" && close(at(spear,10,charge).time,.85f),"first spear pose");
+    charge.elapsedTicks=39;
+    check(at(spear,39,charge).name=="use_spear_pose_2","second spear pose");
+    charge.elapsedTicks=124;
+    auto late=at(spear,124,charge);
+    check(late.dual && late.hideItem && late.name=="use_spear_pose_3_right","final spear pose");
+    charge.elapsedTicks=215;
+    at(spear,215,charge);
+    charge.elapsedTicks=0;
+    check(!at(spear,220,charge).active && !at(spear,221).active &&
+          at(spear,222,charge).stage==1,"exhausted charge latches until released");
+    check(S::spearStage("minecraft:wooden_spear",86)==2 && S::spearStage("minecraft:stone_spear",166)==2 &&
+          S::spearStage("minecraft:copper_spear",153)==3 && S::spearStage("minecraft:golden_spear",263)==0 &&
+          S::spearStage("minecraft:diamond_spear",51)==2 && S::spearStage("minecraft:netherite_spear",103)==3,
+          "stock tier boundaries");
+    state.cancel();
+    check(at(rod,0,{.triggerTick=0}).name=="throw_fishing_rod","rod cast");
+    auto cast=at(rod,10,{.triggerTick=0});
+    auto direct=clips::rebase(bank.sample(bank.clips.at("throw_fishing_rod"),1.6f,false),bank.rig.sides[0],false);
+    check(close(cast.time,1.6f) && same(cast.hand.arm,direct.arm) && same(cast.hand.item,direct.item),
+          "rod v2 bind");
+    check(at(rod,11,{.triggerTick=11,.cast=true}).name=="pull_fishing_rod" &&
+          !at(rod,48,{.triggerTick=11,.cast=true}).active,"reel and release");
+    check(!at("minecraft:filled_map",49).active && S::mapProfile(true).offset.x==.26f &&
+          S::mapProfile(false).rotation.z==-12.f,"static map profile, keep native raster");
+    check(at("minecraft:spyglass",50,use).hideHands && !at("minecraft:spyglass",51).hideHands,
+          "spyglass visibility");
+    StrikeSelection strikes;
+    check(strikes.select(bank,trident,1,false).name=="attack_3" &&
+          strikes.select(bank,rod,2,false).name=="attack_1" &&
+          strikes.select(bank,spear,3,false).name=="attack_spear_v2" &&
+          strikes.select(bank,shield,4,false).name=="new_punch_attack","attack mappings");
+    bool valid=true;
+    for (bool left:{false,true}) for (auto id : {rod,bow,crossbow,shield,trident,spear}) {
+        state.cancel();
+        for (int i=0;i<320;++i) {
+            S::Input q{i<225,i<225,left,false,i,0};
+            if (id==crossbow) q.charged=i>=25 && i<=50;
+            if (id==trident) q.loyalty=true;
+            auto p=state.update(&bank,player,id,i,.5f,1,q);
+            if (p.active) valid &= good(p.hand) && good(p.support) && p.time>=0 &&
+                                   p.time<=bank.clips.at(std::string(p.name)).length;
+        }
+    }
+    check(valid,"3840 sampled frames with rigid hands");
+    state.cancel();
+    bank.clips.erase("use_shield");
+    check(!at(shield,0,use).active && !at(bow,1,{.blocked=true}).active,"missing clip and owner fallback");
+}
+}
+int main(int argc,char** argv) {
+    if (argc!=2) return 2;
+    auto bank=punchy::clips::Bank::read(argv[1]);
+    run(bank);
+}

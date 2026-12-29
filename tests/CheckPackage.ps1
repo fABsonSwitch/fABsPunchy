@@ -4,7 +4,8 @@ param(
     [Parameter(Mandatory)][string]$Archive,
     [string]$InstalledMod,
     [string]$LocalClips,
-    [string]$LocalModels
+    [string]$LocalModels,
+    [string]$LocalLanterns
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -32,9 +33,29 @@ if ($LocalModels) {
     $hands = @($pair | Where-Object { Test-Path -LiteralPath "$LocalModels/$_" -PathType Leaf })
     if ($hands.Count -eq 1) { throw 'Expected both third-person held item files' }
     $files += $hands
-    $files += @(Get-ChildItem -LiteralPath "$LocalModels/$pack/textures/punchy/items" -File -Filter '*.png' |
-        ForEach-Object { "$pack/textures/punchy/items/$($_.Name)" })
+    if (Test-Path -LiteralPath "$LocalModels/config/held_offhand.bin" -PathType Leaf) {
+        if ($hands.Count -ne 2) { throw 'Offhand profiles need the paired third-person models' }
+        $files += "config/held_offhand.bin"
+    }
 }
+if ($LocalLanterns) {
+    $files += @("config/lanterns.bin","config/lanterns_third_left.bin","config/lanterns_third_right.bin","config/lanterns_offhand.bin")
+}
+$textures = @{}
+foreach ($folder in @($LocalModels,$LocalLanterns)) {
+    if (!$folder) { continue }
+    $images = @(Get-ChildItem -LiteralPath "$folder/$pack/textures/punchy/items" -File -Filter '*.png')
+    if (!$images.Count) { throw "No textures in $folder" }
+    foreach ($image in $images) {
+        $entry = "$pack/textures/punchy/items/$($image.Name)"
+        if ($textures.ContainsKey($entry) -and
+            (Get-FileHash -LiteralPath $textures[$entry]).Hash -ne (Get-FileHash -LiteralPath $image.FullName).Hash) {
+            throw "Conflicting texture at $entry"
+        }
+        $textures[$entry] = $image.FullName
+    }
+}
+$files += @($textures.Keys)
 $expected = $files | ForEach-Object { "$mod/$_" }
 $archiveFile = [IO.Compression.ZipFile]::OpenRead($zip.FullName)
 try {
@@ -53,9 +74,13 @@ try {
         if ($LocalClips -and $file.StartsWith("config/first/")) {
             $source = Join-Path $LocalClips $file.Substring("config/first/".Length)
         }
-        if ($LocalModels -and ($file -eq 'config/held.bin' -or $file -in $pair -or $file.StartsWith("$pack/textures/punchy/items/"))) {
+        if ($LocalModels -and $file.StartsWith('config/held')) {
             $source = Join-Path $LocalModels $file
         }
+        if ($LocalLanterns -and $file.StartsWith('config/lanterns')) {
+            $source = Join-Path $LocalLanterns $file
+        }
+        if ($textures.ContainsKey($file)) { $source = $textures[$file] }
         $stream = $archiveFile.GetEntry("$mod/$file").Open()
         try { $digest = (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash }
         finally { $stream.Dispose() }

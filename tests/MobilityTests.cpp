@@ -1,0 +1,155 @@
+#include "Mobility.h"
+#include <cstdio>
+#include <cstdlib>
+#include <limits>
+
+namespace {
+using namespace punchy;
+void check(bool ok,char const* label) {
+    std::printf("%s %s\n",ok?"PASS":"FAIL",label);
+    if (!ok) std::exit(1);
+}
+bool close(float a,float b) {return std::abs(a-b)<.0001f;}
+bool same(glm::mat4 const& a,glm::mat4 const& b) {
+    for (int i=0;i<4;++i) if (!(glm::length(a[i]-b[i])<.0001f)) return false;
+    return true;
+}
+void lantern() {
+    using L=LanternMotion;
+    for (bool left:{false,true}) {
+        auto const& bind=armFrame(left);
+        auto arm=glm::mat4{1};
+        auto item=arm;
+        L::apply(arm,item,{},left);
+        auto tuned=arm*bind;
+        float sign=left?-1.f:1.f;
+        auto expected=glm::translate(glm::mat4{1},glm::vec3{0,.14396882f,.100000024f})*bind;
+        expected=glm::rotate(expected,glm::radians(-23.463028f),{1,0,0});
+        expected=glm::rotate(expected,glm::radians(-99.80545f*sign),{0,1,0});
+        expected=glm::rotate(expected,glm::radians(-sign),{0,0,1});
+        check(same(tuned,expected) && same(arm,item),left?"left profile once":"right profile once");
+        auto turned=L::swing(item,{31.f,-17.f},left);
+        auto hook=glm::vec4(L::hook(left),1);
+        check(!same(turned,item) && glm::length(item*hook-turned*hook)<1.e-5f,
+              left?"left lantern hangs at fixed hook":"right lantern hangs at fixed hook");
+        check(same(L::arm(arm,left,0),arm),"tuning can be suppressed independently");
+    }
+    L spring;
+    L::Input q;
+    q.yaw=179;
+    q.pitch=80;
+    q.grounded=true;
+    check(close(spring.sample(0,0,.016f,q).x,55),"initial gravity constrained to 55 degrees");
+    q.yaw=-179;
+    q.pitch=0;
+    auto swing=spring.sample(1,.75f,.016f,q);
+    check(swing.z>0 && swing.z<.15f && close(swing.z,spring.sample(1,.75f,.032f,q).z),
+          "camera wrap and duplicate frame");
+    q.grounded=false;
+    q.vertical=.4f;
+    auto jump=spring.sample(2,1,.016f,q);
+    check(jump.x<swing.x,"jump counter-rotation");
+    q.grounded=true;
+    q.vertical=0;
+    for (int i=3;i<302;++i) spring.sample(i,1,.03f,q);
+    check(close(spring.angle.x,0) && close(spring.angle.z,0),"settles after landing");
+    bool bounded=true;
+    for (int i=302;i<1900;++i) {
+        q.yaw+=i%2==0 ? -71.f:53.f;
+        q.pitch=90.f*std::sin(float(i));
+        q.forward=float(i%5)*.15f;
+        q.lateral=std::cos(.37f*i);
+        q.walkSpeed=.8f;
+        q.walkPhase=.65f*i;
+        q.vertical=.75f*std::sin(.125f*i);
+        auto a=spring.sample(i,.5f,.016f,q);
+        bounded&=std::abs(a.x)<=55 && std::abs(a.z)<=55;
+    }
+    check(bounded,"1598 motion samples remain within physical stops");
+    q.pitch=std::numeric_limits<float>::quiet_NaN();
+    spring.sample(1900,1,.016f,q);
+    check(!spring.initialized,"nonfinite input discards spring state");
+}
+void world(clips::Bank const& bank) {
+    constexpr Selection me{1,0,3,411};
+    Mobility m;
+    Mobility::Input q;
+    Traversal::Layer arms[2]{};
+    ReactionPlayback::Pose reaction;
+    auto frame=[&](int tick,float dive=0.f) {
+        arms[0]={};arms[1]={};
+        if (dive>0) {
+            auto const& clip=bank.clips.at("swiming");
+            arms[0]={Traversal::at(clip,.35f,false),dive};
+            arms[1]={Traversal::at(clip,.35f,true),dive};
+        }
+        return m.update(&bank,me,510,tick,.5f,q,arms,reaction);
+    };
+    q.swimEnabled=true;
+    q.dt=.016f;
+    q.water.wet=q.water.support=q.water.shallow=true;
+    q.water.moving=q.water.offItem=true;
+    q.lanternMain=true;
+    q.motion.pitch=25;
+    q.water.mainId="minecraft:waxed_oxidized_copper_lantern";
+    q.water.offId="minecraft:stick";
+    Mobility::Pose p;
+    for(int t=0;t<55;++t) p=frame(t);
+    check(arms[0].weight==0 && arms[1].weight==1 && close(p.tuning[0],1) && close(p.tuning[1],0),
+          "waxed copper arm retains tuning while other arm wades");
+    q.water.wet=q.water.shallow=false;
+    q.water.drySupport=true;
+    p=frame(55);
+    check(!arms[0].weight && arms[1].weight>0,"dry-out respects lantern mask");
+    q.water.wet=q.water.swimming=q.water.immersed=q.dive=true;
+    q.water.support=q.water.drySupport=false;
+    for(int t=56;t<73;++t) p=frame(t,1.f);
+    check(arms[0].weight==1 && same(arms[0].hand.arm,Traversal::at(bank.clips.at("swiming"),.35f,false).arm) &&
+          close(p.tuning[0],0),"full submersion allows swim on lantern hand and fades profile");
+    q.water={};
+    q.dive=false;
+    for(int t=73;t<95;++t) p=frame(t);
+    check(close(p.tuning[0],1) && close(p.lantern[0].x,25),"leaving water restores tuning");
+    q.disablePhysics=true;
+    check(close(frame(95).lantern[0].x,0),"physics setting preserves static profile only");
+    for (auto id:{"minecraft:lantern","minecraft:soul_lantern","minecraft:copper_lantern",
+                  "minecraft:exposed_copper_lantern","minecraft:weathered_copper_lantern","minecraft:oxidized_copper_lantern",
+                  "minecraft:waxed_copper_lantern","minecraft:waxed_exposed_copper_lantern",
+                  "minecraft:waxed_weathered_copper_lantern","minecraft:waxed_oxidized_copper_lantern"})
+        check(WaterPlayback::suppressWalk(id) && !WaterPlayback::suppressSwim(id),id);
+    check(!WaterPlayback::suppressWalk("minecraft:sea_lantern") &&
+          !WaterPlayback::suppressWalk("example:copper_lantern"),"unrelated lantern names retain normal handling");
+    q={};
+    q.ride.kind=RidePlayback::Kind::Boat;
+    q.ride.vehicle=87;
+    q.ride.forward=1;
+    frame(96);
+    check(arms[0].weight==1 && arms[1].weight==1,"boat arms enter render layers");
+    q.ride.mainItem=q.ride.offItem=true;
+    for(int t=97;t<110;++t) p=frame(t);
+    check(!arms[0].weight && arms[1].weight==1 && p.hideOff,"rowing stows occupied offhand");
+    q.ride={};
+    q.water.offBusy=q.water.mainBusy=true;
+    frame(110);
+    check(!arms[0].weight && !arms[1].weight,"actions keep ownership");
+    q={};
+    reaction.active=true;
+    reaction.main.itemVisible=reaction.off.itemVisible=false;
+    p=frame(111);
+    check(p.hideMain && p.hideOff && arms[0].weight==1 && arms[1].weight==1,"wake suppresses both held meshes");
+    reaction={};
+    q.flight={1.75f,true};
+    q.dt=.016f;
+    for(int t=112;t<134;++t) p=frame(t);
+    check(arms[0].weight==1 && same(arms[0].hand.arm,arms[0].hand.item) &&
+          !same(arms[0].hand.arm,glm::mat4{1}),"flight attaches the held item");
+    m.update(nullptr,me,-1,134,.5f,q,arms,{});
+    check(!m.flight.blend && !m.lantern[0].initialized,"provider cancellation clears motion state");
+}
+}
+int main(int argc,char** argv) {
+    if (argc!=2) return 2;
+    auto bank=punchy::clips::Bank::read(argv[1]);
+    lantern();
+    world(bank);
+}

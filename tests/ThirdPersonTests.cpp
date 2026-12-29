@@ -3,9 +3,19 @@
 #include <cassert>
 #include <iostream>
 #include <limits>
+#include <string>
 using namespace punchy;
 using namespace punchy::third;
 int main() {
+    for (auto id : {"lantern", "soul_lantern", "copper_lantern", "exposed_copper_lantern",
+                    "weathered_copper_lantern", "oxidized_copper_lantern", "waxed_copper_lantern",
+                    "waxed_exposed_copper_lantern", "waxed_weathered_copper_lantern", "waxed_oxidized_copper_lantern"}) {
+        auto key=std::string("minecraft:")+id;
+        assert(lantern(key) && supportsItem(key,false));
+    }
+    for (auto id : {"minecraft:jack_o_lantern","minecraft:sea_lantern","minecraft:waxed_lantern",
+                    "example:lantern","minecraft:waxed_soul_lantern","minecraft:lantern_custom"})
+        assert(!lantern(id));
     unsigned passes=0;
     for (unsigned flags=0;flags<256;++flags) {
         auto ok=worldPass(flags,false,false,false);
@@ -72,6 +82,21 @@ int main() {
         auto toolPose=socketFrame(root,tool,itemBone,h,block,arm,body,rest,n);
         assert(bool(toolPose)==(!left&&!block));
         if(toolPose) for(int i=0;i<4;++i) assert(glm::length(java[i]-(*toolPose)[i])<.00001f);
+        if (!left && !block) for(float d:{0.f,.75f,1.5f}) {
+            auto pitched=glm::rotate(glm::translate(itemBone,{0,d,-d}),.92f,{1,0,0});
+            auto test=[&](glm::mat4 pose,std::string_view id) {
+                auto scaled=pose;
+                for(int i=0;i<3;++i) scaled[3][i]/=16;
+                auto top=glm::translate(root*scaled,glm::vec3{-1.6f,4.24f,0}/16.f);
+                return socketFrame(root,top,pose,h,false,arm,body,rest,n,id);
+            };
+            auto grip=test(pitched,"minecraft:iron_spear");
+            assert(grip);
+            for(int i=0;i<4;++i) assert(glm::length(java[i]-(*grip)[i])<.00001f);
+            assert(!test(pitched,"custom:iron_spear"));
+            assert(!test(glm::rotate(pitched,.2f,{0,1,0}),"minecraft:iron_spear"));
+            assert(!test(glm::translate(pitched,{.04f,0,0}),"minecraft:iron_spear"));
+        }
         auto shifted=glm::translate(root*native,glm::vec3{-1.62f,4.24f,0}/16.f);
         assert(!socketFrame(root,shifted,itemBone,h,block,arm,body,rest,n));
         auto rod=glm::translate(root*native,glm::vec3{1.6f,-.745743f,1.23509f}/16.f);

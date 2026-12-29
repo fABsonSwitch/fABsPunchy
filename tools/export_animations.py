@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FIRST = "resourcepacks/punchy/assets/minecraft/punchy/animations/player.animation.json"
 TUNING = "resourcepacks/punchy/assets/minecraft/punchy/compat/tuning_template.json"
 THIRD = "assets/punchy/animations/player_3_p.animation.json"
+POTIONS = "assets/minecraft/punchy/animations/potion.animation.json"
 RIGS = {"first": "assets/punchy/geo/player.geo.json", "third": "assets/punchy/geo/player_3_per.geo.json"}
 BONES = {"right_arm", "left_arm", "itemgrip_right", "itemgrip_left", "camera"}
 EASING = {"easeInOutSine", "easeOutBack"}
@@ -198,7 +199,21 @@ def verify(folder):
     return index["counts"]
 
 
-def read_groups(archive):
+def read_overlay(archive):
+    """Read only the first-person potion clips. Models and settings in the pack are ignored."""
+    with ZipFile(archive) as z:
+        if z.namelist().count(POTIONS) != 1:
+            raise ValueError("Expected one first-person potion animation file")
+        if z.getinfo(POTIONS).file_size > MAX_BYTES:
+            raise ValueError("Animation data exceeds budget")
+        data = z.read(POTIONS)
+    clips = decode(data)["animations"]
+    if not isinstance(clips, dict) or not clips:
+        raise ValueError("No potion clips")
+    return clips, sha256(data).hexdigest()
+
+
+def read_groups(archive, potions=None):
     with ZipFile(archive) as z:
         names = z.namelist()
         if len(names) != len(set(names)):
@@ -211,6 +226,8 @@ def read_groups(archive):
             if not moves:
                 raise ValueError("No supported animation source")
             groups = {"moves": moves}
+        if potions and "first" not in groups:
+            raise ValueError("Potion clips need the base first-person source")
         size = 0
 
         def read(path):
@@ -223,20 +240,30 @@ def read_groups(archive):
         for group, files in groups.items():
             sources = [(x, read(x)["animations"]) for x in files]
             rig = read(RIGS[group]) if group in RIGS else None
+            overlay = None
+            if group == "first" and potions:
+                extra, digest = read_overlay(potions)
+                # A clip with the same name replaces the base clip.
+                replaced = sorted(name for _, clips in sources for name in clips if name in extra)
+                sources = [(x, {n: c for n, c in clips.items() if n not in extra}) for x, clips in sources]
+                sources.append((POTIONS, extra))
+                overlay = {"source": POTIONS, "sha256": digest, "clips": sorted(extra), "replaced": replaced}
             data, index = compile_group(sources, group, rig)
+            if overlay:
+                index["overlay"] = overlay
             if group == "first" and TUNING in names:
                 index["tuning"] = read(TUNING)
                 index["tuning_sha256"] = sha256(encode(index["tuning"])).hexdigest()
             yield group, (data, index)
 
 
-def export(archive, destination):
+def export(archive, destination, potions=None):
     if destination.exists():
         raise FileExistsError(f"Choose a new output directory: {destination}")
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=destination.parent) as staging:
         root = Path(staging) / "cache"
-        for group, (data, index) in read_groups(archive):
+        for group, (data, index) in read_groups(archive, potions):
             folder = root / group
             (folder / "animations").mkdir(parents=True)
             payload = encode(data)
@@ -251,7 +278,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("name", help="New folder under build/animation-cache")
+    parser.add_argument("--potions", type=Path, metavar="ZIP",
+                        help="Optional local Just 3D Potions pack. Adds only its first-person clips")
     args = parser.parse_args()
     if not re.fullmatch("[A-Za-z0-9_-]+", args.name):
         parser.error("Expected a simple folder name")
-    export(args.source, ROOT / "build" / "animation-cache" / args.name)
+    export(args.source, ROOT / "build" / "animation-cache" / args.name, args.potions)

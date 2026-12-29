@@ -25,11 +25,13 @@ public:
     }
 
     [[nodiscard]] ::ItemStack const* get(::Actor& actor, std::string_view id) noexcept {
-        // Only the two pickaxe inspection props are supported. Keep a view
+        // Only known animation props are supported. Keep a view
         // into a literal, never the caller's temporary item name.
         constexpr std::string_view ore = "minecraft:diamond_ore";
         constexpr std::string_view diamond = "minecraft:diamond";
-        if ((id != ore && id != diamond) || !actor.hasRuntimeID()) {
+        constexpr std::string_view arrow = "minecraft:arrow";
+        constexpr std::string_view flint = "minecraft:flint";
+        if ((id != ore && id != diamond && id != arrow && id != flint) || !actor.hasRuntimeID()) {
             clear();
             return nullptr;
         }
@@ -37,7 +39,7 @@ public:
         auto const* world = actor.mLevel;
         if (selected != id || owner != entity || level != world) {
             clear();
-            selected = id == ore ? ore : diamond;
+            selected = id == ore ? ore : id == arrow ? arrow : id == flint ? flint : diamond;
             owner = entity;
             level = world;
             // Cache failed lookups too. Do not allocate every frame if the

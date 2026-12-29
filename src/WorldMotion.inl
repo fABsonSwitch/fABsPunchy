@@ -1,0 +1,103 @@
+// Included from Client.cpp in punchy::client. Read physical state once
+// per simulation tick even if a first-person frame is submitted repeatedly.
+std::array<ReactionPlayback,4> reactions{};
+LL_TYPE_INSTANCE_HOOK(ObserveEnvironment, ll::memory::HookPriority::Normal, LocalPlayer,
+    &LocalPlayer::$normalTick, void) {
+    origin();
+    if (!enabled) return;
+    auto slot=static_cast<unsigned>(getClientSubId());
+    if (slot>=reactions.size()) return;
+    auto cfg=settings::read();
+    if (!cfg->enableMod || !cfg->showArms || !hasRuntimeID() || !isAlive() || isSpectator()) {
+        std::lock_guard lock(swingMutex);
+        reactions[slot]={};
+        return;
+    }
+    auto const& item=getCarriedItem();
+    auto const& off=getOffhandSlot();
+    auto key=selection(*this,item);
+    ReactionPlayback::Input q;
+    q.sleeping=isSleeping();
+    q.onFire=isOnFire();
+    q.offItem=!off.isNull();
+    q.primaryBusy=getItemUseDuration()>0 || isBlocking() || mAttackAnim || mOAttackAnim;
+    std::lock_guard lock(swingMutex);
+    q.equip=slots[slot].equip.phase!=Equip::Idle;
+    reactions[slot].tick(key,mTickCount,q);
+}
+
+bool waterCell(BlockSource& world,::BlockPos const& pos) {
+    auto const& id=world.getLiquidBlock(pos).getTypeName();
+    return id=="minecraft:water" || id=="minecraft:flowing_water";
+}
+float waterDistance(LocalPlayer& actor) {
+    auto& world=actor.getDimensionBlockSource();
+    auto start=actor.getFeetPos();
+    start.y+=.01f;
+    auto end=start;
+    end.y-=256.f;
+    auto hit=world.clip(start,end,true,ShapeType::Collision,256,false,false,&actor,
+        [](BlockSource const&,Block const&,bool){return true;},true);
+    if (!hit.mIsHitLiquid || !waterCell(world,hit.mLiquid) ||
+        (hit.mType==HitResultType::Tile && hit.mPos.y>hit.mLiquidPos.y+.001f)) return -1;
+    return start.y-hit.mLiquidPos.y;
+}
+void sampleWorld(PlayerSlot& state,LocalPlayer& actor,float side,float forward,bool wet,bool support,
+                 bool submerged,bool grounded,float vertical,float fall,bool swimming,bool swimEnabled) {
+    auto& q=state.environment;
+    q={};
+    q.swimEnabled=swimEnabled;
+    auto* vehicle=actor.getVehicle();
+    auto& w=q.water;
+    w.wet=wet;
+    w.support=support;
+    w.immersed=submerged;
+    w.swimming=swimming;
+    w.moving=side!=0 || forward!=0;
+    w.grounded=grounded;
+    w.flying=actor.isFlying();
+    w.gliding=actor.isGliding();
+    w.riding=vehicle!=nullptr;
+    w.vertical=vertical;
+    w.fallDistance=fall;
+    w.drySupport=grounded && !wet;
+    if (swimEnabled && wet && !swimming && !vehicle && !w.flying && !w.gliding) {
+        auto const& box=actor.getAABB();
+        auto& world=actor.getDimensionBlockSource();
+        w.shallow=WaterPlayback::shallowFeet(box.min.x,box.max.x,box.min.z,box.max.z,box.min.y,
+            [&](int x,int y,int z){return waterCell(world,{x,y,z});},
+            [&](int x,int y,int z){return bool(world.getBlock(::BlockPos{x,y,z}).mCachedComponentData->mIsSolid);});
+    }
+    if (swimEnabled && WaterPlayback::falling(w) && fall>.5f)
+        w.waterBelow=waterDistance(actor);
+    if (vehicle && vehicle->hasRuntimeID()) {
+        using K=RidePlayback::Kind;
+        switch (vehicle->getEntityTypeId()) {
+        case ActorType::Horse: case ActorType::SkeletonHorse: case ActorType::ZombieHorse:
+        case ActorType::Donkey: case ActorType::Mule: case ActorType::Llama:
+        case ActorType::TraderLlama: case ActorType::Camel: case ActorType::CamelHusk:
+            q.ride.kind=K::Horse;
+            break;
+        case ActorType::BoatRideable: case ActorType::ChestBoatRideable:
+            // Bedrock does not expose named paddle fields in this SDK.
+            // Only derive rowing intent for the actual controlling rider.
+            if (actor.hasUniqueID() && vehicle->getControllingPlayer()==actor.getOrCreateUniqueID())
+                q.ride.kind=K::Boat;
+            break;
+        default: break;
+        }
+        q.ride.vehicle=static_cast<std::uint64_t>(vehicle->getRuntimeID().rawID);
+        auto const& speed=vehicle->getPosDelta();
+        q.ride.speed=std::hypot(speed.x,speed.z);
+        q.ride.forward=forward;
+        q.ride.side=side;
+    }
+    auto const& v=actor.getPosDelta();
+    q.flight={std::hypot(v.x,v.y,v.z),w.gliding,grounded,actor.isInWater(),swimming};
+    state.walkSpeed=std::lerp(state.walkSpeed,std::clamp(4.f*state.stride.distance,0.f,1.f),.4f);
+    state.walkPhase+=state.walkSpeed;
+    q.motion.walkSpeed=state.walkSpeed;
+    q.motion.walkPhase=state.walkPhase;
+    q.motion.vertical=vertical;
+    q.motion.grounded=grounded;
+}

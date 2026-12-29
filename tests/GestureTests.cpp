@@ -256,6 +256,9 @@ int main() {
     check(tool.prop(.7082f).empty() && tool.prop(.7083f) == "minecraft:diamond_ore" &&
           tool.prop(7.4166f) == "minecraft:diamond_ore" && tool.prop(7.4167f) == "minecraft:diamond" &&
           tool.prop(12.f).empty(), "pickaxe prop switch points");
+    check(golden.usesSupport(0.f) && golden.usesSupport(1.f) && !golden.usesSupport(6.5f) &&
+          golden.prop(1.f).empty() && !sounding.usesSupport(1.f) && sounding.prop(1.f).empty(),
+          "flower shows its empty support arm and horn stays one-handed");
     check(!modern.usesSupport(3.7916f) && modern.usesSupport(3.7917f) &&
           modern.prop(4.f).empty() && !modern.usesSupport(9.0417f), "sword uses a bare support hand");
 }

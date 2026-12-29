@@ -1,0 +1,175 @@
+#include "WaterPlayback.h"
+#include "ReactionPlayback.h"
+#include "FlightMotion.h"
+#include <cstdio>
+#include <cstdlib>
+#include <limits>
+namespace {
+using namespace punchy;
+using W=WaterPlayback;
+using enum W::Phase;
+constexpr Selection me{17,1,3,152};
+void check(bool x,char const* s) {
+    std::printf("%s %s\n",x?"PASS":"FAIL",s);
+    if (!x) std::exit(1);
+}
+bool close(float a,float b) {return std::abs(a-b)<.0001f;}
+bool same(glm::mat4 const& a,glm::mat4 const& b) {
+    for (int i=0;i<4;++i) if (!(glm::length(a[i]-b[i])<.0001f)) return false;
+    return true;
+}
+void walk(clips::Bank& bank) {
+    W w;
+    W::Input q;
+    auto at=[&](int tick,float partial=0) {return w.update(&bank,me,tick,partial,q);};
+    auto run=[&](int a,int b) {for(int i=a;i<b;++i) at(i); return at(b);};
+    q.wet=q.shallow=q.support=true;
+    auto initial=at(0);
+    check(initial.phase==Start && initial.animateMain && !initial.animateOff,"shallow contact starts one arm");
+    auto one=run(1,20);
+    check(one.phase==Start && close(one.time,1) &&
+          same(one.main.arm,Traversal::at(bank.clips.at("new_walk_on_water_start"),1,false).arm),
+          "real second start ignores timeline 2.5");
+    auto loop=run(21,35);
+    check(loop.phase==Loop && close(loop.time,.0417f),"phase preserves .0417s overshoot");
+    auto still=run(36,50);
+    check(still.phase==Loop && close(loop.time,still.time) && close(still.tuning,0),
+          "stationary loop holds, suppresses arm tuning");
+    q.offItem=true;
+    q.moving=true;
+    auto move=run(51,60);
+    check(move.animateOff && close(move.time,.5417f) && same(move.off.arm,
+          Traversal::at(bank.clips.at("new_walk_on_water_loop"),move.time,true).arm),"moving both hands");
+    q.mainBusy=true;
+    check(!at(61).animateMain && at(61).animateOff && close(at(61).time,.5917f),
+          "busy hand and no duplicate advancement");
+    q.mainBusy=false;
+    q.support=q.shallow=false;
+    check(run(62,81).phase==Loop && run(82,101).phase==Loop && at(102).phase==ToSwim &&
+          close(at(104).weight,.5f) && at(106).phase==None,"20 plus 20 grace and .2s swim handoff");
+    q.wet=false;
+    check(at(107).phase==None,"dry waits for ground support");
+    q.drySupport=true;
+    auto dry=at(108);
+    check(dry.name=="dry_out_right" && close(dry.time,.25f) && close(run(109,128).time,1.35f),
+          "offhand dry offset and timeline rate");
+    check(run(129,148).phase==Dry && at(149).phase==None,"dry stops at offhand cue");
+    w.cancel();
+    q={};
+    q.wet=q.shallow=q.support=true;
+    run(0,38);
+    q.wet=q.shallow=false;
+    q.drySupport=true;
+    check(at(39).phase==End && run(40,59).phase==None,"39 ticks wet plays end without dry");
+    w.cancel();
+    q.wet=q.shallow=q.leftMain=true;
+    run(0,39);
+    q.wet=q.shallow=false;
+    check(at(40).name=="dry_out_left" && close(at(40).time,0) && run(41,60).animateOff,
+          "40 ticks wet dries both hands");
+    q.wet=q.shallow=true;
+    check(at(61).phase==Start,"wet contact interrupts drying");
+    q.mainId="minecraft:fishing_rod";
+    check(!at(62).animateMain && at(62).animateOff,"rod masks main arm only");
+    q.offId="minecraft:lantern";
+    check(at(63).phase==None,"both walk arms suppressed");
+    q={};
+    q.immersed=q.support=q.wet=true;
+    check(at(64).phase==Start,"supported underwater floor");
+    q.swimming=true;
+    check(at(65).phase==ToSwim,"swimming skips grace");
+    check(w.update(&bank,{17,2,0,5},66,0,q).phase==None && !w.update(nullptr,me,67,0,q).animateMain,
+          "new dimension and missing bank");
+    auto wet=[](int x,int y,int z) {return x==-1 && z==0 && y==3;};
+    auto solid=[](int,int y,int) {return y==2;};
+    check(W::shallowFeet(-.3f,.3f,-.3f,.3f,2.9f,wet,solid) &&
+          !W::shallowFeet(-.3f,.3f,-.3f,.3f,2.9f,[](int,int,int){return true;},solid),
+          "negative edges and upper sample with column rejection");
+}
+void falling(clips::Bank& bank) {
+    W w;
+    W::Input q;
+    q.vertical=-.08f;
+    q.fallDistance=.5f;
+    q.waterBelow=4.5f;
+    check(!W::canFall(q),"minimum descent and peak fall are exclusive");
+    q.vertical=-.15f;
+    q.fallDistance=3.5f;
+    q.waterBelow=1.4999f;
+    check(!W::canFall(q),"minimum water distance");
+    q.waterBelow=1.5f;
+    check(W::canFall(q) && close(W::fallBlend(q),.2f),"5 blocks total, near fall blend floor");
+    q.waterBelow=120;
+    check(close(W::fallBlend(q),.64f),"far fall blend ceiling");
+    auto at=[&](int tick) {return w.update(&bank,me,tick,0,q);};
+    check(at(0).phase==Fall && close(at(1).weight,.05f/.64f),"actual falling_in_water entry");
+    q.waterBelow=-1;
+    q.offBusy=true;
+    W::Pose p;
+    for(int i=2;i<=101;++i) p=at(i);
+    check(p.phase==Fall && close(p.time,.0399f) && !p.animateOff && p.animateMain,
+          "committed fall loops while descending without repeated ray");
+    q.wet=true;
+    check(at(102).phase==ToSwim && at(106).phase==None,"contact yields to existing stroke");
+    q.wet=false;
+    q.gliding=true;
+    q.waterBelow=8;
+    check(!W::canFall(q),"no water fall while gliding");
+}
+void flight() {
+    FlightMotion f;
+    FlightMotion::Input q{.55f,true};
+    check(close(f.target(q),0),"elytra speed threshold");
+    q.speed=1.75f;
+    f.step(.052f,q);
+    check(close(f.blend,.1f),"flight entry follows .52s coefficient");
+    f.step(.52f,q);
+    auto l=f.local(0,q,true),r=f.local(0,q,false);
+    check(close(f.blend,1) && close(l[3].y,5.8f) && close(l[3].x,-r[3].x) &&
+          close(l[2].x,std::sin(glm::radians(35.f))) &&
+          same(f.travel(0,q,true)*armFrame(true),armFrame(true)*l),"mirrored shoulders at full speed");
+    q.wet=true;
+    f.step(.12f,q);
+    check(close(f.blend,.5f),"water blends over .24s");
+    q.wet=false;
+    q.gliding=false;
+    f.step(.24f,q);
+    check(same(f.travel(0,q,false),glm::mat4{1}),"non-glide returns identity");
+}
+void reactions(clips::Bank& bank) {
+    ReactionPlayback r;
+    ReactionPlayback::Input q;
+    auto at=[&](int tick) {r.tick(me,tick,q);return r.sample(&bank,tick,0,q);};
+    q.onFire=true;
+    check(!at(0).active,"on fire does not play put out");
+    q.equip=true;
+    q.onFire=false;
+    at(1);
+    q.equip=false;
+    q.offItem=true;
+    auto fire=at(2);
+    check(fire.name=="put_out_fire" && close(fire.time,.2083f) && fire.main.itemVisible &&
+          at(61).active && !at(62).active,"extinguish edge, deferred equip and offhand window");
+    q.sleeping=true;
+    r.tick(me,63,q);
+    q.sleeping=false;
+    auto wake=at(64);
+    check(wake.name=="wake_up" && close(wake.time,.1667f) && !wake.main.itemVisible &&
+          !wake.off.itemVisible && !at(99).active,"wake hides both items and obeys offhand end");
+    q.sleeping=true;
+    r.tick(me,100,q);
+    q.sleeping=false;
+    q.primaryBusy=true;
+    at(101);
+    q.primaryBusy=false;
+    check(!at(102).active,"no delayed wake over primary");
+}
+}
+int main(int argc,char** argv) {
+    if (argc!=2) return 2;
+    auto bank=punchy::clips::Bank::read(argv[1]);
+    walk(bank);
+    falling(bank);
+    flight();
+    reactions(bank);
+}
