@@ -17,6 +17,11 @@ REPO = "github.com/fABsonSwitch/" + MOD
 DEST = "mods/" + MOD + "/"
 PACK = "resource_packs/Punchy/"
 TEXTURES = PACK + "textures/punchy/items/"
+SOUND_DEFS = PACK + "sounds/sound_definitions.json"
+SOUND_ROOT = "sounds/fabs_punchy/inspect/"
+EFFECTS = {"diamond", "firstspinv2", "hitrockv2", "lastspinv2", "move1",
+           "move2", "move3", "move4", "spin2", "sword_attack2"}
+SOUNDS = {PACK + SOUND_ROOT + name + ".ogg" for name in EFFECTS} | {SOUND_DEFS}
 SETTINGS = {DEST + "config/" + name for name in ("punchy_config.json", "hand_profiles.json")}
 ICONS = {"icon.png", PACK + "pack_icon.png"}
 DLL = MOD + ".dll"
@@ -197,11 +202,23 @@ def models(files):
         required.update(f"minecraft:{key}{i}" for i in range(20))
     # Minimum from the complete held-item export, including the variant keys.
     require(len(held) >= 851 and required <= held, "incomplete held models")
-    require(images == files.keys() - FILES, "missing or unreferenced item texture")
+    require(images == files.keys() - FILES - SOUNDS, "missing or unreferenced item texture")
     for name in images:
         raw = files[name]
         require(raw.startswith(PNG) and TEXTURES + sha256(raw).hexdigest()[:24] + ".png" == name,
                 "item texture digest mismatch")
+
+
+def check_sounds(files):
+    require(SOUNDS <= files.keys(), "missing inspection sound files")
+    expected = {"fabs_punchy.inspect." + name: {
+        "category": "ui", "sounds": [SOUND_ROOT + ("move3" if name == "move32" else name)]}
+        for name in EFFECTS | {"move32"}}
+    require(json.loads(files[SOUND_DEFS]) == {"format_version": "1.14.0", "sound_definitions": expected},
+            "incorrect inspection sound mapping")
+    for path in SOUNDS - {SOUND_DEFS}:
+        data = files[path]
+        require(data.startswith(b"OggS") and b"\x01vorbis" in data[:64], "invalid Vorbis effect " + path)
 
 
 def read_zip(path, version, previous=False):
@@ -220,7 +237,7 @@ def read_zip(path, version, previous=False):
                 raw = entry.filename
                 require(raw == entry.orig_filename and raw.startswith(MOD + "/"), "invalid installation root")
                 name = raw[len(MOD)+1:]
-                require(name in FILES or re.fullmatch(TEXTURES + r"[a-f0-9]{24}\.png", name),
+                require(name in FILES or name in SOUNDS or re.fullmatch(TEXTURES + r"[a-f0-9]{24}\.png", name),
                         "unexpected or unsafe path " + repr(raw))
                 require(name.casefold() not in seen, "duplicate Windows path")
                 seen.add(name.casefold())
@@ -230,6 +247,9 @@ def read_zip(path, version, previous=False):
                 require(entry.compress_type in (ZIP_DEFLATED, ZIP_STORED)
                         and 0 < entry.file_size <= 64*MIB, "invalid ZIP entry")
                 files[name] = z.read(entry)
+    early = re.fullmatch(r"0\.1\.0-dev\.(\d+)", version)
+    if SOUNDS.intersection(files) or not (early and int(early[1]) < 83):
+        check_sounds(files)
     # Earlier previews shipped no icons. A new release must include both.
     missing = FILES - files.keys()
     require(not missing or (previous and missing == ICONS), "missing files " + repr(sorted(missing)))

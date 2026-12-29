@@ -6,7 +6,8 @@ param(
     [string]$LocalClips,
     [string]$LocalModels,
     [string]$LocalLanterns,
-    [string]$LocalEffects
+    [string]$LocalEffects,
+    [string]$LocalInspectionSounds
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -43,6 +44,11 @@ if ($LocalLanterns) {
     $files += @("config/lanterns.bin","config/lanterns_third_left.bin","config/lanterns_third_right.bin","config/lanterns_offhand.bin")
 }
 if ($LocalEffects) { $files += "config/arm_effects.bin" }
+if ($LocalInspectionSounds) {
+    $files += "$pack/sounds/sound_definitions.json"
+    $files += 'diamond','firstspinv2','hitrockv2','lastspinv2','move1','move2','move3','move4','spin2','sword_attack2' |
+        ForEach-Object { "$pack/sounds/fabs_punchy/inspect/$_.ogg" }
+}
 $textures = @{}
 foreach ($folder in @($LocalModels,$LocalLanterns,$LocalEffects)) {
     if (!$folder) { continue }
@@ -85,6 +91,9 @@ try {
         }
         if ($LocalEffects -and $file -ceq 'config/arm_effects.bin') {
             $source = Join-Path $LocalEffects $file
+        }
+        if ($LocalInspectionSounds -and $file.StartsWith("$pack/sounds/")) {
+            $source = Join-Path $LocalInspectionSounds $file
         }
         if ($textures.ContainsKey($file)) { $source = $textures[$file] }
         $stream = $archiveFile.GetEntry("$mod/$file").Open()

@@ -71,7 +71,8 @@ def add_effects(files, folder):
 
 
 
-def package(root, local_clips=None, local_models=None, local_lanterns=None, local_effects=None):
+def package(root, local_clips=None, local_models=None, local_lanterns=None, local_effects=None,
+            local_inspection_sounds=None):
     source = root / "bin" / NAME
     dll = NAME + ".dll"
     files = {name: (source / name).read_bytes() for name in ("manifest.json", dll)}
@@ -151,6 +152,12 @@ def package(root, local_clips=None, local_models=None, local_lanterns=None, loca
         add_textures(files, folder)
     if local_effects is not None:
         add_effects(files, Path(local_effects))
+    if local_inspection_sounds is not None:
+        if __package__:
+            from .inspect_sounds import inspection_files
+        else:
+            from inspect_sounds import inspection_files
+        files.update(inspection_files(local_inspection_sounds))
     archive = BytesIO()
     with ZipFile(archive, "w", compression=ZIP_DEFLATED) as out:
         for name, data in files.items():
@@ -168,6 +175,8 @@ def package(root, local_clips=None, local_models=None, local_lanterns=None, loca
         target = root / "build" / "local-effects" / target.name
     elif local_clips is not None:
         target = root / "build" / "local" / target.name
+    elif local_inspection_sounds is not None:
+        target = root / "build" / "local-inspection" / target.name
     target.parent.mkdir(exist_ok=True, parents=True)
     target.write_bytes(archive.getvalue())
     digest = sha256(target.read_bytes()).hexdigest()
@@ -181,5 +190,8 @@ if __name__ == "__main__":
     parser.add_argument("--local-models", type=Path, help="Include privately converted held items in build/local-models only")
     parser.add_argument("--local-lanterns", type=Path, help="Include a private lantern export independently of 3D Items")
     parser.add_argument("--local-effects", type=Path, help="Include a private first-person arm overlay export")
+    parser.add_argument("--local-inspection-sounds", type=Path, metavar="JAR",
+                        help="Include private sword and pickaxe inspection effects from Punchy 3.2d")
     args = parser.parse_args()
-    print(package(ROOT, args.local_clips, args.local_models, args.local_lanterns, args.local_effects))
+    print(package(ROOT, args.local_clips, args.local_models, args.local_lanterns, args.local_effects,
+                  args.local_inspection_sounds))

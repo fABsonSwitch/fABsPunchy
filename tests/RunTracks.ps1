@@ -12,7 +12,7 @@ try {
     $common = '/nologo','/std:c++20','/EHsc','/W4','/WX','/Isrc',"/external:I$glm","/external:I$json",'/external:W0',"/Fo:$out/"
     & cl.exe @common /c src/ClipBank.cpp src/HandProfiles.cpp
     if ($LASTEXITCODE) { throw 'Could not compile the shared test sources' }
-    foreach ($name in 'SpearMeshTests','RangedAttachmentTests','SteadyGripTests','HandProfilesTests','BarePunchTests','MiningTests','StrikeSelectionTests','StrikePlaybackTests','SpecialPlaybackTests',
+    foreach ($name in 'SpearMeshTests','RangedAttachmentTests','SteadyGripTests','HandProfilesTests','BarePunchTests','MiningTests','StrikeSelectionTests','StrikePlaybackTests','SpecialPlaybackTests','LoyaltyTests','InspectionAudioTests',
                       'ChangeTests','PassProfileTests','NativeTransferTests','OffhandInspectionTests','OffhandClipTests','OffhandSpriteTests','RangedLoadTests','UseHookTests','UsePlaybackTests','ConsumeDisplayTests','ConsumePlaybackTests',
                       'RidePlaybackTests','WaterPlaybackTests','MobilityTests','CrawlTests','SwordInspectionTests','MapPoseTests','ClipBankTests') {
         & cl.exe @common "/Fe:$out/$name.exe" "tests/$name.cpp" "$out/ClipBank.obj" "$out/HandProfiles.obj"

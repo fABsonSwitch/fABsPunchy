@@ -18,6 +18,8 @@
 #include "mc/world/actor/ActorFlags.h"
 #include "mc/deps/shared_types/legacy/actor/ArmorSlot.h"
 #include "Gesture.h"
+#include "InspectionAudio.h"
+#include "mc/client/sound/SoundEngine.h"
 #include "GroundMotion.h"
 #include "AirMotion.h"
 #include <chrono>
@@ -107,11 +109,13 @@
 namespace punchy {
 namespace client {
 std::atomic_bool enabled{};
+std::atomic_bool hasInspectionAudio{};
 std::atomic<std::shared_ptr<clips::Bank const>> library{};
 std::atomic<std::shared_ptr<models::Library const>> meshes{};
 std::mutex swingMutex;
 struct PlayerSlot : HandState {
     Gesture inspection{};
+    InspectionAudio audio{};
     LookMotion look{};
     GroundMotion gait{};
     StrideDistance stride{};
@@ -864,6 +868,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     bool blocking = actor->isBlocking();
     Swing swing;
     Inspection inspect;
+    InspectionAudio::Batch inspectionSounds{};
     clips::Clip const* inspectClip{};
     clips::Clip const* offhandClip{};
     MotionInput input{};
@@ -1404,6 +1409,13 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             !input.swimming && !input.crawling && !input.climbing && !low[0].active)
             emptyWeight=state.gait.emptyWeight(ctx.mFrameAlpha)*(1.f-stroke[0].weight);
         if (freeLeft) emptyLeftWeight=state.gait.emptyWeight(ctx.mFrameAlpha);
+        // Consume cues once per local playback under the same lock as Gesture.
+        // The sound engine is called outside the lock, after pose selection.
+        if (inspect.actor && hasInspectionAudio.load()) {
+            auto progress=inspect.progress(Frame{tick,ctx.mFrameAlpha},motion_detail::tuning(*cfg,false).rate);
+            inspectionSounds=state.audio.sample(inspect,inspect.offhand ? offhandClip : inspectClip,
+                                                progress,cfg->inspectVolume);
+        } else state.audio={};
     }
     if (!animate || special.hideHands || (blocking && !special.active) ||
         (!blocking && *actor->mSwingingHand==HandSlot::Offhand &&
@@ -1425,6 +1437,12 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         }
     }
     if (mapSupport) secondary=Grip::General;
+    bool const nativePaper=mapGrip && mapGrip->hands.main && !mapGrip->hands.off &&
+        !other.isNull() && !blockOff && !busy && !blocking && !inspect.actor && !playing &&
+        !selectedVisual && !special.active && !use.active && !consume.sync && !ready.active &&
+        maps::leftCompanion(other.getTypeName(),third::equipped(actor->getOffhandSlot(),other),
+                            bool(items::lookup(other.getTypeName())));
+    if (nativePaper) grip=Grip::General;
     if (secondary == Grip::Reserved || grip == Grip::Reserved) {
         if (busy || (tuned == profiles::Pose{} && tunedOff == profiles::Pose{})) return draw();
         // Unrecognised items keep their own native renderer and grip.
@@ -1626,6 +1644,12 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
                     } else pass.brace = brace = 0.f;
                 }
         }
+    }
+    if (inspectionSounds.count && (pass.inspectMesh || pass.authored)) {
+        inspectionSounds.dispatch([&](char const* sound,float volume,float pitch) {
+            try { ctx.mClientInstance.getSoundEngine()->playUI(sound,volume,pitch); }
+            catch (...) {} // An absent local resource must leave the hand renderer intact.
+        });
     }
     pass.view = &*screen.camera.viewMatrixStack;
     pass.travel = travel;
@@ -1945,7 +1969,13 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         }
     }
     bool offHorn=use.active && useFrame.left && use.name=="use_horn";
-    if (pass.useArmFrame && !other.isNull() && (!busy || consume.active || offHorn || change.offActive) && (!inspect.actor || pass.inspectMesh) && !blockOff &&
+    // Drawing a trident only occupies its own arm. Keep the same left
+    // display model while charging as before use and during recovery.
+    bool const independentLeft=offHorn || change.offActive || !busy ||
+        (special.active && !special.left && !special.dual &&
+         special.action==SpecialPlayback::Action::Aim && !other.isNull() &&
+         third::equipped(actor->getOffhandSlot(),other));
+    if (pass.useArmFrame && !other.isNull() && (independentLeft || consume.active) && (!inspect.actor || pass.inspectMesh) && !blockOff &&
         cfg->showArms && !pass.authored && !pass.binding && !pass.brace) {
         auto id = other.getTypeName();
         auto banks = idleOff ? std::move(idleOff) : thirdBank(id,cfg->items3D);
@@ -1979,7 +2009,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     if (pass.useArmFrame && !other.isNull() && !blockOff && cfg->showArms &&
         !pass.binding && !pass.authored && !pass.brace && !pass.offAttachment && !pass.offBank &&
         !pass.handoff && !pass.hideOff && (!pass.prop || pass.propMain) && !pass.transfer &&
-        (!inspect.actor || pass.inspectMesh) && (!busy || offHorn || change.offActive) &&
+        (!inspect.actor || pass.inspectMesh) && independentLeft &&
         attachable::flatLeft(other.getTypeName(),other.getAuxValue()) &&
         attachable::flatOwner(view.owner,bool(items::lookup(other.getTypeName())),
                               third::equipped(actor->getOffhandSlot(),other))) {
@@ -2024,11 +2054,17 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     pass.ownsAttack = pass.useArmFrame && (change.mainActive || hit.active || mine.active || punch.active || special.active || use.active || consume.active);
     // The literal air exclusion keeps empty-hand punches and idle native.
     // Dedicated two-hand actions and handovers still own both wrists.
-    if (vanillaEmpty && !pass.authored && !inspect.actor && !pass.handoff && !pass.changingMain &&
+    if ((vanillaEmpty || nativePaper) && !pass.authored && !inspect.actor && !pass.handoff && !pass.changingMain &&
         !pass.transfer && !pass.consumeVisual && !pass.prop && !ready.active &&
         !(use.active && use.dual) && !(special.active && special.dual) && !(consume.active && consume.dual)) {
         if (!pass.useArmFrame || brace<.999f) return draw();
         pass.nativeEmpty=true;
+        if (nativePaper) {
+            // Only the left arm is replaced. Never feed the map through
+            // the flat-item pose, including its nested model callbacks.
+            pass.mainId=-1;
+            pass.mount=Mount::Native;
+        }
         pass.supportArm=wristMatrix(pass.other,true)*offArm;
         pass.show=pass.ownsAttack=false;
         pass.effects.hands[0]={};
@@ -2460,6 +2496,10 @@ public:
                 auto bank = std::make_shared<clips::Bank>(clips::Bank::read(path));
                 mod.getLogger().info("Loaded {} first-person clips, {} keys", bank->clips.size(), bank->keys);
                 library.store(std::move(bank));
+                std::error_code error;
+                auto sounds=mod.getConfigDir().parent_path() / "resource_packs/Punchy/sounds";
+                hasInspectionAudio.store(std::filesystem::is_regular_file(sounds / "sound_definitions.json",error) &&
+                                         std::filesystem::is_directory(sounds / "fabs_punchy/inspect",error));
             }
         } catch (std::exception const& e) {
             mod.getLogger().warn("Animation cache unavailable. Keeping built-in motion. {}", e.what());
@@ -2522,6 +2562,7 @@ public:
         fishing::tip.store(nullptr);
         if (rodLine && RodLine::unhook()) rodLine=false;
         library.store(nullptr);
+        hasInspectionAudio.store(false);
         meshes.store(nullptr);
         thirdMeshes.store(nullptr);
         lanternMeshes.store(nullptr);

@@ -13,6 +13,12 @@ static glm::vec2 project(glm::vec3 point,float w=1122,float h=630) {
 }
 
 int main() {
+    static_assert(maps::leftCompanion("minecraft:goat_horn",true,false));
+    static_assert(maps::leftCompanion("minecraft:lantern",true,false));
+    static_assert(!maps::leftCompanion("minecraft:goat_horn",false,false));
+    static_assert(!maps::leftCompanion("minecraft:goat_horn",true,true));
+    static_assert(!maps::leftCompanion("minecraft:filled_map",true,false));
+    static_assert(!maps::leftCompanion("minecraft:shield",true,false));
     for (bool model:{false,true}) {
         for (auto id:{"minecraft:lantern","minecraft:soul_lantern","minecraft:apple",
                       "minecraft:empty_map","minecraft:iron_sword","minecraft:stone"})

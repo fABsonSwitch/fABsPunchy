@@ -30,6 +30,7 @@ struct Config {
     bool enableMud{true};
     bool enableBurn{true};
     float animationSpeed{5.5f};
+    float inspectVolume{1.f};
     float sprintArmSwingIntensity{1.f};
     float sprintArmSwingSpeed{}; // Zero is the normal pace.
     // Windows virtual keys. Leave the reworked sword action unbound to avoid G conflicts.

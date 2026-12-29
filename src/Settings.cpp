@@ -90,6 +90,8 @@ Slider sliders[]{
      &Config::sprintArmSwingIntensity, -4., 4.},
     {"sprintArmSwingSpeed", "Sprint swing speed", "Zero is the normal pace.",
      &Config::sprintArmSwingSpeed, -.9, 2.},
+    {"inspectVolume", "Inspection volume", "Volume of sword and pickaxe inspection sounds. Set to zero to mute.",
+     &Config::inspectVolume, 0., 1.},
 };
 
 struct Keys {
@@ -356,7 +358,7 @@ bool configure(Api const& api) {
     auto slider = [&](Slider& s) {
         return api.addFloat(mod, s.id, s.label, s.tip, s.low, s.high, .1, "%.1f", getNumber, setNumber, &s);
     };
-    if (!api.addCategory(mod, "general", "General") || !switches(general) || !slider(sliders[0]) ||
+    if (!api.addCategory(mod, "general", "General") || !switches(general) || !slider(sliders[0]) || !slider(sliders[3]) ||
         !api.addFloat(mod, "items3D", "3D Items", "0 = normal items, 1 = compatible 3D models. Hand motion stays on.",
                       0., 1., 1., "%.0f", getModels, setModels, nullptr) ||
         !api.addEnum(mod, "autoPerspective", "Combat camera",

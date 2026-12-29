@@ -97,6 +97,7 @@ int check() {
     assert(defaults->enableSwimAnimation && defaults->enableCrawlAnimation);
     assert(defaults->enableElytraFlightAnimation && defaults->enableFreezeShake &&
            defaults->enableFreezeArmOverlay && defaults->enableMud && defaults->enableBurn);
+    assert(defaults->inspectVolume == 1.f);
     assert(defaults->animationSpeed == 5.5f && defaults->sprintArmSwingIntensity == 1.f);
     assert(defaults->sprintArmSwingSpeed == 0.f && defaults->inspectKey == 'I' && defaults->inspectOldKey == 'J');
     assert(defaults->inspectReworkKey == 0 && defaults->editorKey == 'P');
@@ -161,7 +162,7 @@ int check() {
     assert(start(dir) && !registered && stop());
     fixture(*api);
     assert(start(dir) && registered);
-    assert(categories == 4 && flags == 18 && numbers == 4 && keyCount == 4 && saves == 1);
+    assert(categories == 4 && flags == 18 && numbers == 5 && keyCount == 4 && saves == 1);
     assert(getModels(nullptr) == 1.);
     setModels(nullptr, .2);
     setModels(nullptr, std::numeric_limits<double>::quiet_NaN());
@@ -221,6 +222,7 @@ int check() {
     setNumber(&sliders[0], 7.2);
     setNumber(&sliders[1], -2.5);
     setNumber(&sliders[2], -.4);
+    setNumber(&sliders[3], .3);
     for (auto& slider : sliders) {
         auto before = getNumber(&slider);
         setNumber(&slider, std::numeric_limits<double>::quiet_NaN());
@@ -261,6 +263,7 @@ int check() {
     assert(!loaded->enableSwimAnimation && !loaded->enableCrawlAnimation);
     assert(!loaded->enableElytraFlightAnimation && !loaded->enableFreezeShake &&
            !loaded->enableFreezeArmOverlay && !loaded->enableMud && !loaded->enableBurn);
+    assert(loaded->inspectVolume == .3f);
     assert(loaded->animationSpeed == 7.2f && loaded->sprintArmSwingIntensity == -2.5f && loaded->sprintArmSwingSpeed == -.4f);
     char ids[64]{};
     getExclusions(nullptr, ids, sizeof(ids));

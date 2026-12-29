@@ -18,6 +18,12 @@ constexpr bool companion(std::string_view id,bool hasIdleModel) {
     return id=="minecraft:empty_map" || gripFor(id)!=Grip::Reserved;
 }
 
+// The native map still owns the right arm and paper. Only independent,
+// equipped items can use the ordinary left wrist in the same render.
+constexpr bool leftCompanion(std::string_view id,bool equipped,bool registered) {
+    return equipped && !registered && companion(id,false) && id!="minecraft:empty_map";
+}
+
 struct Hands {
     std::optional<float> main,off;
     bool emptyOff{};

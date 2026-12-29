@@ -89,6 +89,24 @@ def fixture():
 
 
 class InstallChecks(unittest.TestCase):
+    def test_inspection_sounds(self):
+        events = {"fabs_punchy.inspect." + k: {"category": "ui", "sounds": [ci.SOUND_ROOT+k]}
+                  for k in ci.EFFECTS}
+        events["fabs_punchy.inspect.move32"] = events["fabs_punchy.inspect.move3"]
+        files = {p: b"OggS" + bytes(24) + b"\x01vorbis" for p in ci.SOUNDS}
+        definition = {"format_version": "1.14.0", "sound_definitions": events}
+        files[ci.SOUND_DEFS] = encoded(definition)
+        ci.check_sounds(files)
+        events.pop("fabs_punchy.inspect.move32")
+        with self.assertRaisesRegex(ValueError, "mapping"):
+            ci.check_sounds({**files, ci.SOUND_DEFS: encoded(definition)})
+        clip = ci.PACK + ci.SOUND_ROOT + "move3.ogg"
+        with self.assertRaisesRegex(ValueError, "Vorbis"):
+            ci.check_sounds({**files, clip: b"wrong"})
+        files.pop(clip)
+        with self.assertRaisesRegex(ValueError, "missing"):
+            ci.check_sounds(files)
+
     @classmethod
     def setUpClass(cls):
         cls.files = fixture()
