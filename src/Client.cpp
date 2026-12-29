@@ -46,6 +46,7 @@
 #include "BowThird.h"
 #include "mc/world/actor/RenderParams.h"
 #include "mc/client/options/IOptionRegistry.h"
+#include "mc/client/input/KeyboardRemappingLayout.h"
 #include "mc/client/world/actor/animation/ClientAnimationComponent.h"
 #include "mc/world/actor/animation/BoneOrientation.h"
 #include "mc/world/actor/SkeletalHierarchyIndex.h"
@@ -268,6 +269,29 @@ LL_TYPE_INSTANCE_HOOK(ObserveSwing, ll::memory::HookPriority::Normal, LocalPlaye
 }
 
 // The pack reads this variable only on the local first-person controller.
+// Bedrock owns the map and its pixels. During a two-handed map draw,
+// expose a local adjustment to the raised wrist on the stock player rig.
+struct MapGrip {
+    static inline thread_local MapGrip* active{};
+    MapGrip* previous{active};
+    Actor* actor;
+    MolangVariableMap& variables;
+    MolangVariableIndex id{MolangVariableIndex::Unknown};
+
+    MapGrip(Actor* player,MolangVariableMap& map) : actor(player),variables(map) {
+        static const HashedString full("variable.fabs_punchy_map_lift"), key("fabs_punchy_map_lift");
+        id=MolangVariable::getVariableIndex(full.getHash());
+        if (id==MolangVariableIndex::Unknown) id=MolangVariable::getVariableIndex(key.getHash());
+        if (id!=MolangVariableIndex::Unknown) variables.setMolangVariable(id,MolangScriptArg(1.6f));
+        active=this;
+    }
+    MapGrip(MapGrip const&)=delete;
+    ~MapGrip() {
+        active=previous;
+        if (id!=MolangVariableIndex::Unknown) variables.setMolangVariable(id,MolangScriptArg(0.f));
+    }
+};
+
 // Never set the map flag, which can switch both arms into the map pose.
 class ArmVisibility {
     MolangVariableMap& variables;
@@ -577,7 +601,12 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         for (unsigned i=0;i<keys.size();++i)
             if (keys[i] && (GetAsyncKeyState(keys[i])&0x8000)) physical|=1u<<i;
         auto owner=focused && cfg->enableMod ? std::uint64_t(actor->getRuntimeID().rawID) : 0;
-        pressed=shortcuts.frame(keys,owner,physical,physical && shortcutModified(false));
+        bool keyboardLook=false;
+        if (owner && ShortcutInput::hasLookKey(keys)) {
+            auto layout=ctx.mClientInstance.getOptions().getCurrentKeyboardRemapping();
+            keyboardLook=layout && layout->mKeyboardType==::KeyboardType::FullKeyboard;
+        }
+        pressed=shortcuts.frame(keys,owner,physical,physical && shortcutModified(false),keyboardLook);
     }
     auto clear = [&] {
         std::lock_guard lock(swingMutex);
@@ -686,6 +715,12 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     if (binding) grip = binding->grip;
     bool const allowLocal = !binding && !blockMain && cfg->showArms && !item.isNull() &&
         (view.owner == Owner::Standalone || view.owner == Owner::Build || view.owner == Owner::Idle);
+    std::optional<MapGrip> mapGrip;
+    if (allowLocal && third::first==1 && !third::ui && !ctx.mIsRenderingOnMap &&
+        !screen.isDrawingUI && item.getTypeName()=="minecraft:filled_map" &&
+        !actual.isNull() && actual.getTypeName()=="minecraft:filled_map" &&
+        other.isNull() && actor->getOffhandSlot().isNull())
+        mapGrip.emplace(actor,*actor->mMolangVariables);
     // Resolve the incoming mesh while the previous stack is lowering.
     // Bedrock normally submits the new stack three ticks later. Waiting
     // for that draw can expose its flat fallback for one or two frames.
@@ -1990,6 +2025,10 @@ LL_TYPE_INSTANCE_HOOK(ArmModel, ll::memory::HookPriority::Normal, DataDrivenMode
     &DataDrivenModel::render, void, std::shared_ptr<::DataDrivenRenderer> renderer,
     ::ActorRenderData& data, ::Vec3 const& position, ::Vec3 const& camera) {
     third::Scope uiScope(third::ui,data.mIsInUI);
+    std::optional<MapGrip> mapGrip;
+    if (auto* map=MapGrip::active; map && third::first==1 && !third::ui && !data.mIsInUI &&
+        !data.mItemStack && data.mActor==map->actor && &data.mVariables!=&map->variables)
+        mapGrip.emplace(map->actor,data.mVariables);
     auto draw = [&] { origin(std::move(renderer), data, position, camera); };
     if (!current && !third::first && !third::ui && data.mActor && !data.mItemStack) {
         third::bow::GlintScope scope(data.mActor);

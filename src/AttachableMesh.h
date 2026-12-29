@@ -106,14 +106,26 @@ inline models::Model readNative(Kind k,std::string const& source) {
 
 inline bool stockShield(std::string const& entity) {
     using Json=nlohmann::json;
-    if (entity.size()>65536) return false;
-    auto definition=Json::parse(entity,nullptr,true,true);
-    auto const& link=definition.at("minecraft:attachable").at("description");
-    return link.at("identifier")=="minecraft:shield" &&
-           link.at("geometry").at("default")=="geometry.shield" &&
-           link.at("textures").at("default")=="textures/entity/shield" &&
-           link.at("materials").at("default")=="entity_alphatest" &&
-           link.at("render_controllers")==Json::array({"controller.render.shield"});
+    if (entity.empty() || entity.size()>65536) return false;
+    auto definition=Json::parse(entity,nullptr,false,true);
+    if (definition.is_discarded()) return false;
+    try {
+        auto const& link=definition.at("minecraft:attachable").at("description");
+        if (link.at("identifier")!="minecraft:shield" ||
+            link.at("geometry").at("default")!="geometry.shield" ||
+            link.at("textures").at("default")!="textures/entity/shield" ||
+            link.at("materials").at("default")!="entity_alphatest") return false;
+        auto const& controllers=link.at("render_controllers");
+        if (!controllers.is_array() || controllers.size()!=1) return false;
+        auto const& entry=controllers.front();
+        if (entry=="controller.render.shield") return true;
+        // Epic Fight keeps the stock mesh and texture. Its controller hides
+        // the stock copy while the combat rig draws its own shield.
+        return entry.is_object() && entry.size()==1 &&
+            entry.at("controller.render.item_default")==
+                "!(c.owning_entity->v.ef_shield_wrist) && (!c.is_first_person || !(c.owning_entity->v.epicfight_rig))" &&
+            link.at("item").at("minecraft:shield")=="q.is_owner_identifier_any('minecraft:player')";
+    } catch (Json::exception const&) { return false; }
 }
 
 struct SpearAsset { std::string_view id,texture; };

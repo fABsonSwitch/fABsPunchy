@@ -56,6 +56,40 @@
           ]
         }
       }
+    },
+    "animation.player.first_person.map_hold": {
+      "loop": true,
+      "bones": {
+        "leftarm": {
+          "position": [
+            "-16.250 + variable.is_vertical_splitscreen * 7.0",
+            "-10.75 - variable.map_angle * 8.0 + variable.is_vertical_splitscreen * 0.6 - variable.short_arm_offset_left",
+            "9.0 - variable.map_angle * 8.0 + variable.short_arm_offset_left"
+          ],
+          "rotation": [
+            40.0,
+            -20.0,
+            -155.0
+          ],
+          "scale": [
+            1.15,
+            1.15,
+            1.15
+          ]
+        },
+        "rightarm": {
+          "position": [
+            "12.50 + variable.is_vertical_splitscreen * 1.75",
+            "-7.5 - variable.map_angle * 8.0 + variable.is_vertical_splitscreen * 0.5 - variable.short_arm_offset_right + (v.fabs_punchy_map_lift ?? 0) * math.clamp(1 - 2 * v.map_angle, 0, 1) * (1 - v.is_vertical_splitscreen) * (1 - v.is_horizontal_splitscreen) * (1 - v.is_using_vr)",
+            "5.25 - variable.map_angle * 8.0 + variable.short_arm_offset_right"
+          ],
+          "rotation": [
+            77.5,
+            7.5,
+            160.0
+          ]
+        }
+      }
     }
   }
 }

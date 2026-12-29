@@ -38,9 +38,40 @@ static void pairedTools() {
     std::cout<<"Passed 35 paired tool attachments and custom model fallback checks\n";
 }
 
+static void pairedShields() {
+    using nlohmann::json;
+    json doc;
+    auto& info=doc["minecraft:attachable"]["description"];
+    info["identifier"]="minecraft:shield";
+    info["geometry"]["default"]="geometry.shield";
+    info["textures"]["default"]="textures/entity/shield";
+    info["materials"]["default"]="entity_alphatest";
+    auto& controllers=info["render_controllers"];
+    controllers=json::array({"controller.render.shield"});
+    assert(stockShield(doc.dump()));
+    controllers[0]=json{{"controller.render.item_default",
+        "!(c.owning_entity->v.ef_shield_wrist) && (!c.is_first_person || !(c.owning_entity->v.epicfight_rig))"}};
+    assert(!stockShield(doc.dump()));
+    info["item"]["minecraft:shield"]="q.is_owner_identifier_any('minecraft:player')";
+    assert(stockShield(doc.dump()));
+    for (auto field : {"geometry","textures","materials"}) {
+        auto custom=doc;
+        custom["minecraft:attachable"]["description"][field]["default"]="custom";
+        assert(!stockShield(custom.dump()));
+    }
+    controllers.push_back("controller.render.custom");
+    assert(!stockShield(doc.dump()));
+    controllers.erase(1);
+    controllers[0]["controller.render.item_default"]="!c.owning_entity->v.ef_shield_wrist";
+    assert(!stockShield(doc.dump()));
+    assert(!stockShield("{") && !stockShield("{}"));
+    std::cout<<"Passed native and Epic Fight shield selection and custom fallbacks\n";
+}
+
 int main(int argc,char** argv) {
     if (argc<2 || argc>3) return 2;
     pairedTools();
+    pairedShields();
     auto bank=clips::Bank::read(argv[1]);
     int frames=0;
     for (bool cross:{false,true}) for (int quick=0;quick<=3;++quick) {
