@@ -21,7 +21,7 @@ struct Sim {
         SpecialPlayback::Pose special{};
         if (elapsed<0) activeSlot=-1;
         else if (activeSlot<0 || elapsed==0) { activeSlot=selected; activeStack=held.stack; }
-        bool use=elapsed>=0 && SpecialRoute::sameCrossbowUse(selected,activeSlot,held.stack,activeStack);
+        bool use=elapsed>=0 && SpecialRoute::sameRangedUse(selected,activeSlot,held.stack,activeStack,held.id==bow);
         if(drawn.id==held.id) {
             SpecialRoute::Input q; q.key=carried;
             q.id=held.id==bow?"minecraft:crossbow":"minecraft:iron_sword";
@@ -152,5 +152,60 @@ int main(int,char** argv) {
         auto o=s.frame(t); if(t>=5)ok&=o.action==A::Shot && o.fixed==4;
       }
       check(ok,"an ID refresh after a genuine shot keeps the recoil clip"); }
+    for(auto const& old:{arrow,rocket}) for(bool lag:{false,true}) {
+        // The next crossbow starts drawing on the very frame of the scroll.
+        // Its copied renderer stack can still contain the previous projectile.
+        Sim s{bank}; s.slot[0]=s.drawn={bow,old,101}; s.slot[1]={bow,"",102};
+        bool clean=true; int wrong{},shots{};
+        for(int t=0;t<65;++t) {
+            if(t==5) s.selected=1;
+            if(t==(lag?8:5)) s.drawn=s.slot[1];
+            s.elapsed=t>=5 && t<30 ? t-5 : -1;
+            if(t==30) s.slot[1].loaded=old==arrow?rocket:arrow;
+            if(t==32) s.slot[1].loaded="";
+            for(float part:{0.f,.5f}) {
+                auto o=s.frame(t,part);
+                if(t<5) continue;
+                int expected=t<30?(t+part<5+25*.7917f/1.25f?4:6):t<32?(old==arrow?9:8):4;
+                wrong+=o.fixed!=expected;
+                clean&=!o.lower && !o.raise;
+                if(o.action==A::Shot)++shots;
+                if(t==32)clean&=o.action==A::Shot;
+            }
+        }
+        check(clean && shots>0 && !wrong,"immediate draw of second crossbow, stale projectile frames "+std::to_string(wrong));
+    }
+    for(bool cross:{false,true}) {
+        SpecialRoute route;
+        SpecialRoute::Input in;
+        in.id=cross?"minecraft:crossbow":"minecraft:bow";in.key={7,0,1,12};
+        in.usingItem=true;
+        bool ok=true;
+        for(int t=0;t<40;++t) {
+            in.elapsed=t%20; // A release and press between two rendered frames.
+            for(float partial:{0.f,.5f}) {
+                auto p=route.update(&bank,in,t,partial,1);
+                if(t==20)ok&=!p.meshStarted && p.time<.026f;
+                if(t==39)ok&=p.meshStarted;
+            }
+        }
+        check(ok,std::string(in.id)+" restarts at the first pose after an unrendered interruption");
+    }
+    for(auto const& loaded:{arrow,rocket}) {
+        SpecialRoute route;
+        SpecialRoute::Input in;
+        in.id="minecraft:crossbow";in.key={7,0,1,12};in.crossbowStack=43;
+        int shots{};bool ok=true;
+        for(int t=0;t<35;++t) {
+            in.charged=t<5;
+            for(float partial:{0.f,.5f}) {
+                auto pose=route.update(&bank,in,t,partial,1);
+                int model=attachable::rangedFrame(true,-1,0,in.charged?loaded:"",pose.meshStarted);
+                if(pose.action==A::Shot && pose.time==0)++shots;
+                ok&=model==(in.charged?(loaded==arrow?8:9):4) && (t!=5 || pose.action==A::Shot);
+            }
+        }
+        check(ok && shots==1,"one discharge, one recoil and immediate empty model: "+loaded);
+    }
     std::cout<<(failed?"FAILED ":"ALL PASSED ")<<failed<<'\n'; return failed!=0;
 }

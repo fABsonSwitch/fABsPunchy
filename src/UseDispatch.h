@@ -33,7 +33,8 @@ struct Dispatch {
     Frame update(clips::Bank const* bank, unsigned slot, Owner owner, int tick, float partial,
                  float rate, Hand const& main, Hand off, bool allowed,
                  bool (*potionModel)(std::string_view,bool)=nullptr,
-                 std::optional<bool> activeHornLeft=std::nullopt,bool useHeld=false) {
+                 std::optional<bool> activeHornLeft=std::nullopt,bool useHeld=false,
+                 potions::Ready const* ready=nullptr) {
         if (!useHeld) hornLatched=false;
         off.held.slot=off.drawn.slot=0;
         auto event=take(slot,main.held,tick);
@@ -81,9 +82,19 @@ struct Dispatch {
             return {};
         }
         last=tick;
-        auto pose=playback.update(bank,source.before,source.id,tick,partial,rate,source.input,
-                                  potionModel && !potions::throwing(source.id,left).empty() &&
-                                  potionModel(source.id,left));
+        bool potion=potionModel && !potions::throwing(source.id,left).empty() && potionModel(source.id,left);
+        // The right-hand bottle raise holds its final grip. Blend from and
+        // back to that item-specific pose only while the bottle remains.
+        // A final throw, occupied support hand or drop still returns to rest.
+        potions::Ready::Pose idle;
+        if (potion && !left && ready && ready->owner==source.before && ready->aux==source.aux &&
+            main.held==source.before && off.held.item==-1 && off.drawn.item==-1 &&
+            source.input.kind!=UseKind::Drop) {
+            auto preview=*ready;
+            idle=preview.update(bank,source.before,source.aux,source.id,false,tick,partial,rate,true);
+        }
+        auto pose=playback.update(bank,source.before,source.id,tick,partial,rate,source.input,potion,
+                                  idle.active?&idle:nullptr);
         if (!playback.playing()) cancel();
         return {pose,left};
     }

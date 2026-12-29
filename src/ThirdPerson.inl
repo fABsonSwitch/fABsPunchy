@@ -96,13 +96,19 @@ std::optional<glm::mat4> thirdFrame(Actor& actor, MatrixStack& stack, third::Han
     for (auto const& [index,bones] : *actor.mAnimationComponent.get()->mBoneOrientations) {
         if (bones.size()!=17 && bones.size()!=22 && bones.size()!=26) continue;
         BoneOrientation const *itemBone{}, *arm{}, *body{};
+        bool duplicate=false;
+        auto assign=[&](BoneOrientation const*& field,BoneOrientation const& bone) {
+            if (field) duplicate=true;
+            field=&bone;
+        };
         for (auto const& b : bones) {
             auto const& name = b.mName->getString();
-            if (main ? name=="rightItem" || name=="rightitem" : name=="leftItem" || name=="leftitem") itemBone=&b;
-            else if (main ? name=="rightArm" || name=="rightarm" : name=="leftArm" || name=="leftarm") arm=&b;
-            else if (name=="body") body=&b;
+            if (main ? name=="rightItem" || name=="rightitem" : name=="leftItem" || name=="leftitem") assign(itemBone,b);
+            else if (main ? name=="rightArm" || name=="rightarm" : name=="leftArm" || name=="leftarm") assign(arm,b);
+            else if (name=="body") assign(body,b);
         }
         if (!arm || !body || !itemBone) continue;
+        if (duplicate) return {};
         int parent = itemBone->mParentBoneIndex;
         if (parent!=-2 && parent!=arm-bones.data()) continue;
         int hierarchy = static_cast<int>(itemBone->mParentSkeletalHierarchyIndex);
@@ -233,9 +239,7 @@ bool drawMob(BaseActorRenderContext& ctx,Actor& actor,ItemStack const& incoming,
     // The hook's main flag identifies the equipment slot. The animation
     // matrix identifies which physical arm displays it.
     auto const& held=main ? actor.getCarriedItem() : actor.getOffhandSlot();
-    if (held.isNull() || held.getId()!=incoming.getId() || held.getAuxValue()!=incoming.getAuxValue() ||
-        !held.sameItemAndAuxAndBlockData(incoming) || !held.hasSameUserData(incoming) ||
-        held.isEnchanted() || incoming.isEnchanted()) return false;
+    if (!third::equipped(held,incoming) || held.isEnchanted() || incoming.isEnchanted()) return false;
     auto const& other=main ? actor.getOffhandSlot() : actor.getCarriedItem();
     if (cfg.blockedHand(id,other.isNull() ? std::string{} : other.getTypeName()) || items::lookup(id)) return false;
     auto pose=mobFrame(actor,*ctx.mScreenContext.camera.worldMatrixStack,layout,held.mBlock!=nullptr);
@@ -249,7 +253,8 @@ bool drawThird(BaseActorRenderContext& ctx, Actor& actor, ItemStack const& item,
                ItemContextFlags flags, bool main, bool outer) {
     auto& screen = ctx.mScreenContext;
     if (!enabled || current || !third::worldPass(unsigned(flags),third::first,third::ui,!outer) ||
-        screen.isCapturingPanorama || ctx.mIsRenderingOnMap || item.isNull()) return false;
+        !third::worldScreen(screen) || ctx.mIsRenderingOnMap || item.isNull() ||
+        actor.getStatusFlag(ActorFlags::IsInUi)) return false;
     auto cfg = settings::read();
     if (!cfg->enableMod) return false;
     auto banks = thirdBank(item.getTypeName(),cfg->items3D);
@@ -264,12 +269,9 @@ bool drawThird(BaseActorRenderContext& ctx, Actor& actor, ItemStack const& item,
     if (static_cast<Player&>(actor).isSimulated()) return false;
     auto const& held = actor.getCarriedItem();
     auto const& other = actor.getOffhandSlot();
-    auto matches = [&](ItemStack const& equipped) {
-        return !equipped.isNull() && equipped.getId()==item.getId() &&
-               equipped.getAuxValue()==item.getAuxValue();
-    };
-    auto hand = third::select(main,matches(held),matches(other));
-    if (hand==third::Hand::None) return false;
+    auto const& actual=main ? held : other;
+    if (!third::equipped(actual,item)) return false;
+    auto hand=main ? third::Hand::Main : third::Hand::Off;
     auto const& opposite = main ? other : held;
     auto originalId = item.getTypeName();
     std::string_view id = originalId;
@@ -284,11 +286,13 @@ bool drawThird(BaseActorRenderContext& ctx, Actor& actor, ItemStack const& item,
     if (actor.isLocalPlayer() && &actor!=viewer) return false;
     auto owner = &actor==viewer ? viewFor(slot,who,tick).owner : Owner::Standalone;
     auto blocked = cfg->blockedHand(originalId,opposite.isNull() ? std::string{} : opposite.getTypeName());
-    int useTicks = static_cast<Player&>(actor).getItemUseDuration();
+    auto& player=static_cast<Player&>(actor);
+    int useTicks=player.getItemUseDuration();
+    if (useTicks>0) useTicks=third::handUse(main,player.mItemInUse->mSlot->mContainerId==ContainerID::Offhand,useTicks);
     if (!third::allowed(cfg->enableMod,cfg->items3D || third::lantern(originalId),owner,blocked,
                         bool(items::lookup(originalId)),originalId,useTicks>0)) return false;
     auto& stack = *screen.camera.worldMatrixStack;
     auto pose = thirdFrame(actor,stack,hand,item.mBlock!=nullptr,id);
     if (!pose) return false;
-    return drawDisplay(ctx,actor,item,bank,model,id,main,useTicks,*pose);
+    return drawDisplay(ctx,actor,actual,bank,model,id,main,useTicks,*pose);
 }

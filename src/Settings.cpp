@@ -181,8 +181,11 @@ Config decode(Json const& data) {
         c.*b.field = raw.get<int>();
     }
     // Only unversioned previews used G/J as the default pair.
-    if (!data.contains("inspectionBindingsVersion") && c.inspectKey == 'G' && c.inspectOldKey == 'J')
-        c.inspectKey = Config{}.inspectKey;
+    // Do not claim a shortcut already assigned to another action.
+    int const replacement = Config{}.inspectKey;
+    if (!data.contains("inspectionBindingsVersion") && c.inspectKey == 'G' && c.inspectOldKey == 'J' &&
+        c.editorKey != replacement && c.inspectReworkKey != replacement)
+        c.inspectKey = replacement;
     // Hand-edited files may duplicate a key. Keep its first assignment.
     if (c.inspectKey == c.inspectOldKey) c.inspectOldKey = 0;
     if (c.inspectReworkKey == c.inspectKey || c.inspectReworkKey == c.inspectOldKey) c.inspectReworkKey = 0;

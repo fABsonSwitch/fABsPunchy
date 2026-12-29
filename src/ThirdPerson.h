@@ -24,6 +24,23 @@ constexpr Hand select(bool main, bool matchesMain, bool matchesOff) noexcept {
                 : (matchesOff ? Hand::Off : Hand::None);
 }
 
+// The renderer can still submit the previous stack after a slot update.
+// An ID and aux match alone misses different contents, charge or enchants.
+template<class Stack> bool equipped(Stack const& actual,Stack const& submitted) {
+    return !actual.isNull() && !submitted.isNull() && actual.getId()==submitted.getId() &&
+           actual.getAuxValue()==submitted.getAuxValue() && actual.sameItemAndAuxAndBlockData(submitted) &&
+           actual.hasSameUserData(submitted);
+}
+
+constexpr int handUse(bool main,bool usingOff,int remaining) {
+    return main!=usingOff && remaining>0 ? remaining : 0;
+}
+
+template<class Screen> bool worldScreen(Screen const& s) {
+    return !s.isCapturingPanorama && !s.isDrawingUI && !s.isDrawingPersistentUIElement &&
+           !s.isDrawingFirstPersonObjects && !s.isDrawingEditorSelectionHighlight;
+}
+
 // These values are checked against the linked client headers in Client.cpp.
 // Some world callers supply InHand before WorldPass is added by the renderer.
 constexpr bool worldPass(unsigned flags, bool firstPass, bool uiPass, bool nested) noexcept {
@@ -105,7 +122,7 @@ inline std::optional<glm::mat4> socketFrame(glm::mat4 const& root, glm::mat4 con
     auto det = glm::determinant(glm::mat3(socket));
     if (!std::isfinite(det) || std::abs(det) < 1.e-7f) return {};
     auto display = glm::inverse(socket) * top;
-    if (!finite(display)) return {};
+    if (!finite(display) || !(std::abs(glm::determinant(glm::mat3(display)))>1.e-7f)) return {};
     glm::vec3 expected = block ? glm::vec3{0,3,-5}
         : hand == Hand::Main ? glm::vec3{5,3,-3} : glm::vec3{3.5f,2,-4};
     // Native right-hand tools and the fishing rod have separate binds.

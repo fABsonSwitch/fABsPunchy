@@ -83,6 +83,7 @@ bool drawHandArrow(Pass const& pass) {
 }
 
 bool drawAttachment(Pass& pass,bool left) {
+    if (!left && pass.rangedNative) return false;
     auto item=left ? pass.offAttachment : pass.attachment;
     auto model=left ? pass.offAttachmentModel : pass.attachmentModel;
     auto& drawn=left ? pass.offAttachmentDrawn : pass.attachmentDrawn;
@@ -103,5 +104,6 @@ bool drawAttachment(Pass& pass,bool left) {
     drawn=models::draw(*pass.context,*model,pass.tick,0x385dc6,pass.player,enchanted);
     if (!drawn && !left && pass.attachmentFallback)
         drawn=models::draw(*pass.context,*pass.attachmentFallback,pass.tick,0x385dc6,pass.player,enchanted);
+    if (!drawn && !left && attachable::ranged(item->getTypeName())) pass.rangedNative=true;
     return drawn;
 }

@@ -26,8 +26,8 @@ public:
     static constexpr bool replaced(int oldId,int newId) {
         return oldId>0 && newId>0 && oldId!=newId;
     }
-    static constexpr bool sameCrossbowUse(int selected,int active,int liveStack,int activeStack) {
-        return selected==active && !replaced(liveStack,activeStack);
+    static constexpr bool sameRangedUse(int selected,int active,int liveStack,int activeStack,bool sameType) {
+        return sameType && selected==active && !replaced(liveStack,activeStack);
     }
     static constexpr bool supports(Name id) {
         return id=="minecraft:bow" || id=="minecraft:crossbow" || id=="minecraft:shield" ||

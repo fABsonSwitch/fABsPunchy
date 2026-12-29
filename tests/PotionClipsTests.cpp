@@ -28,18 +28,39 @@ static void drinks(clips::Bank const& bank, bool left) {
             auto t=(float(tick)+.5f)/20.f;
             assert(p.name==name && p.dual && p.active && p.left==left && p.forceOriginal);
             assert(std::abs(p.time-t)<1.e-6f);
-            assert(close(p.hand.item,Traversal::at(clip,t,left).item));
-            assert(close(p.support.arm,Traversal::at(clip,t,!left).arm));
-            if (tick==1) assert(p.scale.y>1.2f);
+            if (tick>=5) {
+                assert(close(p.hand.item,Traversal::at(clip,t,left).item));
+                assert(close(p.support.arm,Traversal::at(clip,t,!left).arm));
+            }
+            auto scale=potions::gripScale(clip,t,left);
+            assert(glm::length(p.scale-glm::mix(glm::vec3{1},scale,smooth(t/.25f)))<1.e-5f);
             auto repeat=playback.update(&bank,player,id,100+tick,.5f,1,input);
             assert(close(p.hand.arm,repeat.hand.arm) && repeat.scale==p.scale);
         }
         auto end=playback.update(&bank,player,"minecraft:glass_bottle",100+duration,0,1,
                                  {Use::None,false,true,left});
-        assert(end.name=="drink_end" && end.active && end.dual && end.forceOriginal);
+        assert(end.name==name && end.active && end.dual && end.forceOriginal==(duration==32));
+        assert(end.phase==ConsumePlayback::Phase::End && end.sync==(duration==40));
         assert(close(end.hand.arm,Traversal::at(clip,duration*.05f,left).arm));
-        auto finished=playback.update(&bank,player,"minecraft:glass_bottle",103+duration,0,1,{});
-        assert(!finished.dual && finished.scale==glm::vec3(1));
+        auto last=playback.update(&bank,player,"minecraft:glass_bottle",100+duration,.5f,1,{});
+        assert(last.name==name && last.time==clip.length && !last.forceOriginal && last.sync==(duration==32));
+        auto next=playback.update(&bank,player,"minecraft:glass_bottle",101+duration,0,1,{});
+        assert(!next.sync && next.weight<1 && next.dual);
+        auto finished=playback.update(&bank,player,"minecraft:glass_bottle",106+duration,0,1,{});
+        assert(!finished.active && !finished.dual && finished.scale==glm::vec3(1));
+        for(int release:{1,3,9,18}) {
+            playback={};
+            input.potionTicks=release;
+            auto before=playback.update(&bank,player,id,release,0,1,input);
+            auto stop=playback.update(&bank,player,id,release,0,1,{});
+            assert(stop.active && stop.dual && stop.name==name && stop.phase==ConsumePlayback::Phase::End);
+            assert(!stop.sync && !stop.forceOriginal && close(stop.hand.item,before.hand.item));
+            assert(close(stop.support.arm,before.support.arm) && stop.scale==before.scale);
+            auto fade=playback.update(&bank,player,id,release+2,.5f,1,{});
+            assert(fade.weight==.5f && fade.time==stop.time && fade.name==name);
+            auto idle=playback.update(&bank,player,id,release+5,0,1,{});
+            assert(!idle.active && !idle.sync && !idle.dual);
+        }
     }
 }
 static void throws(clips::Bank const& bank,bool left) {
@@ -123,6 +144,171 @@ constexpr Selection selection(int id,int slot=3) {return {player.actor,player.di
 static bool potionRoute(std::string_view id,bool left) {
     return !potions::throwing(id,left).empty();
 }
+static void foodAndBottle(clips::Bank const& bank) {
+    Stack const apple{"minecraft:golden_apple",10};
+    Stack const water{"minecraft:potion",11,0};
+    Stack const effect{"minecraft:potion",11,14};
+    Stack const honey{"minecraft:honey_bottle",12};
+    int transitions{};
+    for(bool left:{false,true})for(bool models:{false,true}) {
+        ConsumeDisplay<Stack> display;
+        auto at=[&](int tick,float partial,Stack const& source,Use kind,int elapsed,bool held=true,float rate=1) {
+            auto const& main=left?sword:source;
+            auto const& off=left?source:Stack{};
+            return display.update(&bank,selection(main.id),&bank,Owner::Standalone,tick,partial,rate,
+                main,off,source,kind,kind!=Use::None,held,left,true,models && kind==Use::Drink?elapsed:-1);
+        };
+        for(auto const& bottle:{water,effect,honey}) {
+            display.clear();
+            auto duration=bottle.id==honey.id?40:32;
+            for(int tick=0;tick<duration;++tick) {
+                auto pose=at(tick,.5f,bottle,Use::Drink,tick).pose;
+                assert(pose.dual==models && pose.left==left && pose.active);
+                assert(pose.name==(models?potions::drink(bottle.name,left):tick<7?"drink_start":"drink_loop"));
+            }
+            int syncs{};
+            for(int step=0;step<=120;++step) {
+                auto result=at(duration+step/4,(step%4)*.25f,glass,Use::None,-1);
+                bool original=step<(models?(duration==32?2:0):91);
+                if(result.pose.sync)++syncs;
+                assert(result.completed==original);
+                if(!result.pose.active)continue;
+                assert(result.pose.name==(models?potions::drink(bottle.name,left):"drink_end"));
+                assert(result.pose.forceOriginal==original && result.visual);
+                assert(result.visual->id==(original?bottle.id:glass.id));
+                if(original) assert(result.visual->aux==bottle.aux);
+            }
+            assert(syncs==1 && !display.playing());
+            ++transitions;
+        }
+        for(auto const& food:{apple,water})for(bool complete:{false,true}) {
+            display.clear();
+            bool eat=food.id==apple.id;
+            int duration=complete?32:9;
+            for(int t=0;t<duration;++t) {
+                auto pose=at(t,0,food,eat?Use::Eat:Use::Drink,t).pose;
+                assert(pose.active && pose.dual==(!eat && models));
+                if(eat)assert(pose.name==(t<5?"eat_start":"eat_loop"));
+                if(t==10 && (eat || !models)) {
+                    auto const& clip=bank.clips.at(eat?"eat_loop":"drink_loop");
+                    assert(close(pose.hand.arm,Traversal::at(clip,pose.time,left).arm));
+                }
+            }
+            auto stop=at(duration,0,food,Use::None,-1,complete);
+            assert(stop.pose.active && stop.pose.phase==ConsumePlayback::Phase::End);
+            assert(stop.pose.name==(eat?"eat_end":models?potions::drink(food.name,left):"drink_end"));
+            assert(!stop.completed);
+            int sync=stop.pose.sync;
+            for(int t=1;t<=32;++t)sync+=at(duration+t,0,food,Use::None,-1,complete).pose.sync;
+            assert(sync==int(complete) && !display.playing());
+            ++transitions;
+        }
+        display.clear();
+        assert(at(0,0,apple,Use::Eat,0).pose.name=="eat_start");
+        auto changed=at(1,0,water,Use::Drink,0);
+        assert(changed.visual && changed.visual->id==water.id && changed.pose.time==0);
+        auto changedEffect=at(2,0,effect,Use::Drink,0);
+        assert(changedEffect.visual && changedEffect.visual->aux==14 && changedEffect.pose.time==0);
+        auto changedFood=at(3,0,apple,Use::Eat,0);
+        assert(changedFood.visual && changedFood.visual->id==apple.id && changedFood.pose.name=="eat_start");
+        ++transitions;
+        if(!models) continue;
+        for(float rate:{.5f,1.1f}) {
+            display.clear();
+            for(int t=0;t<32;++t)at(t,0,water,Use::Drink,t,true,rate);
+            auto result=at(32,0,glass,Use::None,-1,true,rate);
+            bool wrapped=rate>1;
+            assert(result.pose.sync==wrapped && result.completed!=wrapped);
+            assert(result.visual->id==(wrapped?glass.id:water.id));
+            int sync=result.pose.sync;
+            for(int t=33;t<76;++t)sync+=at(t,0,glass,Use::None,-1,true,rate).pose.sync;
+            assert(sync==1 && !display.playing());
+            ++transitions;
+        }
+    }
+    std::printf("PASS %d held and released apple and bottle sequences, handoffs and type switches\n",transitions);
+}
+static float maxColumnError(glm::mat4 const& a,glm::mat4 const& b) {
+    float error=0;
+    for(int i=0;i<4;++i) error=std::max(error,glm::length(a[i]-b[i]));
+    return error;
+}
+static void retainedThrows(clips::Bank const& bank) {
+    assert(potions::speed(.1f/5.5f)==.5f/5.5f && potions::speed(11.f/5.5f)==7.f/5.5f);
+    for(std::string id:{"minecraft:experience_bottle","minecraft:splash_potion","minecraft:lingering_potion"}) {
+        constexpr auto key=selection(42);
+        for(bool left:{false,true}) {
+            auto const& clip=bank.clips.at(std::string(potions::throwing(id,left)));
+            auto const& raise=bank.clips.at(std::string(potions::equip(id,left)));
+            assert(clip.length==5.875f && clip.speed==1.f && !clip.loop);
+            assert(raise.length==(left?.6073f:id=="minecraft:splash_potion"?25.f:25.0844f));
+            assert(raise.holdLast!=left);
+            UsePlayback use;
+            auto held=Traversal::at(clip,.9583f,left);
+            for(int step=0;step<=490;++step) {
+                float t=step*.0125f;
+                auto pose=use.update(&bank,key,id,100+step/4,(step%4)*.25f,1.f,{100,UseKind::Air,left},true);
+                assert(pose.active==(step<490));
+                if(!pose.active) continue;
+                assert(std::abs(pose.time-std::min(t,5.875f))<1.e-6f);
+                if(t>=.9583f && t<=5.875f) {
+                    assert(close(pose.hand.arm,held.arm) && close(pose.hand.item,held.item));
+                    assert(pose.scale==glm::vec3{1});
+                }
+            }
+        }
+        mailbox.clear();
+        Dispatch dispatch;
+        Dispatch::Hand main{key,key,7},empty{selection(-1),selection(-1),-1};
+        potions::Ready ready;
+        for(int t=0;t<100;++t)ready.update(&bank,key,7,id,false,t,0,1,true);
+        Event event{key,key,id,{100,UseKind::Air},0,7,7,Owner::Standalone,true,false};
+        assert(mailbox.record(event,false));
+        UsePlayback unblended;
+        for(int tick=100;tick<=222;++tick)for(float partial:{0.f,.49f,.5f}) {
+            auto frame=dispatch.update(&bank,0,Owner::Standalone,tick,partial,1.f,main,empty,true,
+                                       potionRoute,std::nullopt,false,&ready);
+            auto rest=ready.update(&bank,key,7,id,false,tick,partial,1,true);
+            auto fallback=unblended.update(&bank,key,id,tick,partial,1,event.input,true);
+            auto const& pose=frame.pose;
+            assert(rest.active && !rest.transfer && pose.active==fallback.active);
+            if(tick==100 && !partial) {
+                assert(close(pose.hand.item,rest.hand.item) && close(pose.support.arm,rest.support.arm));
+                assert(!close(fallback.hand.item,rest.hand.item));
+            }
+            if(pose.active) assert(pose.weight==1.f && pose.scale==fallback.scale);
+            if(tick==222 && partial==.49f) {
+                float oldError=maxColumnError(fallback.hand.item,rest.hand.item);
+                float newError=maxColumnError(pose.hand.item,rest.hand.item);
+                std::printf("%s final item matrix error %.5f -> %.5f\n",id.c_str(),oldError,newError);
+                assert(oldError>1.f && newError<.001f);
+                assert(maxColumnError(pose.support.arm,rest.support.arm)<.001f);
+            }
+        }
+        // Never bring back a completed stack or an unrelated idle pose.
+        for(int scenario=0;scenario<5;++scenario) {
+            Dispatch next;
+            auto shown=main,other=empty;
+            auto previous=ready;
+            auto attempt=event;
+            attempt.input.triggerTick=223;
+            switch(scenario) {
+            case 0: previous.aux=8; break;
+            case 1: previous.started=222.; break;
+            case 2: other=main; break;
+            case 3: shown=empty; attempt.after=empty.held; attempt.resultAux=-1; break;
+            case 4: attempt.input.kind=UseKind::Drop; break;
+            }
+            mailbox.clear();
+            assert(mailbox.record(attempt,false));
+            auto frame=next.update(&bank,0,Owner::Standalone,223,0,1,shown,other,true,
+                                   potionRoute,std::nullopt,false,&previous);
+            assert(frame.pose.active && close(frame.pose.hand.item,clips::Hand{}.item));
+            assert(frame.pose.name==(scenario==4?"throw_item":"throw_potions_right"));
+        }
+    }
+    std::puts("PASS both 5.875 s throws, 0.25 s recovery and all three retained bottle grips");
+}
 static void interruptedDrinks(clips::Bank const& bank,bool left,bool enabled,Stack const& bottle) {
     for(auto const& replacement:{sword,spear,glass,Stack{}})for(bool changeSlot:{false,true}) {
         ConsumeDisplay<Stack> drink;
@@ -137,18 +323,20 @@ static void interruptedDrinks(clips::Bank const& bank,bool left,bool enabled,Sta
         assert(begin.pose.active && begin.pose.dual==enabled && begin.pose.left==left);
         assert(begin.pose.name==(enabled?potions::drink(bottle.name,left):"drink_start"));
         assert(begin.visual && begin.visual->aux==bottle.aux);
-        auto swapped=at(102,replacement,false,changeSlot ? 4 : 3);
+        for(int t=102;t<107;++t)assert(at(t,bottle,true,3).pose.active);
+        auto swapped=at(107,replacement,false,changeSlot ? 4 : 3);
         // Scrolling selects a new main stack. A bottle or empty return in
         // the offhand still belongs to the original drink in that slot.
         if((changeSlot && !left) || replacement.id==sword.id || replacement.id==spear.id) {
             assert(!swapped.pose.active && swapped.pose.sync && !swapped.pose.dual);
             assert(!swapped.completed && !swapped.visual && !drink.playing());
-            auto clear=at(103,replacement,false,changeSlot ? 4 : 3);
+            auto clear=at(108,replacement,false,changeSlot ? 4 : 3);
             assert(!clear.pose.active && !clear.visual && !clear.pose.sync);
         } else {
-            assert(swapped.completed && swapped.pose.active && swapped.pose.name=="drink_end");
+            assert(swapped.completed && swapped.pose.active && swapped.pose.phase==ConsumePlayback::Phase::End);
+            assert(swapped.pose.name==(enabled?potions::drink(bottle.name,left):"drink_end"));
             assert(swapped.visual && swapped.visual->id==bottle.id && swapped.visual->aux==bottle.aux);
-            auto interrupted=at(103,sword,false,3);
+            auto interrupted=at(108,sword,false,3);
             assert(!interrupted.pose.active && interrupted.pose.sync && !interrupted.visual);
         }
     }
@@ -246,6 +434,8 @@ int main(int argc,char** argv) {
     if (argc!=4) return 2;
     auto bank=clips::Bank::read(argv[1]);
     auto stock=clips::Bank::read(argv[2]);
+    foodAndBottle(bank);
+    retainedThrows(bank);
     std::filesystem::path config(argv[3]);
     for (bool left : {false,true}) {
         auto mesh=models::read(config/(left?"held_third_left.bin":"held.bin"));

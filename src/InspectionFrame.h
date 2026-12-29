@@ -1,12 +1,13 @@
 #pragma once
+#include "Gesture.h"
 #include "Traversal.h"
 
 namespace punchy::inspection {
-inline clips::Clip const* findClip(clips::Bank const* bank,std::string_view name) {
+inline clips::Clip const* findClip(clips::Bank const* bank,std::string_view name,bool left=false) {
     if (!bank || name.empty()) return nullptr;
     auto it=bank->clips.find(name);
     if (it==bank->clips.end() || !it->second.renderable || !(it->second.length>0)) return nullptr;
-    auto const& arm=it->second.tracks[clips::RightArm];
+    auto const& arm=it->second.tracks[left ? clips::LeftArm : clips::RightArm];
     return arm.position.empty() && arm.rotation.empty() ? nullptr : &it->second;
 }
 
@@ -56,7 +57,7 @@ inline clips::Hand at(clips::Clip const& clip,float t,bool left,bool ore=false) 
     turn = glm::rotate(turn,r.x,{1,0,0});
     auto origin = socket(left);
     auto pivot = glm::vec3{left ? .04f : -.04f,-.14f,.11f};
-    if (ore) pivot += glm::vec3{.00999999f,-.029999971f,.18871593f};
+    if (ore) pivot += glm::vec3{left ? .00999999f : -.00999999f,-.029999971f,.18871593f};
     pivot *= 16.f;
     auto item = glm::translate(arm * origin,glm::vec3{-p.x,-p.z,p.y}+pivot);
     item = item * glm::transpose(axes) * turn * axes;
@@ -78,7 +79,12 @@ inline clips::Hand enter(clips::Hand const& pose,float seconds,bool left) {
 
 // The 3D gem uses its left display bank. The ore uses the centered native
 // block. The profiles are Punched J3DS DIAMOND and Punchy FULL_BLOCK.
-inline glm::mat4 propFrame(glm::mat4 const& item,bool ore) {
+inline glm::mat4 propFrame(glm::mat4 const& item,bool ore,bool left=true) {
+    if (!left) {
+        // The right-hand profiles are exact mirrors of the left ones.
+        static auto const mirror = glm::scale(glm::mat4{1},glm::vec3{-1,1,1});
+        return mirror*propFrame(mirror*item*mirror,ore)*mirror;
+    }
     auto pose = item * socket(true);
     auto pivot = glm::vec3{.04f,-.14f,.11f};
     if (ore) {
@@ -105,5 +111,29 @@ inline clips::Hand settle(clips::Hand const& pose,float remaining) {
     auto arm = grip*Traversal::blend(glm::mat4{1},glm::inverse(grip)*pose.arm*grip,u)*glm::inverse(grip);
     auto local = glm::inverse(origin)*glm::inverse(pose.arm)*pose.item*origin;
     return {arm,arm*origin*Traversal::blend(glm::mat4{1},local,u)*glm::inverse(origin)};
+}
+
+// An offhand inspection swaps the roles of both hands. The left arm belongs
+// to the inspected item. The main arm follows dual-handed clips only.
+struct Offhand {
+    clips::Hand held{}, main{};
+    bool movesMain{}, showsMain{true};
+    std::string_view prop{};
+};
+inline Offhand offhand(clips::Clip const& clip,Inspection const& inspect,float u,bool mainItem) {
+    float const time = u*clip.length, entered = u*inspect.seconds();
+    Offhand out{enter(at(clip,time,true),entered,true)};
+    out.movesMain = inspect.movesOffhand(time,true);
+    if (!out.movesMain) return out;
+    out.prop = inspect.prop(time);
+    out.main = enter(at(clip,time,false,out.prop=="minecraft:diamond_ore"),entered,false);
+    out.showsMain = mainItem && inspect.showsOffhandItem(time);
+    // The clips hide an empty main hand outside its own part. Both sleeves
+    // share one draw, so keep that arm below the view instead.
+    if (!mainItem && !inspect.usesSupport(time)) {
+        out.main.arm = glm::translate(glm::mat4{1},glm::vec3{0,-3,0})*out.main.arm;
+        out.main.item = out.main.arm;
+    }
+    return out;
 }
 } // namespace punchy::inspection

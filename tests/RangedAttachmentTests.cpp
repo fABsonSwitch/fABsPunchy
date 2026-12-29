@@ -1,5 +1,6 @@
 #include "AttachableMesh.h"
 #include "SpecialRoute.h"
+#include "SwitchDisplay.h"
 #include <cassert>
 #include <iostream>
 
@@ -44,6 +45,36 @@ int main(int argc,char** argv) {
     assert(rangedFrame(true,1,0,"minecraft:fireworks",false)==9);
     assert(rangedFrame(true,-1,0,"minecraft:firework_rocket",false)==9);
     assert(rangedFrame(true,1,0,"minecraft:arrow",false)==8);
+    assert(rangedFrame(true,24,0,"minecraft:tipped_arrow",true)==8);
+    assert(rangedFrame(true,-1,0,"minecraft:air",true)==4);
+    assert(SpecialRoute::sameRangedUse(1,1,73,73,true));
+    assert(SpecialRoute::sameRangedUse(1,1,0,73,true));
+    assert(!SpecialRoute::sameRangedUse(1,1,0,0,false));
+    assert(!SpecialRoute::sameRangedUse(1,0,0,0,true));
+    assert(!SpecialRoute::sameRangedUse(1,1,73,74,true));
+    SwitchDisplay visual;
+    assert(!visual.select({1,0,0,7},7,7,1,&bank,Owner::Standalone,false,true));
+    assert(visual.select({1,0,1,8},8,7,2,&bank,Owner::Standalone,true,true) && visual.forced);
+    assert(!visual.select({1,0,1,8},8,8,3,&bank,Owner::Standalone,true,true));
+    int submissions{};
+    for(int stage=0;stage<10;++stage) for(bool early:{false,true}) for(bool available:{false,true}) {
+        bool native=false,drawn=false;
+        int attempts{},rendered{};
+        auto draw=[&] {
+            ++attempts;
+            if(!available) return false;
+            ++rendered;
+            return drawn=true;
+        };
+        if(early) assert(rangedItem(drawn,native,true,draw)==available);
+        if(!drawn && !native) draw(); // Batched player pass
+        assert(rangedItem(drawn,native,false,draw)==available); // Glint
+        assert(rangedItem(drawn,native,true,draw)==available);  // Late base
+        assert(rendered==int(available) && attempts==1 && native!=available);
+        assert(rangedFrames[stage].key.starts_with(stage<4?"minecraft:bow":"minecraft:crossbow"));
+        ++submissions;
+    }
+    std::cout<<"Passed "<<submissions<<" attachment orders, glint, native fallback and active slot guards\n";
     int vertices=0;
     for (auto const& frame:rangedFrames) {
         auto display=rangedDisplay(frame.key.starts_with("minecraft:crossbow"));

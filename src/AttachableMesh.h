@@ -201,6 +201,15 @@ inline constexpr bool ranged(std::string_view id) {
     return id=="minecraft:bow" || id=="minecraft:crossbow";
 }
 
+// One decision per first-person pass. A successful replacement covers the
+// following glint and base callbacks. A declined draw stays native.
+template<class Submit> bool rangedItem(bool drawn,bool& native,bool canSubmit,Submit submit) {
+    if (drawn) return true;
+    if (!native && canSubmit && submit()) return true;
+    native=true;
+    return false;
+}
+
 // Java 26.4 uses integer use duration. A loaded projectile wins even
 // while the client still reports an active use timer.
 inline constexpr int rangedFrame(bool crossbow,int elapsed,int quick,std::string_view loaded,bool meshStarted) {

@@ -192,9 +192,15 @@ extern "C" __declspec(dllexport) int Punchy_AcceptsViewV1(char const* main, char
            acceptsEpicHands(cfg->showArms, gripFor(main), gripFor(off));
 }
 
-int crossbowStackId(ItemStack const& item) {
+int rangedStackId(ItemStack const& item) {
     auto const* server=std::get_if<::ItemStackNetId>(&*item.mNetIdVariant->mVariant);
     return server ? server->mRawId : 0;
+}
+
+bool liveRangedUse(LocalPlayer const& player,ItemStack const& held,PlayerItemInUse const& use) {
+    return !held.isNull() && !use.mItem->isNull() && SpecialRoute::sameRangedUse(
+        player.getSelectedItemSlot(),use.mSlot->mSlot,rangedStackId(held),
+        rangedStackId(*use.mItem),held.getId()==use.mItem->getId());
 }
 
 Selection selection(LocalPlayer const& player, ItemStack const& item) {
@@ -405,7 +411,7 @@ struct Pass {
     ItemStack const* attachment{};
     models::Model const* attachmentModel{};
     models::Model const* attachmentFallback{};
-    bool attachmentDrawn{};
+    bool attachmentDrawn{},rangedNative{};
     ItemStack const* offAttachment{};
     models::Model const* offAttachmentModel{};
     bool offAttachmentDrawn{}, companion{};
@@ -585,15 +591,17 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     int tick = actor->mTickCount;
     auto view = viewFor(slot,key.actor,tick);
     int remaining = actor->getItemUseDuration();
+    bool rangedUse{};
     if (remaining>0 && displacedConsume(*actor,key.slot)) remaining=0;
     if (remaining>0) {
         auto const& active=*actor->mItemInUse;
         // A previous slot's use can outlive a hotbar change by a few ticks.
         // Ignore it only for this render, including the mesh and equip tracks.
         if (active.mSlot->mContainerId==ContainerID::Inventory && !active.mItem->isNull() &&
-            active.mItem->getTypeName()=="minecraft:crossbow" &&
-            !SpecialRoute::sameCrossbowUse(key.slot,active.mSlot->mSlot,
-                crossbowStackId(actor->getCarriedItem()),crossbowStackId(*active.mItem))) remaining=0;
+            attachable::ranged(active.mItem->getTypeName())) {
+            rangedUse=liveRangedUse(*actor,actor->getCarriedItem(),active);
+            if (!rangedUse) remaining=0;
+        }
     }
     auto bankForEquip = library.load();
     int potionTicks=-1;
@@ -632,12 +640,15 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             return handItem(id) && !cfg->blocked(id) &&
                    (gripFor(id)!=Grip::Reserved || Change::kind(id)!=Change::Kind::Ordinary);
         };
-        bool eligible=bankForEquip && cfg->showArms && !remaining && !consumption.visual &&
+        // An actual draw on the incoming weapon can precede the renderer's
+        // stack copy. Start it now, without replaying the old item first.
+        bool drawing=rangedUse && !items::lookup(actual.getTypeName());
+        bool eligible=bankForEquip && cfg->showArms && (!remaining || drawing) && !consumption.visual &&
             !consumption.pose.active && !consumption.pose.sync && !actor->isBlocking() &&
             supported(actual) && supported(*main.mItem) &&
             !(actual.isNull() && main.mItem->getTypeName()=="minecraft:trident");
         selectedVisual=state.display.select(heldKey,Equip::token(actual),Equip::token(*main.mItem),
-                                            tick,actor->mLevel,view.owner,interrupted,eligible);
+                                            tick,actor->mLevel,view.owner,interrupted || drawing,eligible);
     }
     auto const& consume=consumption.pose;
     bool busy=remaining>0 || consume.active;
@@ -720,6 +731,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     Swing swing;
     Inspection inspect;
     clips::Clip const* inspectClip{};
+    clips::Clip const* offhandClip{};
     MotionInput input{};
     auto const& delta = actor->getPosDelta();
     input.vertical = delta.y;
@@ -763,11 +775,15 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             ctx.mFrameAlpha, motion_detail::tuning(*cfg,false).rate,drawState);
         if (inspect.actor && !inspect.offhand && !blockMain && (other.isNull() || !blockOff))
             inspectClip=inspection::findClip(bankForEquip.get(),inspect.clipName());
-        if (inspect.actor && !inspect.playable(inspectClip && cfg->showArms && !item.isNull() &&
-                                                !binding && handItem(item.getTypeName()))) {
+        if (inspect.offhandClip() && !blockMain && !blockOff && !other.isNull() && cfg->showArms &&
+            (item.isNull() || (!binding && handItem(item.getTypeName()))))
+            offhandClip=inspection::findClip(bankForEquip.get(),inspect.clipName(),true);
+        if (inspect.actor && !inspect.playable(offhandClip || (inspectClip && cfg->showArms && !item.isNull() &&
+                                                !binding && handItem(item.getTypeName())))) {
             state.inspection.cancel();
             inspect={};
             inspectClip=nullptr;
+            offhandClip=nullptr;
         }
         if (inspect.actor && offShield) secondary = Grip::General;
         // Use the actual active hand and duration, including controller and touch.
@@ -808,7 +824,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             if (id == "minecraft:fishing_rod" && held.mItem)
                 route.cast = held.mItem->getAnimationFrameFor(actor,false,&held,true) == 1;
             if (id == "minecraft:crossbow") {
-                route.crossbowStack = crossbowStackId(held);
+                route.crossbowStack = rangedStackId(held);
                 route.charged = held.mChargedItem && !held.mChargedItem->isNull();
                 if (route.usingItem) route.quickCharge = EnchantUtils::getEnchantLevel(Enchant::Type::QuickCharge,held);
             }
@@ -844,7 +860,8 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             animate && cfg->showArms && (!busy || activeHornLeft) && !consume.suppressUse && !blocking &&
             !special.active && !special.hideHands && !blockMain && !blockOff && !binding &&
             grip!=Grip::Reserved && (secondary!=Grip::Reserved || hornShield) && ctx.mClientInstance.isInGameInputEnabled() &&
-            !actor->mDestroyingBlock && !attackingNow,cfg->items3D ? potionModel : nullptr,activeHornLeft,useHeld);
+            !actor->mDestroyingBlock && !attackingNow,cfg->items3D ? potionModel : nullptr,
+            activeHornLeft,useHeld,&state.ready[0]);
         if (use.active) {
             if (hornShield && !useFrame.left && use.name=="use_horn") secondary=Grip::General;
             state.inspection.cancel();
@@ -1265,6 +1282,9 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     if (rangedWeapon && pass.modelsEnabled) {
         ranged=rangedAttachment(ctx,*actor,item,meshBank.get(),remaining,special.meshStarted,projectile);
         attachment=ranged.model;
+        // A missing draw stage belongs to the native attachable. The
+        // ordinary item path only knows the unloaded standby model.
+        if (!attachment) pass.drawBank.reset();
     }
     if (attachment && pass.modelsEnabled) {
         pass.attachment = &item;
@@ -1296,6 +1316,38 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     // stop immediately on a swing, slot change, item use or ownership change.
     clips::Hand inspectOff{glm::mat4{1},glm::mat4{1}};
     bool inspectDual{};
+    if (offhandClip && inspect.actor == key.actor && (item.isNull() || pass.mount != Mount::Native) &&
+        !busy && !frame.previousSwing && !frame.swing) {
+        auto u = inspect.progress(frame, motion_detail::tuning(*cfg, false).rate);
+        if (u < 1.f) {
+            auto pose = inspection::offhand(*offhandClip,inspect,u,!item.isNull());
+            pass.inspectMesh = true;
+            pass.other = {};
+            pass.hideOff = false;
+            pass.brace = brace = 0.f;
+            // The normal offhand draw below is the only owner of this
+            // arm. It builds the sleeve and item from the same pose.
+            inspectOff = pose.held;
+            inspectDual = true;
+            if (pose.movesMain) {
+                pass.motion = {};
+                travel = pose.main.arm;
+                pass.itemTravel = pose.main.item;
+                pass.hideMain = !item.isNull() && !pose.showsMain;
+            } else {
+                pass.itemTravel = travel;
+                if (item.isNull()) emptyWeight = 1.f;
+            }
+            if (!pose.prop.empty()) {
+                propScope.visible = true;
+                pass.prop = propScope.cache.get(*actor,pose.prop);
+                pass.context = &ctx;
+                pass.renderer = this;
+                pass.propMain = true;
+                pass.propPose = inspection::propFrame(pose.main.item,pose.prop=="minecraft:diamond_ore",false);
+            }
+        }
+    }
     if (inspectClip && inspect.actor == key.actor && (other.isNull() || cfg->showArms) &&
         !busy && !frame.previousSwing && !frame.swing) {
         auto u = inspect.progress(frame, motion_detail::tuning(*cfg, false).rate);
@@ -1694,7 +1746,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
                 hook->getOwner()==actor && hook->getDimensionId()==actor->getDimensionId()) {
                 auto p=hook->getInterpolatedPosition(ctx.mFrameAlpha);
                 auto const& eye=ctx.mImpl->mCameraPosition.get();
-                glm::vec3 offset{p.x-eye.x,p.y-eye.y+.25f,p.z-eye.z};
+                glm::vec3 offset{p.x-eye.x,p.y-eye.y+.125f,p.z-eye.z};
                 cast.emplace(Pass::Cast{*projection._m,offset,fishing::adjust(*point,tuned.line)});
                 pass.cast=&*cast;
             }
@@ -1855,13 +1907,26 @@ LL_TYPE_INSTANCE_HOOK(HeldItem, ll::memory::HookPriority::Normal, ItemInHandRend
     third::Scope itemScope(third::item);
     if (!current && (!asIs || (json && main && !incoming.isNull() && third::spear(incoming.getTypeName()))) &&
         drawThird(ctx,actor,incoming,flags,main,itemScope.outer)) return;
-    if (current && current->applied && &actor==current->player &&
-        (unsigned(flags)&unsigned(ItemContextFlags::Glint)) && !(unsigned(flags)&unsigned(ItemContextFlags::UIPass)) &&
-        (main?current->attachmentDrawn:current->offAttachmentDrawn) && !incoming.isNull() &&
-        attachable::ranged(incoming.getTypeName()) && current->context==&ctx) {
-        auto* replaced=main?current->attachment:current->offAttachment;
-        if (replaced && incoming.sameItemAndAuxAndBlockData(*replaced) && incoming.hasSameUserData(*replaced))
-            return;
+    bool glint=unsigned(flags)&unsigned(ItemContextFlags::Glint);
+    if (current && main && (itemScope.outer || glint) && current->useArmFrame && current->attachment &&
+        current->context==&ctx && &actor==current->player && third::first==1 && !third::ui &&
+        !(unsigned(flags)&(unsigned(ItemContextFlags::UIPass)|unsigned(ItemContextFlags::WorldPass))) &&
+        &*ctx.mScreenContext.camera.worldMatrixStack==&current->stack && !current->handoff &&
+        (current->switchVisual || (!incoming.isNull() && incoming.getId()==current->attachment->getId())) &&
+        attachable::ranged(current->attachment->getTypeName())) {
+        // The item callback can arrive before the player model during a
+        // scroll. Submit its resolved stage here or keep the entire native
+        // pass. Never route it through the ordinary standby model as well.
+        auto submit=[&] {
+            auto index=ArmVisibility::attachmentIndex(false);
+            if (index==MolangVariableIndex::Unknown || !current->playerVisibility ||
+                !drawAttachment(*current,false)) return false;
+            current->playerVisibility->replaceAttachment(false,index);
+            return true;
+        };
+        if (attachable::rangedItem(current->attachmentDrawn,current->rangedNative,
+                                   !current->applied && !glint,submit))return;
+        return origin(ctx,actor,incoming,json,flags,asIs,main);
     }
     bool ordinary=itemScope.outer && current && &actor==current->player && third::first==1 && !third::ui &&
         !(unsigned(flags)&(unsigned(ItemContextFlags::Glint)|unsigned(ItemContextFlags::UIPass)|
@@ -1934,7 +1999,7 @@ LL_TYPE_INSTANCE_HOOK(HeldItem, ll::memory::HookPriority::Normal, ItemInHandRend
         auto motion = current->authored ? current->matrices.item : wristMatrix(current->motion) * current->itemTravel;
         // Rapid changes can deliver the item before the player model.
         // Use the same fixed arm bind without faking an observed skin draw.
-        bool early=(current->changingMain || replacement) && !current->hasPalm && current->useArmFrame &&
+        bool early=(current->changingMain || current->inspectMesh || replacement) && !current->hasPalm && current->useArmFrame &&
                    !current->view->stack->empty();
         if (early) current->palm=palmPosition(armModelFrame());
         if (current->useArmFrame)

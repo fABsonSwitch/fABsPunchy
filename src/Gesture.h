@@ -37,9 +37,9 @@ struct Inspection {
                (style == InspectStyle::Pickaxe && time >= .7083f && time < 12.f);
     }
     // Sword inspections also have procedural poses. Other inspections need
-    // their main-hand clip or the hands would stay idle until the timer ends.
+    // their own clip or the hands would stay idle until the timer ends.
     constexpr bool playable(bool clipAvailable) const {
-        return swordInspection(style) || (style!=InspectStyle::None && !offhand && clipAvailable);
+        return swordInspection(style) || (style!=InspectStyle::None && (!offhand || offhandClip()) && clipAvailable);
     }
     // With an item in the offhand its arm follows every dual-handed clip.
     // Horn and classic sword clips leave that hand at rest.
@@ -56,6 +56,12 @@ struct Inspection {
     constexpr std::string_view prop(float time) const {
         if (style != InspectStyle::Pickaxe || !usesSupport(time)) return {};
         return time < 7.4167f ? "minecraft:diamond_ore" : "minecraft:diamond";
+    }
+    // 3.2d has left-hand grips for these clips only. The flower and classic
+    // sword clips animate the item in the right hand alone.
+    constexpr bool offhandClip() const {
+        return offhand && (style == InspectStyle::General || style == InspectStyle::Rework ||
+                           style == InspectStyle::Pickaxe || style == InspectStyle::Horn);
     }
     constexpr std::string_view clipName() const {
         switch (style) {

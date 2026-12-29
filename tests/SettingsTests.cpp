@@ -113,6 +113,16 @@ int check() {
     auto upgraded = Json::parse(std::ifstream(file));
     assert(upgraded.at("inspectionBindingsVersion") == 3 && upgraded.at("inspectKey") == int('I'));
     assert(upgraded.at("inspectReworkKey") == 0);
+    for (auto id : {"editorKey", "inspectReworkKey"}) {
+        auto custom = original;
+        custom[id] = int('I');
+        std::ofstream(file) << custom;
+        assert(start(dir) && read()->inspectKey == 'G' && read()->inspectOldKey == 'J' && stop());
+        auto savedKeys = Json::parse(std::ifstream(file));
+        assert(savedKeys.at(id) == int('I') && savedKeys.at("inspectionBindingsVersion") == 3);
+        assert(start(dir) && read()->inspectKey == 'G' && stop());
+        assert(Json::parse(std::ifstream(file)).at(id) == int('I'));
+    }
     upgraded["inspectionBindingsVersion"] = 2;
     upgraded.erase("inspectReworkKey");
     upgraded["inspectKey"] = int('G');

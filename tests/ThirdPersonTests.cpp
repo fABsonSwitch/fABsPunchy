@@ -7,6 +7,30 @@
 using namespace punchy;
 using namespace punchy::third;
 int main() {
+    struct Stack {
+        int id{},aux{},block{},tag{};
+        bool isNull() const {return id==0;}
+        int getId() const {return id;}
+        int getAuxValue() const {return aux;}
+        bool sameItemAndAuxAndBlockData(Stack const& x) const {return block==x.block;}
+        bool hasSameUserData(Stack const& x) const {return tag==x.tag;}
+    } observedStack{91,1,2,3};
+    assert(equipped(observedStack,observedStack));
+    for(auto stale:{Stack{},Stack{92,1,2,3},Stack{91,2,2,3},Stack{91,1,9,3},Stack{91,1,2,4}})
+        assert(!equipped(observedStack,stale) && !equipped(stale,observedStack));
+    for(bool main:{false,true}) for(bool offUse:{false,true}) for(int remaining:{-1,0,40}) {
+        auto duration=handUse(main,offUse,remaining);
+        assert(duration==(main!=offUse && remaining>0?remaining:0));
+        assert(supportsItem("minecraft:iron_spear",duration>0)==!duration);
+    }
+    struct Screen {
+        bool isCapturingPanorama{},isDrawingUI{},isDrawingPersistentUIElement{};
+        bool isDrawingFirstPersonObjects{},isDrawingEditorSelectionHighlight{};
+    };
+    for(unsigned mask=0;mask<32;++mask) {
+        Screen s{bool(mask&1),bool(mask&2),bool(mask&4),bool(mask&8),bool(mask&16)};
+        assert(worldScreen(s)==(mask==0));
+    }
     for (auto id : {"lantern", "soul_lantern", "copper_lantern", "exposed_copper_lantern",
                     "weathered_copper_lantern", "oxidized_copper_lantern", "waxed_copper_lantern",
                     "waxed_exposed_copper_lantern", "waxed_weathered_copper_lantern", "waxed_oxidized_copper_lantern"}) {
@@ -102,6 +126,7 @@ int main() {
         auto rod=glm::translate(root*native,glm::vec3{1.6f,-.745743f,1.23509f}/16.f);
         assert(bool(socketFrame(root,rod,itemBone,h,block,arm,body,rest,n,"minecraft:fishing_rod"))==(!left&&!block));
         assert(!socketFrame(root,rod,itemBone,h,block,arm,body,rest,n,"minecraft:diamond"));
+        assert(!socketFrame(root,glm::scale(display,glm::vec3{0}),itemBone,h,block,arm,body,rest,n));
         auto bad=itemBone; bad[3].y+=.02f;
         assert(!socketFrame(root,display,bad,h,block,arm,body,rest,n));
         assert(!socketFrame(root,display,itemBone,h,block,arm,body,rest,107));

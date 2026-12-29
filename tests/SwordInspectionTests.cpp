@@ -34,9 +34,64 @@ static float error(mat4 a,mat4 b) {
     for (int i=0;i<4;++i) diff=std::max(diff,glm::length(a[i]-b[i]));
     return diff;
 }
+static void nativeInspections(clips::Bank const& bank) {
+    using enum InspectStyle;
+    struct Case { InspectStyle style; Mount mount; std::string_view id; };
+    Case const cases[]={{General,Mount::Sword,"minecraft:iron_sword"},
+        {Rework,Mount::Sword,"minecraft:diamond_sword"},{Classic,Mount::Sword,"minecraft:wooden_sword"},
+        {Pickaxe,Mount::Handle,"minecraft:iron_pickaxe"},{Horn,Mount::Flat,"minecraft:goat_horn"},
+        {GoldenDandelion,Mount::Flat,"minecraft:golden_dandelion"}};
+    auto native=glm::translate(mat4{1},{-.56f,-.525f,.717f});
+    native=glm::scale(glm::rotate(native,glm::radians(-135.f),{0,1,0}),vec3{.4f});
+    auto palm=palmPosition(armModelFrame());
+    unsigned frames=0;
+    for(auto const& [style,mount,id]:cases) {
+        Inspection spec{5,11,style};
+        assert(spec.playable(true) && spec.playable(false)==swordInspection(style));
+        auto left=spec;
+        left.offhand=true;
+        assert(left.playable(true)==(swordInspection(style) || style==Horn || style==Pickaxe));
+        assert(left.playable(false)==swordInspection(style));
+        for(bool model:{false,true}) assert(inspection::direct(model,true,false,mount,id));
+        assert(!inspection::direct(false,false,false,mount,id));
+        assert(!inspection::direct(false,true,true,mount,id));
+        auto clip=inspection::findClip(&bank,spec.clipName());
+        assert(clip && !inspection::findClip(nullptr,spec.clipName()));
+        auto nativeGrip=glm::inverse(native)*vec4(nativeContact(mount),1);
+        for(int i=0;i<=int(spec.seconds()*60);++i) {
+            auto seconds=i/60.f;
+            auto pose=inspection::enter(inspection::at(*clip,seconds*clip->speed,false),seconds,false);
+            // The first-person pass is submitted in world axes. Changing view
+            // orientation must rotate arm and item together exactly once.
+            auto view=turn({float(i%170-85),float(i%360-180),0});
+            auto camera=armToWorld(view);
+            auto arm=camera*pose.arm*armModelFrame();
+            auto actual=heldFrame(camera*pose.item,palm,mount)*nativeGrip;
+            assert(glm::length(actual-camera*pose.item*vec4(palm,1))<1.e-5f);
+            assert(glm::length(palmPosition(arm)-vec3(camera*pose.arm*vec4(palm,1)))<1.e-5f);
+            auto early=view*camera*pose.item;
+            assert(error(early,glm::scale(mat4{1},{-1,1,-1})*cameraOrigin()*pose.item)<1.e-5f);
+            if (style==Rework && i==138)
+                assert(glm::length(vec3(actual)-palmPosition(arm))<1.e-5f);
+            ++frames;
+        }
+    }
+    assert(!inspection::direct(false,true,false,Mount::Native,"minecraft:iron_sword"));
+    assert(!inspection::direct(false,true,false,Mount::Sword,"other:blade"));
+    clips::Bank empty;
+    assert(!inspection::findClip(&empty,"missing"));
+    auto& invalid=empty.clips["empty"];
+    invalid.length=1.f;
+    assert(!inspection::findClip(&empty,"empty"));
+    invalid.tracks[clips::RightArm].rotation.push_back({});
+    invalid.renderable=false;
+    assert(!inspection::findClip(&empty,"empty"));
+    std::cout<<"PASS "<<frames<<" inspection frames, camera-relative palm and item transforms, missing clips\n";
+}
 int main(int argc, char** argv) {
     if (argc!=2) return 2;
     auto bank=clips::Bank::read(argv[1]);
+    nativeInspections(bank);
     int total=0;
     for(bool classic : {true,false}) for(bool left : {false,true}) {
         if (classic && left) continue; // Only one classic track in the archive.

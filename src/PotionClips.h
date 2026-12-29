@@ -26,7 +26,7 @@ constexpr Name equip(Name id,bool left) {
         return left ? "throwing_pose_experience_bottle_left" : "throwing_pose_experience_bottle_right";
     return {};
 }
-inline float speed(float rate) { return std::clamp(rate,.01f/5.5f,7.f/5.5f); }
+inline float speed(float rate) { return std::clamp(rate,.5f/5.5f,7.f/5.5f); }
 template<class Stack>
 bool readySource(Stack const& drawn,Stack const& held,Stack const& other,bool left) {
     return !drawn.isNull() && !held.isNull() && (left || other.isNull()) &&

@@ -61,16 +61,14 @@ bool drawWorldBow(ItemStack const& item,AttachableSlotIndex slot,RenderParams& p
     auto& screen=ctx.mScreenContext;
     auto client=unsigned(screen.subClientId);
     auto* viewer=ctx.mClientInstance.getLocalPlayer();
-    if(client>=slots.size() || screen.isCapturingPanorama || screen.isDrawingUI ||
-       screen.isDrawingPersistentUIElement || screen.isDrawingFirstPersonObjects ||
-       screen.isDrawingEditorSelectionHighlight || !viewer || viewer->mRemoved || !viewer->mLevel ||
+    if(client>=slots.size() || !third::worldScreen(screen) || !viewer || viewer->mRemoved || !viewer->mLevel ||
        viewer->mLevel!=actor.mLevel || viewer->getDimensionId()!=actor.getDimensionId() ||
        (actor.isLocalPlayer() && &actor!=viewer) ||
        (&actor==viewer && ctx.mClientInstance.getOptions().getPlayerViewPerspective()==0))return false;
     bool left=slot==AttachableSlotIndex::OffhandItem;
     auto const& held=left?actor.getOffhandSlot():actor.getCarriedItem();
     auto const& other=left?actor.getCarriedItem():actor.getOffhandSlot();
-    if(held.isNull() || !item.sameItemAndAuxAndBlockData(held) || !item.hasSameUserData(held))return false;
+    if(!third::equipped(held,item))return false;
     bool enchanted=held.isEnchanted() || item.isEnchanted();
     if (enchanted && third::bow::GlintScope::claimed(&actor,context,left,crossbow))return true;
     if (data && data->glint)return false;
@@ -87,16 +85,26 @@ bool drawWorldBow(ItemStack const& item,AttachableSlotIndex slot,RenderParams& p
     if(actor.isPlayer()) {
         auto& player=static_cast<Player&>(actor);
         if(player.isSimulated())return false;
+        if(frame<0 && &actor==viewer && !left && player.getItemUseDuration()>0) {
+            auto const& use=*player.mItemInUse;
+            if(use.mSlot->mContainerId==ContainerID::Inventory && !use.mItem->isNull() &&
+               attachable::ranged(use.mItem->getTypeName()) && !liveRangedUse(*viewer,held,use))
+                frame=crossbow?4:0;
+        }
         if(frame<0 && player.getItemUseDuration()>0) {
             auto const& use=*player.mItemInUse;
-            if((use.mSlot->mContainerId==ContainerID::Offhand)!=left || use.mItem->isNull() ||
-               !use.mItem->sameItemAndAuxAndBlockData(held) || !use.mItem->hasSameUserData(held))return false;
-            auto elapsed=use.getUsedDuration(actor.getEntityContext());
-            if(elapsed<0)return false;
-            frame=crossbow?attachable::rangedFrame(true,elapsed,
-                EnchantUtils::getEnchantLevel(Enchant::Type::QuickCharge,held),{},true):
-                third::bow::pull(elapsed,ctx.mFrameAlpha);
-            if(frame<0)return false;
+            if((use.mSlot->mContainerId==ContainerID::Offhand)!=left) {
+                // A shield or consumable in the opposite hand is not a draw.
+                frame=crossbow?4:0;
+            } else {
+                if(!third::equipped(held,*use.mItem))return false;
+                auto elapsed=use.getUsedDuration(actor.getEntityContext());
+                if(elapsed<0)return false;
+                frame=crossbow?attachable::rangedFrame(true,elapsed,
+                    EnchantUtils::getEnchantLevel(Enchant::Type::QuickCharge,held),{},true):
+                    third::bow::pull(elapsed,ctx.mFrameAlpha);
+                if(frame<0)return false;
+            }
         }
     } else {
         if(!actor.hasCategory(ActorCategory::Mob))return false;

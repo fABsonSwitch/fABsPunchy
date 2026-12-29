@@ -58,7 +58,7 @@ private:
     } track{};
     Selection owner{};
     bool left{}, loaded{}, predicted{}, completed{}, loyalty{}, riptide{}, maxed{};
-    int last{-1}, seen{-1}, acceptFrom{}, lastDraw{};
+    int last{-1}, seen{-1}, acceptFrom{}, lastDraw{}, rangedElapsed{-1};
     double fading{-1};
     Pose release{};
 
@@ -167,10 +167,15 @@ public:
                    tick-q.triggerTick<=25;
         if (click) seen=q.triggerTick;
         bool usingNow=q.usingItem && q.held;
+        // A release followed by another press can occur between renders.
+        // The use counter then rewinds without an intervening idle pose.
+        bool drawing=usingNow && !q.charged && (id=="minecraft:bow" || id=="minecraft:crossbow");
+        bool restarted=drawing && q.elapsedTicks>=0 && q.elapsedTicks<rangedElapsed;
+        rangedElapsed=drawing?q.elapsedTicks:-1;
         auto held=[&](A a) {return track.action==a && fading<0;};
         if (id=="minecraft:bow") {
             if (usingNow) {
-                if (!held(A::Bow))
+                if (restarted || !held(A::Bow))
                     begin(*bank,left?"use_bow_left":"use_bow_right",A::Bow,tick,1,true,true,.25f);
             } else if (held(A::Bow)) {
                 // Stock tuning has no use_bow_shot entry.
@@ -181,7 +186,7 @@ public:
             if (q.charged && click) predicted=true;
             if (!q.charged) predicted=false;
             loaded=q.charged;
-            if (!usingNow) completed=false;
+            if (!usingNow || restarted) completed=false;
             if (shot) {
                 begin(*bank,"use_crossbow_shot",A::Shot,tick,1,false,false,.05f);
             } else if (q.charged || (usingNow && q.chargeTicks>0 && q.elapsedTicks>=q.chargeTicks)) {
@@ -194,7 +199,7 @@ public:
                     track.sustain=false;
                 }
             } else if (usingNow && !completed) {
-                if (!held(A::Load)) {
+                if (restarted || !held(A::Load) || !track.sustain) {
                     float fit=q.chargeTicks>0 ? std::clamp(25.f/q.chargeTicks,1.f,5.f) : 1.f;
                     begin(*bank,left?"use_crossbow_left":"use_crossbow_right",A::Load,tick,fit,true,true,.25f);
                 }

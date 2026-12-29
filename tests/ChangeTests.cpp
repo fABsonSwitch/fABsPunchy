@@ -147,7 +147,8 @@ void switchTests(clips::Bank const& bank) {
         for(int t=1;t<9;++t) {
             input.elapsed=t;
             auto p=special(t);
-            assert(p.active && occupation(p)==B::Use);
+            bool ranged=p.action==A::Bow || p.action==A::Load;
+            assert(p.active && occupation(p)==(ranged?B::Ranged:B::Use));
             assert(!frame(t,{12},{12},1,occupation(p)).mainActive);
         }
         input.key={7,0,2,13};

@@ -89,7 +89,8 @@ private:
         auto local = [&](clips::Hand const& h) { return gi * glm::inverse(h.arm) * h.item * grip; };
         return {main,main * grip * Traversal::blend(local(a),local(b),u) * gi};
     }
-    Pose sample(clips::Bank const& bank,clips::Clip const& clip, double tick) const {
+    Pose sample(clips::Bank const& bank,clips::Clip const& clip,double tick,
+                potions::Ready::Pose const* idle=nullptr) const {
         float elapsed = float((tick-action.start)*.05);
         float weight = 1.f-smooth((elapsed-clip.length/action.speed)/.25f);
         if (!(weight > 0)) return {};
@@ -99,13 +100,14 @@ private:
             auto target = clip.v2 ?
                 clips::rebase(bank.sample(clip,time,left),bank.rig.sides[left],left) :
                 Traversal::at(clip,time,left);
-            return mix({},mix(from,target,left,u),left,weight);
+            auto rest=idle ? (left ? idle->support : idle->hand) : clips::Hand{};
+            return mix(rest,mix(from,target,left,u),left,weight);
         };
         bool fire = action.name.starts_with("set_fire_");
         bool shears = action.name.starts_with("shears_");
         Pose pose{side(action.from.main,action.left),
                 action.dual ? side(action.from.other,!action.left) : clips::Hand{},
-                action.name,time,weight,true,action.dual,
+                action.name,time,idle?1.f:weight,true,action.dual,
                 fire ? Name{"minecraft:flint"} : Name{},shears && time >= .2917f};
         if (action.name.starts_with("throw_potions_"))
             pose.scale=potions::gripScale(clip,time,action.left);
@@ -119,7 +121,10 @@ public:
     // no speed cue run at the global rate. The interact cue takes precedence
     // over the manager's ordinary clip multiplier.
     Pose update(clips::Bank const* bank, Selection key, Name id, int tick, float partial,
-                float rate, Input input, bool potionMesh=false) {
+                float rate, Input input, bool potionMesh=false,potions::Ready::Pose const* idle=nullptr) {
+        if (!potionMesh || input.left || input.kind==UseKind::Drop ||
+            (idle && (!idle->active || idle->left || idle->transfer)))
+            idle=nullptr;
         if (!key.actor || tick < 0 || !(partial >= 0 && partial <= 1) ||
             !(rate > 0) || !std::isfinite(rate) || !bank) {
             cancel();
@@ -148,7 +153,11 @@ public:
             }
             auto next = find(*bank,name);
             if (next && tick-seen <= (input.fallback ? 18 : 25)) {
-                auto previous = clip ? sample(*bank,*clip,seen) : Pose{};
+                auto previous = clip ? sample(*bank,*clip,seen,idle) : Pose{};
+                if (!previous.active && idle && name=="throw_potions_right") {
+                    previous.hand=idle->hand;
+                    previous.support=idle->support;
+                }
                 float speed = name == "interact" ? next->speed :
                     name.starts_with("throw_potions_") ? next->speed*potions::speed(rate) :
                     (name == "throw_item" || name.starts_with("set_fire_") || name == "mining_use_foward_2")
@@ -164,7 +173,8 @@ public:
             }
         }
         if (!clip) return {};
-        auto result = sample(*bank,*clip,double(tick)+partial);
+        auto result = sample(*bank,*clip,double(tick)+partial,
+                             action.name=="throw_potions_right"?idle:nullptr);
         if (!result.active && !sample(*bank,*clip,tick).active) cancel();
         return result;
     }

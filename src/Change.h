@@ -41,13 +41,17 @@ public:
     bool playing() const {
         return !active.empty() || equip[0].phase!=Equip::Idle || equip[1].phase!=Equip::Idle;
     }
-    enum class Hold { Free,Use,ConsumeMain,ConsumeOff,Throw,GuardMain,GuardOff };
+    enum class Hold { Free,Use,ConsumeMain,ConsumeOff,Throw,GuardMain,GuardOff,Ranged };
     static Hold occupation(SpecialPlayback::Pose const& action,bool nativeUse,bool consume,
                            bool acceptedUse,bool useLeft) {
         using A=SpecialPlayback::Action;
         if(consume || acceptedUse)return useLeft?Hold::ConsumeOff:Hold::ConsumeMain;
         if(action.active && action.action==A::Guard)return action.left?Hold::GuardOff:Hold::GuardMain;
         if(action.active && action.action==A::Throw)return Hold::Throw;
+        // Only a draw or recoil on the confirmed main stack takes over a
+        // pending equip. A displaced timer alone still defers the change.
+        if(action.active && !action.left && (action.action==A::Bow || action.action==A::Load ||
+                                             action.action==A::Shot))return Hold::Ranged;
         return nativeUse || action.active?Hold::Use:Hold::Free;
     }
     struct Hands {
@@ -308,6 +312,7 @@ public:
             if(occupied) {
                 blend[i]={};
                 bool result=guard || hold==(i?Hold::ConsumeOff:Hold::ConsumeMain) ||
+                    (!i && hold==Hold::Ranged) ||
                     (!i && (throwing || recent) && desired==-1);
                 if(e.slot<0 || result)e.observe(slot,shown,desired);
                 else e.phase=Equip::Idle;

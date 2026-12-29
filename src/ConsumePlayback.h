@@ -72,12 +72,43 @@ private:
     Name potionName{};
     clips::Hand endSupport{};
     glm::vec3 endScale{1};
+    float endTime{}, endLimit{};
     Pose sample(Tracks const& c,double now,float rate) const {
         auto group=names(kind);
         Pose p{};
         p.active=p.forceOriginal=p.suppressUse=true;
         p.left=left;
         p.weight=1;
+        rate=potions::speed(rate);
+        if (c.potion) {
+            // The item pack binds a single looping use_drink or drink_honey
+            // clip. It has its own blend and never enters the flat drink_end.
+            auto const& clip=*c.potion;
+            float speed=rate*clip.speed;
+            float elapsed=float((now-started)*.05);
+            p.name=potionName;
+            if (ending>=0) {
+                float dt=float((now-ending)*.05);
+                p.phase=Phase::End;
+                p.time=std::min(endLimit,endTime+dt*speed);
+                p.weight=1-smooth((dt-(endLimit-endTime)/speed)/.25f);
+                p.forceOriginal=pending;
+            } else {
+                p.phase=Phase::Loop;
+                p.time=std::max(0.f,elapsed*speed);
+                if (p.time>clip.length)
+                    p.time=clip.loop ? std::fmod(p.time,clip.length) : clip.length;
+            }
+            // A partial sip fades the exact pose interrupted by release,
+            // even during the first quarter-second of the raise.
+            bool frozen=ending>=0 && endTime==endLimit;
+            auto u=frozen ? p.weight : smooth(elapsed/.25f)*p.weight;
+            p.hand=blend({},frozen?endFrom:Traversal::at(clip,p.time,left),left,u);
+            p.support=blend({},frozen?endSupport:Traversal::at(clip,p.time,!left),!left,u);
+            p.scale=glm::mix(glm::vec3{1},frozen?endScale:potions::gripScale(clip,p.time,left),u);
+            p.dual=p.weight>0;
+            return p;
+        }
         if (ending >= 0) {
             float dt=float((now-ending)*.05);
             float speed=rate*c.end->speed;
@@ -87,29 +118,9 @@ private:
             p.weight=1-smooth((dt-c.end->length/speed)/.25f);
             p.hand=blend(endFrom,Traversal::at(*c.end,p.time,left),left,smooth(dt/.1f));
             p.hand=blend({},p.hand,left,p.weight);
-            if (c.potion) {
-                auto u = smooth(dt/.1f);
-                p.dual = u<1;
-                p.support = blend(endSupport,{},!left,u);
-                p.scale = glm::mix(endScale,glm::vec3{1},u);
-            }
             return p;
         }
         float dt=float((now-started)*.05);
-        if (c.potion) {
-            // The full drink runs against the item's use clock, including
-            // when the first visible frame arrives partway through a sip.
-            p.phase=Phase::Loop;
-            p.name=potionName;
-            p.time=std::max(0.f,dt*c.potion->speed*potions::speed(rate));
-            if (p.time>c.potion->length)
-                p.time=c.potion->loop ? std::fmod(p.time,c.potion->length) : c.potion->length;
-            p.hand=Traversal::at(*c.potion,p.time,left);
-            p.support=Traversal::at(*c.potion,p.time,!left);
-            p.scale=potions::gripScale(*c.potion,p.time,left);
-            p.dual=true;
-            return p;
-        }
         float speed=rate*c.start->speed;
         float loop=dt-c.start->length/speed;
         if (loop < 0) {
@@ -172,7 +183,7 @@ public:
             if (!potionName.empty()) started=tick-input.potionTicks;
         }
         c.potion=potions::find(*bank,potionName);
-        if (!c.start || !c.loop || !c.end) {
+        if (!c.potion && (!potionName.empty() || !c.start || !c.loop || !c.end)) {
             cancel();
             return {};
         }
@@ -187,6 +198,13 @@ public:
             endFrom=before.hand;
             endSupport=before.support;
             endScale=before.scale;
+            if (c.potion) {
+                // Release drops the loop immediately. Completion finishes
+                // its current cycle unless the clip has just wrapped.
+                endTime=before.time;
+                float edge=std::min(.25f,c.potion->length*.25f);
+                endLimit=pending && endTime>=edge ? c.potion->length : endTime;
+            }
             ending=tick;
         }
         if (!active && changed) {
@@ -196,7 +214,7 @@ public:
             return p;
         }
         auto p=sample(c,double(tick)+partial,rate);
-        if (ending>=0 && p.time>=c.end->length-.0001f) {
+        if (ending>=0 && p.time>=(c.potion?endLimit:c.end->length)-.0001f) {
             p.sync=pending;
             pending=false;
             p.forceOriginal=false;
