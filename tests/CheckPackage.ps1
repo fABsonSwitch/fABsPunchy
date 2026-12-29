@@ -28,6 +28,10 @@ if ($LocalClips) {
 }
 if ($LocalModels) {
     $files += "config/held.bin"
+    $pair = @("config/held_third_right.bin", "config/held_third_left.bin")
+    $hands = @($pair | Where-Object { Test-Path -LiteralPath "$LocalModels/$_" -PathType Leaf })
+    if ($hands.Count -eq 1) { throw 'Expected both third-person held item files' }
+    $files += $hands
     $files += @(Get-ChildItem -LiteralPath "$LocalModels/$pack/textures/punchy/items" -File -Filter '*.png' |
         ForEach-Object { "$pack/textures/punchy/items/$($_.Name)" })
 }
@@ -49,7 +53,7 @@ try {
         if ($LocalClips -and $file.StartsWith("config/first/")) {
             $source = Join-Path $LocalClips $file.Substring("config/first/".Length)
         }
-        if ($LocalModels -and ($file -eq 'config/held.bin' -or $file.StartsWith("$pack/textures/punchy/items/"))) {
+        if ($LocalModels -and ($file -eq 'config/held.bin' -or $file -in $pair -or $file.StartsWith("$pack/textures/punchy/items/"))) {
             $source = Join-Path $LocalModels $file
         }
         $stream = $archiveFile.GetEntry("$mod/$file").Open()

@@ -90,15 +90,41 @@ def transform(model, profile):
     return vertex
 
 
+def third_transform(model, hand):
+    """Java ItemTransform.apply in model pixels, before the arm socket transform."""
+    if hand not in ("right", "left"):
+        raise ValueError("Invalid third-person hand")
+    displays = model.get("display", {})
+    view = displays.get("thirdperson_"+hand+"hand", displays.get("thirdperson_righthand", {}))
+    def vector(key, default, bound):
+        values = view.get(key, default)
+        if len(values) != 3 or not all(math.isfinite(n) for n in values):
+            raise ValueError("Invalid display "+key)
+        return [min(bound, max(-bound, n)) for n in values]
+    scale = vector("scale", (1,1,1), 4)
+    angles = vector("rotation", ZERO, math.inf)
+    translation = vector("translation", ZERO, 80)
+    # Java uses left-specific data (or right if absent), then reverses
+    # X translation and Y/Z rotation. The mesh and UVs are not reflected.
+    if hand == "left":
+        translation[0] *= -1
+        angles[1] *= -1
+        angles[2] *= -1
+    def vertex(point):
+        centered = [(a-8)*s for a,s in zip(point,scale,strict=True)]
+        return move(rotate(centered, angles), translation)
+    return vertex
+
+
 def asset(name, category, suffix):
     domain, _, value = name.partition(":") if ":" in name else ("minecraft",":",name)
     return f"assets/{domain}/{category}/{value}.{suffix}"
 
 
-def mesh(model, profile):
+def mesh(model, profile, *, third_hand=None):
     textures = model.get("textures", {})
     out = collections.defaultdict(bytearray)
-    place = transform(model,profile)
+    place = transform(model,profile) if third_hand is None else third_transform(model,third_hand)
     for element in model.get("elements", []):
         points = list(map(place,corners(element)))
         for side, face in element.get("faces",{}).items():
@@ -160,16 +186,51 @@ def rod_parts_display(model, patch, ref):
     return dict(model, display={"thirdperson_righthand":{"translation":move(shift,(8,8,8))}})
 
 
-def build(base,patch,root):
+# Just 3D Stuffs 26.3 item.fsh marks fully lit fragments by alpha byte.
+# Alpha 254 is a separate, lightmapped treatment and must stay world-lit.
+_EMISSIVE = frozenset({130,175,252,154,253,220,206,207,100,180,50,70,30,10,249,1})
+
+
+def lighting_layers(raw):
+    """Split mixed glow and world-lit texels without changing visible RGBA."""
+    from j3ds_animation import _size, _chunk, _rgba_rows, _MAGIC
+    import zlib
+    if raw[24:29] != bytes((8,6,0,0,0)):
+        return [(raw,0)]
+    rows = list(_rgba_rows(raw,*_size(raw)))
+    alpha = {a for row in rows for a in row[3::4] if a}
+    groups = ((alpha - _EMISSIVE,0),(alpha & _EMISSIVE,2))
+    out = []
+    for values,flags in groups:
+        if not values:
+            continue
+        layer = raw
+        if values != alpha:
+            keep = bytes(v if v in values else 0 for v in range(256))
+            image = bytearray()
+            for row in rows:
+                data = bytearray(row)
+                data[3::4] = row[3::4].translate(keep)
+                image.append(0)
+                image.extend(data)
+            layer = _MAGIC + _chunk(b"IHDR",raw[16:29]) + _chunk(b"IDAT",zlib.compress(image)) + _chunk(b"IEND",b"")
+        out.append((layer,flags | int(min(values) < 249)))
+    return out or [(raw,0)]
+
+
+def build(base,patch,root,*,third_hand=None):
     from j3ds_rules import inspect_items
-    from j3ds_animation import bake_texture, _rgba_rows, _size
+    from j3ds_animation import bake_texture
     schedules = {}
-    materials = {}
-    rules = inspect_items(base)
-    transforms = profiles(patch)
+    texture_keys = set()
+    if third_hand not in (None,"right","left"):
+        raise ValueError("Invalid third-person hand")
+    context = "thirdperson_"+(third_hand or "right")+"hand"
+    rules = inspect_items(base,context)
+    transforms = profiles(patch) if third_hand is None else {}
     textures = root/"resource_packs/Punchy/textures/punchy/items"
     textures.mkdir(parents=True,exist_ok=True)
-    cache = root/"config/held.bin"
+    cache = root/"config"/("held.bin" if third_hand is None else f"held_third_{third_hand}.bin")
     cache.parent.mkdir(parents=True,exist_ok=True)
     entries, used, missing = [], {}, {}
     count = 0
@@ -187,40 +248,41 @@ def build(base,patch,root):
             continue
         model = json.loads(base.read(path))
         profile = transforms.get(java_id,{})
-        if java_id == "minecraft:fishing_rod":
+        if third_hand is None and java_id == "minecraft:fishing_rod":
             model = rod_parts_display(model,patch,ref)
-        chunks = mesh(model,profile)
+        chunks = mesh(model,profile,third_hand=third_hand)
         if not chunks:
             missing[item] = "no cuboids: "+ref
             continue
         buf = bytearray(string(item))
-        buf.extend(struct.pack("<H",len(chunks)))
+        batches = []
         for name, data in sorted(chunks.items()):
             if name not in used:
                 raw, schedules[name] = bake_texture(base, name)
-                # Java 26.3+ uses specific alpha bytes as lighting markers.
-                # Preserve the original map and classify fully emissive sheets.
-                alpha = set()
-                if raw[24:29] == bytes((8,6,0,0,0)):
-                    alpha = {a for row in _rgba_rows(raw,*_size(raw)) for a in row[3::4] if a}
-                flags = int(any(a < 249 for a in alpha))
-                if alpha and alpha <= {249,252,253}:
-                    flags |= 2
-                if name == "assets/minecraft/textures/item/items/potion_overlay.png":
-                    flags |= 4
-                materials[name] = flags
-                key = hashlib.sha256(raw).hexdigest()[:24]
-                (textures/(key+".png")).write_bytes(raw)
-                used[name] = key
+                used[name] = []
+                for layer,flags in lighting_layers(raw):
+                    if name == "assets/minecraft/textures/item/items/potion_overlay.png":
+                        flags |= 4
+                    key = hashlib.sha256(layer).hexdigest()[:24]
+                    if key not in texture_keys:
+                        (textures/(key+".png")).write_bytes(layer)
+                        texture_keys.add(key)
+                    used[name].append((key,flags))
+            for key,flags in used[name]:
+                batches.append((key,flags,schedules[name],data))
+        if len(batches) > 16:
+            raise ValueError(f"Too many material layers: {item}")
+        buf.extend(struct.pack("<H",len(batches)))
+        for key,flags,schedule,data in batches:
             count += len(data)//80
-            buf.extend(string(used[name]))
-            buf.extend(schedules[name])
-            buf.append(materials[name])
+            buf.extend(string(key))
+            buf.extend(schedule)
+            buf.append(flags)
             buf.extend(struct.pack("<I",len(data)//80))
             buf.extend(data)
         entries.append(buf)
     cache.write_bytes(b"PHM3"+struct.pack("<I",len(entries))+b"".join(entries))
-    return dict(defaults=len(rules.models),models=len(entries),quads=count,textures=len(set(used.values())),
+    return dict(defaults=len(rules.models),models=len(entries),quads=count,textures=len(texture_keys),
                 missing=missing,unhandled=rules.unhandled,profiles=len(transforms))
 
 
@@ -229,6 +291,10 @@ if __name__=="__main__":
     parser.add_argument("models",type=Path)
     parser.add_argument("patch",type=Path)
     parser.add_argument("out",type=Path)
+    parser.add_argument("--third",action="store_true",help="Also bake right and left third-person held models")
     args=parser.parse_args()
     with ZipFile(args.models) as base, ZipFile(args.patch) as patch:
-        print(json.dumps(build(base,patch,args.out),indent=2))
+        report=build(base,patch,args.out)
+        if args.third:
+            report["third"]={hand:build(base,None,args.out,third_hand=hand) for hand in ("right","left")}
+        print(json.dumps(report,indent=2))

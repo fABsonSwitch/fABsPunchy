@@ -48,6 +48,27 @@ class HeldGeometry(unittest.TestCase):
             model["elements"][0]["from"][0] += 1
             self.assertIs(rod_parts_display(model,z,ref),model)
 
+    def test_third_hand_display(self):
+        from held_models import third_transform
+        r = {"rotation":[0,90,0], "translation":[3,4,5], "scale":[2,1,1]}
+        model = {"display":{"thirdperson_righthand":r, "gui":{"translation":[80,80,80]}}}
+        for hand, expected in [("right",[3,4,3]), ("left",[-3,4,7])]:
+            got = third_transform(model,hand)([9,8,8])
+            for a,b in zip(got,expected):
+                self.assertAlmostEqual(a,b)
+        model["display"]["thirdperson_lefthand"] = {"translation":[-1,3,5]}
+        self.assertEqual(third_transform(model,"left")([9,8,8]),[2,3,5])
+        self.assertEqual(third_transform({},"right")([8,8,8]),[0,0,0])
+        with self.assertRaises(ValueError):
+            third_transform(model,"gui")
+
+    def test_third_display_clamps_and_order(self):
+        from held_models import third_transform
+        model = {"display":{"thirdperson_righthand":{
+            "rotation":[90,90,0], "translation":[81,-81,0], "scale":[5,1,1]}}}
+        for got,want in zip(third_transform(model,"right")([9,8,8]),[80,-76,0]):
+            self.assertAlmostEqual(got,want)
+
     def test_alias_cycle(self):
         item={"textures":{"0":"#1","1":"#0"},"elements":[{"from":[0]*3,"to":[1]*3,
               "faces":{"north":{"texture":"#0","uv":[0,0,16,16]}}}]}

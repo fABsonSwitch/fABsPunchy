@@ -39,5 +39,7 @@ int main(int argc, char** argv) {
               << " blended batches\n";
     assert(defaults==671 && bank.size()==796 && animated==39 && tinted==8);
     assert(bank.at("minecraft:diamond").front().flags & Batch::Emissive);
+    assert(bank.at("minecraft:mace#mace_wind_burst_3d").back().flags & Batch::Emissive);
+    assert(!(bank.at("minecraft:diamond_sword").front().flags & Batch::Emissive));
     assert(bank.at("minecraft:iron_sword").front().flags == 0);
 }

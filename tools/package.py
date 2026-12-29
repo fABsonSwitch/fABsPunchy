@@ -55,6 +55,13 @@ def package(root, local_clips=None, local_models=None):
         if data[:4] not in (b"PHM1", b"PHM2", b"PHM3") or not unpack_from("<I",data,4)[0]:
             raise ValueError("Invalid held item cache")
         files["config/held.bin"] = data
+        hands = ["config/held_third_right.bin", "config/held_third_left.bin"]
+        if any((folder / name).exists() for name in hands):
+            for name in hands:
+                bank = (folder / name).read_bytes()
+                if len(bank) < 8 or bank[:4] != b"PHM3" or not 0 < unpack_from("<I",bank,4)[0] <= 8192:
+                    raise ValueError("Invalid third-person held item cache")
+                files[name] = bank
         for path in sorted((folder/"resource_packs/Punchy/textures/punchy/items").glob("*.png")):
             raw = path.read_bytes()
             if path.stem != sha256(raw).hexdigest()[:24] or not raw.startswith(b"\x89PNG"):

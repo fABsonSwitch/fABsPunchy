@@ -18,6 +18,10 @@
 #include "Mining.h"
 #include "ItemBridge.h"
 #include "HeldModels.h"
+#include "ThirdPerson.h"
+#include "mc/client/world/actor/animation/ClientAnimationComponent.h"
+#include "mc/world/actor/animation/BoneOrientation.h"
+#include "mc/world/actor/SkeletalHierarchyIndex.h"
 #include "ItemVariants.h"
 #include "ItemAppearance.h"
 #include "mc/world/item/enchanting/EnchantUtils.h"
@@ -295,6 +299,7 @@ bool supportedInWater(LocalPlayer& player) {
 LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandRenderer,
     &ItemInHandRenderer::renderFirstPerson, void, ::BaseActorRenderContext& ctx,
     ::Matrix const& projection, ::ItemContextFlags flags) {
+    third::Scope firstScope(third::first);
     auto draw = [&] { origin(ctx, projection, flags); };
     auto& screen = ctx.mScreenContext;
     if (!enabled || current || screen.isCapturingPanorama ||
@@ -771,6 +776,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
 LL_TYPE_INSTANCE_HOOK(ArmModel, ll::memory::HookPriority::Normal, DataDrivenModel,
     &DataDrivenModel::render, void, std::shared_ptr<::DataDrivenRenderer> renderer,
     ::ActorRenderData& data, ::Vec3 const& position, ::Vec3 const& camera) {
+    third::Scope uiScope(third::ui,data.mIsInUI);
     auto draw = [&] { origin(std::move(renderer), data, position, camera); };
     if (!current || data.mIsInUI || current->applied) return draw();
     bool isItem = bool(data.mItemStack);
@@ -830,9 +836,13 @@ LL_TYPE_INSTANCE_HOOK(ArmModel, ll::memory::HookPriority::Normal, DataDrivenMode
     drawWithMatrix(current->stack, motion, current->applied, draw);
 }
 
+#include "ThirdPerson.inl"
+
 LL_TYPE_INSTANCE_HOOK(HeldItem, ll::memory::HookPriority::Normal, ItemInHandRenderer,
     &ItemInHandRenderer::renderItem, void, ::BaseActorRenderContext& ctx, ::Actor& actor,
     ::ItemStack const& item, bool json, ::ItemContextFlags flags, bool asIs, bool main) {
+    third::Scope itemScope(third::item);
+    if (!current && !asIs && drawThird(ctx,actor,item,flags,main,itemScope.outer)) return;
     auto draw = [&] { origin(ctx, actor, item, json, flags, asIs, main); };
     if (!current || current->applied || &actor != current->player ||
         (unsigned(flags) & unsigned(ItemContextFlags::UIPass)) ||
@@ -952,6 +962,7 @@ public:
         } catch (std::exception const& e) {
             mod.getLogger().warn("Keeping native item models. {}",e.what());
         }
+        loadThird(mod);
         if (epicOwner() == Owner::Legacy) {
             ll::mod::NativeMod::current()->getLogger().info(
                 "First-person motion paused. This Epic Fight version does not report combat mode.");
@@ -973,6 +984,7 @@ public:
         enabled = false;
         library.store(nullptr);
         meshes.store(nullptr);
+        thirdMeshes.store(nullptr);
         listening = false;
         taps = 0;
         if (keyboard && ll::event::EventBus::getInstance().removeListener(keyboard)) keyboard.reset();

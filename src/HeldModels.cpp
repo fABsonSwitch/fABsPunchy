@@ -29,7 +29,7 @@
 #include <glm/glm.hpp>
 
 namespace punchy::models {
-bool draw(BaseActorRenderContext& ctx, Model const& model, int tick, uint32_t tint) {
+bool draw(BaseActorRenderContext& ctx, Model const& model, int tick, uint32_t tint, Actor* holder) {
     auto& screen=ctx.mScreenContext;
     auto group=ctx.mClientInstance.getTextureGroup();
     auto service=screen.tessellator.mBufferResourceService.lock();
@@ -83,7 +83,7 @@ bool draw(BaseActorRenderContext& ctx, Model const& model, int tick, uint32_t ti
             // controller. These meshes bypass controllers and their Java alpha
             // markers aren't Bedrock's emissive mask. Keep the culled material
             // and light this batch through the held actor's shader instead.
-            if (auto* actor=ctx.mClientInstance.getLocalPlayer()) {
+            if (auto* actor=holder ? holder : ctx.mClientInstance.getLocalPlayer()) {
                 auto& renderer=ctx.mItemInHandRenderer;
                 bool const ignored=ctx.mIgnoresLighting;
                 auto restore=gsl::finally([&] {

@@ -10,6 +10,7 @@
 #include <vector>
 
 class BaseActorRenderContext;
+class Actor;
 
 namespace punchy::models {
 struct Vertex {
@@ -74,5 +75,5 @@ inline Library read(std::filesystem::path const& source) {
     if (f.peek()!=std::char_traits<char>::eof()) throw std::runtime_error("Unexpected mesh data");
     return out;
 }
-bool draw(BaseActorRenderContext& ctx, Model const& model, int tick, uint32_t tint=0x385dc6);
+bool draw(BaseActorRenderContext& ctx, Model const& model, int tick, uint32_t tint=0x385dc6, Actor* holder=nullptr);
 } // namespace punchy::models

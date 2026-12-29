@@ -55,6 +55,19 @@ class ItemsTest(unittest.TestCase):
         self.assertEqual(report.models, {"minecraft:good": "minecraft:item/valid"})
         self.assertEqual(len(report.unhandled), 3)
 
+    def test_alternate_hand_and_unmapped_display(self):
+        graph = {"type": "select", "property": "display_context", "cases": [
+            {"when": ["thirdperson_lefthand", "firstperson_lefthand"], "model": model("left")},
+            {"when": "gui", "model": model("icon")},
+        ]}
+        report = inventory({"widget": graph}, "thirdperson_lefthand")
+        self.assertEqual(report.variants["minecraft:widget"], ("minecraft:item/left",))
+        right = inventory({"widget": graph})
+        self.assertEqual(right.models, {})
+        self.assertIn("minecraft:widget", right.unhandled[0])
+        self.assertEqual(rules.bedrock_id("custom:powered_rail"), "custom:powered_rail")
+        self.assertEqual(rules.bedrock_id("custom:knowledge_book"), "custom:knowledge_book")
+
     def test_bedrock_names(self):
         expected = {"nether_brick": "netherbrick", "powered_rail": "golden_rail",
                     "lily_pad": "waterlily", "oak_door": "wooden_door", "map": "empty_map",
@@ -78,7 +91,12 @@ class PackTest(unittest.TestCase):
     def test_inventory(self):
         r = self.report
         self.assertEqual(len(r.models), 671)
-        self.assertEqual(len(r.skipped), 7)
+        skipped = {"cave_vines", "copper_horn", "fishing_rod_cast", "frostbite_spawn_egg",
+                   "furnace_minecart", "knowledge_book", "music_disc_flurry"}
+        self.assertEqual(set(r.skipped), {"minecraft:" + name for name in skipped})
+        self.assertNotIn("minecraft:oak_shelf", r.models)
+        self.assertIn("minecraft:glow_berries", r.models)
+        self.assertIn("minecraft:goat_horn", r.models)
         self.assertEqual(len(r.unhandled), 1)
         self.assertIn("shelf - in progress", r.unhandled[0])
         self.assertFalse(r.missing)
