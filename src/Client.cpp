@@ -72,6 +72,8 @@
 #include "Offhand.h"
 #include "ll/api/event/EventBus.h"
 #include "ll/api/event/input/KeyInputEvent.h"
+#include "ll/api/service/TargetedBedrock.h"
+#include "mc/client/game/ClientInstance.h"
 #include "mc/deps/input/HIDController.h"
 #include "ShortcutInput.h"
 
@@ -183,7 +185,14 @@ void onKey(ll::event::KeyInputEvent& event) {
     bool down=event.isDown(),modal=editor::dialog.load()!=nullptr;
     bool rejected=down && (event.isCancelled() || event.controller().mTextboxIsFocused ||
                            !cfg->enableMod || shortcutModified(true));
-    bool toggle=shortcuts.event(shortcutKeys(*cfg),key,down,rejected,modal);
+    auto bindings=shortcutKeys(*cfg);
+    // The last rendered owner can still be present behind a paused menu.
+    // Keep releases and the editor's own controls independent of gameplay.
+    if (down && !modal && !rejected && ShortcutInput::bit(bindings,key)) {
+        auto client=ll::service::getClientInstance();
+        rejected=!client || !client->getMouseGrabbed() || !client->isInGameInputEnabled();
+    }
+    bool toggle=shortcuts.event(bindings,key,down,rejected,modal);
     if (editor::key(key,down,toggle?cfg->editorKey:0)) { event.cancel(); return; }
     if (toggle && !modal && editor::available) {
         editor::requested=true;
