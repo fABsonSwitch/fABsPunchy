@@ -29,6 +29,9 @@
             "-q.get_default_bone_pivot('rightitem',2) - 1.45 * (v.fabs_punchy_grip ?? 0) + (v.fabs_punchy_item_z ?? 0)"
           ]
         },
+        "leftitem": {
+          "scale": "(v.fabs_punchy_off_attachment ?? 0) ? 0.0 : 1.0"
+        },
         "leftarm": {
           "position": [
             "(v.fabs_punchy_left_x ?? 0)",

@@ -18,33 +18,44 @@ struct LanternMotion {
     int lastTick{-1};
     float lastAlpha{-1};
 
-    static glm::mat4 arm(glm::mat4 const& motion,bool left,float tuning=1.f) {
+    struct Profile {
+        glm::vec3 shift,rotation,pivot;
+        float scale;
+    };
+    static Profile const& stock(bool left) {
+        static const Profile right{{0,.14396882f,.100000024f},{-23.463028f,-99.80545f,-1.f},
+                                   {-.03891051f,.023346305f,-.060000002f},1.01f};
+        static const Profile off{{0,.14396882f,.100000024f},{-23.463028f,99.80545f,1.f},
+                                 {.03891051f,.023346305f,-.060000002f},1.01f};
+        return left?off:right;
+    }
+    static glm::mat4 arm(glm::mat4 const& motion,bool left,float tuning=1.f,Profile const* profile=nullptr) {
         if (!(tuning>0)) return motion;
+        auto const& pose=profile?*profile:stock(left);
         auto const& bind=armFrame(left);
         auto frame=motion*bind;
-        frame[3]+=glm::vec4{0,.14396882f,.100000024f,0}*tuning;
-        float side=left?-1.f:1.f;
-        const glm::vec3 angles{-23.463028f,-99.80545f*side,-side};
-        return inspection::xyz(frame,angles*tuning)*glm::inverse(bind);
+        frame[3]+=glm::vec4(pose.shift,0)*tuning;
+        return inspection::xyz(frame,pose.rotation*tuning)*glm::inverse(bind);
     }
-    static glm::vec3 hook(bool left) {
+    static glm::vec3 hook(bool left,Profile const* profile=nullptr) {
+        auto const& pose=profile?*profile:stock(left);
         auto centre=glm::vec3{left?.04f:-.04f,-.14f,.11f};
-        auto pivot=glm::vec3{left?.03891051f:-.03891051f,.023346305f,-.060000002f};
-        return glm::vec3(inspection::socket(left)*glm::vec4((centre+pivot)*16.f*1.01f,1));
+        return glm::vec3(inspection::socket(left)*glm::vec4((centre+pose.pivot)*16.f*pose.scale,1));
     }
-    static glm::mat4 swing(glm::mat4 const& item,Pose p,bool left) {
+    static glm::mat4 swing(glm::mat4 const& item,Pose p,bool left,Profile const* profile=nullptr) {
         if (p.x==0 && p.z==0) return item;
-        auto origin=glm::vec3(item*glm::vec4(hook(left),1));
+        auto origin=glm::vec3(item*glm::vec4(hook(left,profile),1));
         auto turn=glm::translate(glm::mat4{1},origin);
         turn=glm::rotate(turn,glm::radians(p.z),{0,0,1});
         turn=glm::rotate(turn,glm::radians(-p.x),{1,0,0});
         return glm::translate(turn,-origin)*item;
     }
-    static void apply(glm::mat4& armFrame,glm::mat4& itemFrame,Pose p,bool left,float tuning=1) {
-        auto tuned=arm(armFrame,left,tuning);
+    static void apply(glm::mat4& armFrame,glm::mat4& itemFrame,Pose p,bool left,float tuning=1,
+                      Profile const* profile=nullptr) {
+        auto tuned=arm(armFrame,left,tuning,profile);
         auto attached=tuned*glm::inverse(armFrame)*itemFrame;
         armFrame=tuned;
-        itemFrame=swing(attached,p,left);
+        itemFrame=swing(attached,p,left,profile);
     }
     static float bob(Input const& i) {
         return i.walkSpeed>.01f ? std::sin(1.1f*i.walkPhase)*i.walkSpeed : 0.f;

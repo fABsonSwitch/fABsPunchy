@@ -1,7 +1,7 @@
 using ConsumeState = ConsumeDisplay<::ItemStack>;
 ConsumeState::Frame sampleConsumption(ConsumeState& state, LocalPlayer const& player, IClientInstance& client,
                                      clips::Bank const* bank, settings::Config const& cfg, Owner owner,
-                                     Selection key, int tick, float partial, int remaining) {
+                                     Selection key, int tick, float partial, int remaining, int potionTicks=-1) {
     auto* input=client.getInput();
     auto const& use=*player.mItemInUse->mItem;
     bool left=player.mItemInUse->mSlot->mContainerId==ContainerID::Offhand;
@@ -31,5 +31,5 @@ ConsumeState::Frame sampleConsumption(ConsumeState& state, LocalPlayer const& pl
     // Never infer a held key from a food stack or an unrelated use timer.
     // The Bedrock action bit follows the current input mapping.
     return state.update(bank,key,player.mLevel,owner,tick,partial,motion_detail::tuning(cfg,false).rate,
-                        main,off,use,kind,remaining>0,held,left,valid(main)&&valid(off));
+                        main,off,use,kind,remaining>0,held,left,valid(main)&&valid(off),potionTicks);
 }

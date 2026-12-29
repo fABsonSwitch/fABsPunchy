@@ -66,6 +66,46 @@ inline glm::mat4 first(Kind k,bool left=false,bool usingItem=false,bool companio
     return glm::translate(m,(shift-c)*16.f)*display(k,left,usingItem);
 }
 
+// Interpolate in the shield display's local coordinates. The surrounding
+// socket includes a 1/16 scale and must stay outside the rotation blend.
+inline glm::mat4 shield(bool left,bool companion,float weight) {
+    auto idle=first(Kind::Shield,left,false,companion);
+    if (weight<=0) return idle;
+    auto guard=first(Kind::Shield,left,true,companion);
+    if (weight>=1) return guard;
+    return idle*Traversal::blend(glm::mat4{1},glm::inverse(idle)*guard,weight);
+}
+
+// Input uses centered Java model pixels, aligned to the model origin.
+// The charge, pull and pack variants inherit the same display and tuning.
+// The caller applies inspection::socket(false) outside this transform.
+inline glm::mat4 rangedDisplay(bool crossbow) {
+    static auto const display=[](bool cross) {
+        constexpr glm::vec3 center{-.04f,-.14f,.11f};
+        constexpr glm::vec3 offset{-.04f,-.03f,-.02f};
+        auto pivot=cross?glm::vec3{0,.049999997f,0}:glm::vec3{-.049999997f,.049999997f,-.01f};
+        auto tuning=cross?glm::vec3{0,21,0}:glm::vec3{4,0,-10};
+        auto shift=cross?glm::vec3{2,.1f,-3}:glm::vec3{-1,-2,2.5f};
+        auto angles=cross?glm::vec3{-90,0,-60}:glm::vec3{-80,260,-40};
+        auto frame=glm::translate(glm::mat4{1},16.f*(pivot+center));
+        frame=inspection::xyz(frame,tuning);
+        frame=glm::translate(frame,16.f*(offset-center)+shift);
+        frame=inspection::xyz(frame,angles);
+        return glm::scale(frame,glm::vec3{.9f});
+    };
+    static auto const bow=display(false),cross=display(true);
+    return crossbow?cross:bow;
+}
+
+// 26.4 item/spear_in_hand inherits generated geometry. Punchy applies its
+// third-person view and the default grip offset to the first-person mesh.
+// The returned coordinates still need the animated wrist exactly once.
+inline glm::mat4 spearDisplay() {
+    auto move = glm::vec3{0,2,2} + glm::vec3{-.04f,-.03f,-.02f}*16.f;
+    auto view = inspection::xyz(glm::translate(glm::mat4{1},move),{5,270,-40});
+    return glm::scale(view,{1.7f,1.7f,.85f});
+}
+
 // Supply an observed bone matrix in the same units as the rendered
 // vertices. A singular or invalid socket must remain on the native path.
 inline std::optional<glm::mat4> beforeBone(glm::mat4 const& desired,glm::mat4 const& observed) {

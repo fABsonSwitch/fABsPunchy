@@ -43,8 +43,9 @@ struct Mobility {
         if (!bank || !key.actor || !(partial>=0 && partial<=1)) { *this={}; return p; }
         if (previous.actor!=key.actor || previous.dimension!=key.dimension ||
             tick<last || tick-last>4) *this={};
-        if (key!=previous) lantern[0]={};
-        if (offId!=other) lantern[1]={};
+        // The pendulum belongs to a physical hand. The per-hand glow
+        // gate below resets it on removal, preserving momentum if only the
+        // hotbar slot, wax finish or oxidation stage changes.
         bool advance=tick!=last || partial!=lastPartial;
         previous=key;
         offId=other;

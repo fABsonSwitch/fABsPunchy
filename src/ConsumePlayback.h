@@ -2,6 +2,7 @@
 #include "Ownership.h"
 #include "Timeline.h"
 #include "Traversal.h"
+#include "PotionClips.h"
 
 namespace punchy {
 // Visual consumption only. Pass the current selection even on the first
@@ -15,6 +16,7 @@ public:
         Use use{};
         bool usingItem{}, held{}, left{}, swapped{}, blocked{};
         std::uint64_t components{}; // Item metadata without stack count.
+        int potionTicks{-1};        // Active use with a matching 3D hand bank
     };
     struct Pose {
         clips::Hand hand{};
@@ -22,6 +24,9 @@ public:
         float time{}, weight{};
         Phase phase{};
         bool active{}, forceOriginal{}, sync{}, suppressUse{}, left{};
+        clips::Hand support{};
+        glm::vec3 scale{1};
+        bool dual{};
     };
 
     static constexpr bool throwable(Name id) {
@@ -32,7 +37,7 @@ public:
     }
 private:
     struct Set { Name start, loop, end; };
-    struct Tracks { clips::Clip const *start{}, *loop{}, *end{}; };
+    struct Tracks { clips::Clip const *start{}, *loop{}, *end{}, *potion{}; };
     static constexpr Set names(Use kind) {
         return kind == Use::Eat ? Set{"eat_start","eat_loop","eat_end"} :
                                  Set{"drink_start","drink_loop","drink_end"};
@@ -64,6 +69,9 @@ private:
     bool left{}, pending{}, suppress{};
     int last{-1}, started{-1}, ending{-1};
     clips::Hand endFrom{};
+    Name potionName{};
+    clips::Hand endSupport{};
+    glm::vec3 endScale{1};
     Pose sample(Tracks const& c,double now,float rate) const {
         auto group=names(kind);
         Pose p{};
@@ -79,9 +87,29 @@ private:
             p.weight=1-smooth((dt-c.end->length/speed)/.25f);
             p.hand=blend(endFrom,Traversal::at(*c.end,p.time,left),left,smooth(dt/.1f));
             p.hand=blend({},p.hand,left,p.weight);
+            if (c.potion) {
+                auto u = smooth(dt/.1f);
+                p.dual = u<1;
+                p.support = blend(endSupport,{},!left,u);
+                p.scale = glm::mix(endScale,glm::vec3{1},u);
+            }
             return p;
         }
         float dt=float((now-started)*.05);
+        if (c.potion) {
+            // The full drink runs against the item's use clock, including
+            // when the first visible frame arrives partway through a sip.
+            p.phase=Phase::Loop;
+            p.name=potionName;
+            p.time=std::max(0.f,dt*c.potion->speed*potions::speed(rate));
+            if (p.time>c.potion->length)
+                p.time=c.potion->loop ? std::fmod(p.time,c.potion->length) : c.potion->length;
+            p.hand=Traversal::at(*c.potion,p.time,left);
+            p.support=Traversal::at(*c.potion,p.time,!left);
+            p.scale=potions::gripScale(*c.potion,p.time,left);
+            p.dual=true;
+            return p;
+        }
         float speed=rate*c.start->speed;
         float loop=dt-c.start->length/speed;
         if (loop < 0) {
@@ -130,6 +158,7 @@ public:
             ending=-1;
             pending=false;
             suppress=true;
+            potionName={};
         }
         if (!playing()) {
             Pose p{};
@@ -137,6 +166,12 @@ public:
             return p;
         }
         auto c=tracks(*bank,names(kind));
+        if (active) {
+            auto candidate=input.potionTicks>=0 ? potions::drink(id,left) : Name{};
+            potionName=potions::find(*bank,candidate) ? candidate : Name{};
+            if (!potionName.empty()) started=tick-input.potionTicks;
+        }
+        c.potion=potions::find(*bank,potionName);
         if (!c.start || !c.loop || !c.end) {
             cancel();
             return {};
@@ -148,7 +183,10 @@ public:
                 components=input.components;
                 changed=false;
             }
-            endFrom=sample(c,tick,rate).hand;
+            auto before=sample(c,tick,rate);
+            endFrom=before.hand;
+            endSupport=before.support;
+            endScale=before.scale;
             ending=tick;
         }
         if (!active && changed) {

@@ -28,7 +28,7 @@ inline glm::mat4 xyz(glm::mat4 pose,glm::vec3 angles) {
 // Keep the grip pivot in pre-display space. In v2 the grip rotation is
 // conjugated by Rx(-90) Ry(180), then scale applies about the item origin.
 inline clips::Hand at(clips::Clip const& clip,float t,bool left,bool ore=false) {
-    if (!clip.v2) return Traversal::at(clip,t,left);
+    if (!clip.v2) return Traversal::at(clip,t,left,true);
     auto const& a = clip.tracks[left ? clips::LeftArm : clips::RightArm];
     auto sample = [t](auto const& track) { return curve::sampleValidated(track,t,glm::vec3{0}); };
     auto arm = shoulder(sample(a.position),sample(a.rotation),left) * glm::inverse(armFrame(left));

@@ -1,6 +1,7 @@
 #pragma once
 #include "HeldModels.h"
 #include "InspectionFrame.h"
+#include "LanternMotion.h"
 #include <array>
 #include <filesystem>
 #include <fstream>
@@ -28,7 +29,9 @@ inline glm::mat4 attach(std::array<float,10> const& values) {
     return glm::translate(pose,(shift+glm::vec3{.04f,-.03f,-.02f}-centre)*16.f);
 }
 
-inline Profiles read(std::filesystem::path const& source, models::Library const& bank) {
+using LanternArms=std::array<LanternMotion::Profile,2>;
+inline Profiles read(std::filesystem::path const& source, models::Library const& bank,
+                     LanternArms* arms=nullptr) {
     std::ifstream file(source,std::ios::binary);
     file.exceptions(std::ios::badbit | std::ios::failbit);
     auto number = [&]<class T>(T value) {
@@ -47,6 +50,20 @@ inline Profiles read(std::filesystem::path const& source, models::Library const&
         if (!bank.contains(id) || id.find('#')!=std::string::npos || profiles.contains(id))
             throw std::runtime_error("Unpaired offhand model");
         profiles.emplace(id,attach(number(std::array<float,10>{})));
+    }
+    if (arms) {
+        *arms={LanternMotion::stock(false),LanternMotion::stock(true)};
+        if (file.peek()==std::char_traits<char>::eof())return profiles;
+        if (number(uint32_t{})!=0x3150414cu)throw std::runtime_error("Invalid lantern arm header");
+        for (auto& pose:*arms) {
+            auto arm=number(std::array<float,14>{});
+            for (float v:arm)if (!(std::abs(v)<=360))throw std::runtime_error("Invalid lantern pose");
+            if (arm[0]!=1 || arm[7]!=0 || arm[8]!=0 || arm[9]!=0 || !(arm[10]>0 && arm[10]<=16))
+                throw std::runtime_error("Invalid lantern scale or pivot");
+            for (int i:{1,2,3,11,12,13})if (std::abs(arm[i])>2)
+                throw std::runtime_error("Invalid lantern offset");
+            pose={{arm[1],-arm[2],-arm[3]},{arm[4],arm[5],arm[6]},{arm[11],arm[12],arm[13]},arm[10]};
+        }
     }
     if (file.peek()!=std::char_traits<char>::eof()) throw std::runtime_error("Trailing offhand data");
     return profiles;

@@ -1,29 +1,109 @@
+// Request all draw stages before a hotbar change can expose a flat frame.
+// Geometry still loads on demand from the active Bedrock resource stack.
+void prepareRanged(BaseActorRenderContext& ctx,Actor const& actor,bool items3D) {
+    static thread_local IClientInstance const* client{};
+    static thread_local void const* level{};
+    static thread_local ResourcePackStack const* stack{};
+    static thread_local std::weak_ptr<models::Library const> ready;
+    auto& packs=ctx.mClientInstance.getResourcePackManager();
+    if (packs.mPendingRestack) return;
+    auto* active=packs.mFullStack.get();
+    if (client!=&ctx.mClientInstance || level!=actor.mLevel || stack!=active) {
+        models::Library native;
+        for (auto const& frame:attachable::rangedFrames)
+            native[std::string{frame.texture}].emplace_back().texture=frame.texture;
+        if (!models::requestTextures(ctx,native)) return;
+        client=&ctx.mClientInstance;
+        level=actor.mLevel;
+        stack=active;
+        ready.reset();
+    }
+    if (!items3D) return;
+    auto bank=meshes.load();
+    if (!bank || ready.lock()==bank) return;
+    for (auto const& frame:attachable::rangedFrames)
+        if (auto it=bank->find(frame.key);it!=bank->end()) models::requestTextures(ctx,it->second);
+    ready=bank;
+}
+
+struct RangedAttachment {
+    models::Model const* model{};
+    models::Model const* fallback{};
+};
+
+RangedAttachment rangedAttachment(BaseActorRenderContext& ctx,LocalPlayer& player,ItemStack const& item,
+                                  models::Library const* bank,int remaining,bool meshStarted) {
+    bool crossbow=item.getTypeName()=="minecraft:crossbow";
+    auto const& held=player.getCarriedItem();
+    auto const& current=!held.isNull() && held.getId()==item.getId() ? held : item;
+    int elapsed=-1,quick=0;
+    if (remaining>0) {
+        auto const& use=*player.mItemInUse;
+        if (use.mSlot->mContainerId!=ContainerID::Offhand && !use.mItem->isNull() &&
+            use.mItem->getId()==item.getId()) {
+            elapsed=use.getUsedDuration(player.getEntityContext());
+            if (crossbow) quick=EnchantUtils::getEnchantLevel(Enchant::Type::QuickCharge,current);
+        }
+    }
+    std::string loaded;
+    if (crossbow && current.mChargedItem && !current.mChargedItem->isNull())
+        loaded=current.mChargedItem->getTypeName();
+    auto const& frame=attachable::rangedFrames[attachable::rangedFrame(crossbow,elapsed,quick,loaded,meshStarted)];
+    auto native=attachable::nativeModel(ctx.mClientInstance,frame.texture);
+    if (bank) {
+        auto it=bank->find(frame.key);
+        if (it!=bank->end()) return {&it->second,native};
+    }
+    return {native,{}};
+}
+
 // Render a replacement only inside the owning first-person pass. A native
 // item can be submitted more than once for glint or a nested model render.
 models::Model const* localAttachment(BaseActorRenderContext& ctx,ItemStack const& item,models::Library const* bank) {
-    if (!bank || item.isNull()) return nullptr;
+    if (item.isNull()) return nullptr;
     auto id=item.getTypeName();
     if (third::spear(id)) {
-        auto it=bank->find(id);
-        return it==bank->end()?nullptr:&it->second;
+        if (bank) {
+            auto it=bank->find(id);
+            if (it!=bank->end()) return &it->second;
+        }
+    } else if (id=="minecraft:shield") {
+        // Keep Bedrock's glint, dyed base and banner layers intact.
+        auto* tags=item.mUserData.get();
+        if (item.isEnchanted() || (tags && (tags->mTags.contains("Base") ||
+            tags->mTags.contains("Patterns") || tags->mTags.contains("BlockEntityTag")))) return nullptr;
+    } else if (id!="minecraft:trident" || EnchantUtils::hasEnchant(Enchant::Type::Riptide,item)) {
+        return nullptr;
     }
-    if (id!="minecraft:trident" || EnchantUtils::hasEnchant(Enchant::Type::Riptide,item)) return nullptr;
-    static thread_local models::Library const native=attachable::loadNative(ctx.mClientInstance);
-    auto it=native.find(id);
-    return it==native.end()?nullptr:&it->second;
+    return attachable::nativeModel(ctx.mClientInstance,id);
 }
 
-bool drawAttachment(Pass& pass) {
-    if (!pass.attachment || !pass.useArmFrame || !pass.attachmentModel ||
-        !pass.context || !pass.view || pass.view->stack->empty() || pass.stack.stack->empty()) return false;
-    if (pass.attachmentDrawn || (pass.special.hideItem && !pass.special.left)) return true;
+// The support arrow precedes the bow's mesh cue. All pulling models
+// supply their own arrow. Keep the stock draw intact if a model failed.
+bool drawHandArrow(Pass const& pass) {
+    return pass.attachmentDrawn && pass.useTicks>0 && !pass.special.meshStarted &&
+        pass.special.action==SpecialPlayback::Action::Bow;
+}
+
+bool drawAttachment(Pass& pass,bool left) {
+    auto item=left ? pass.offAttachment : pass.attachment;
+    auto model=left ? pass.offAttachmentModel : pass.attachmentModel;
+    auto& drawn=left ? pass.offAttachmentDrawn : pass.attachmentDrawn;
+    if (!item || !pass.useArmFrame || !model || !pass.context || !pass.view ||
+        pass.view->stack->empty() || pass.stack.stack->empty()) return false;
+    if (drawn || (left ? pass.hideOff : pass.hideMain || (pass.special.hideItem && !pass.special.left)))
+        return true;
     auto camera=armToWorld(*pass.view->getTop()._m);
-    auto motion=wristMatrix(pass.motion)*pass.itemTravel;
-    auto local=pass.attachment->getTypeName()=="minecraft:trident"
-        ? attachable::first(attachable::Kind::Trident,false,pass.special.action==SpecialPlayback::Action::Aim)
-        : glm::translate(Traversal::gripFrame(false),glm::vec3{.04f,.14f,-.11f}*16.f);
+    auto motion=left ? wristMatrix(pass.other,true)*pass.offTravel : wristMatrix(pass.motion)*pass.itemTravel;
+    auto local=inspection::socket(left);
+    if (item->getTypeName()=="minecraft:shield")
+        local=attachable::shield(left,pass.companion,SpecialRoute::guardWeight(pass.special,left));
+    else if (item->getTypeName()=="minecraft:trident")
+        local=attachable::first(attachable::Kind::Trident,false,pass.special.action==SpecialPlayback::Action::Aim);
     auto scope=pass.stack.push(false);
     *pass.stack.getTop()._m=camera*motion*local;
-    pass.attachmentDrawn=models::draw(*pass.context,*pass.attachmentModel,pass.tick);
-    return pass.attachmentDrawn;
+    drawn=models::draw(*pass.context,*model,pass.tick);
+    if (!drawn && !left && pass.attachmentFallback)
+        drawn=models::draw(*pass.context,*pass.attachmentFallback,pass.tick);
+    return drawn;
 }

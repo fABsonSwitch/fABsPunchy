@@ -27,8 +27,32 @@
 #include "mc/deps/minecraft_renderer/resources/ServerTexture.h"
 #include "mc/deps/renderer/Camera.h"
 #include <glm/glm.hpp>
+#include <set>
 
 namespace punchy::models {
+bool requestTextures(BaseActorRenderContext& ctx, Library const& library) {
+    auto group=ctx.mClientInstance.getTextureGroup();
+    if (!group) return false;
+    std::set<std::string_view> requested;
+    for (auto const& [id,model] : library) {
+        for (auto const& batch : model) {
+            if (!requested.insert(batch.texture).second) continue;
+            (void)group->getTexture(::ResourceLocation{Core::PathView(batch.texture.c_str())},
+                                    false,std::nullopt,cg::TextureSetLayerType::Color);
+        }
+    }
+    return true;
+}
+
+void requestTextures(BaseActorRenderContext& ctx, Model const& model) {
+    auto group=ctx.mClientInstance.getTextureGroup();
+    if (!group) return;
+    for (auto const& batch : model) {
+        (void)group->getTexture(::ResourceLocation{Core::PathView(batch.texture.c_str())},
+                                false,std::nullopt,cg::TextureSetLayerType::Color);
+    }
+}
+
 bool draw(BaseActorRenderContext& ctx, Model const& model, int tick, uint32_t tint, Actor* holder) {
     auto& screen=ctx.mScreenContext;
     auto group=ctx.mClientInstance.getTextureGroup();

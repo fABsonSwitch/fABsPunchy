@@ -5,8 +5,20 @@ static_assert(unsigned(ItemContextFlags::FirstPersonPass)==1 && unsigned(ItemCon
 
 struct ThirdBanks { models::Library right, left; offhand::Profiles profiles; };
 std::atomic<std::shared_ptr<ThirdBanks const>> thirdMeshes{};
-struct LanternBanks { models::Library first; ThirdBanks third; };
+struct LanternBanks { models::Library first; ThirdBanks third; offhand::LanternArms arms; };
 std::atomic<std::shared_ptr<LanternBanks const>> lanternMeshes{};
+
+// Start the six texture requests on the render thread before the first
+// switch. Keep no texture handles across level or resource pack changes.
+void prepareLanterns(BaseActorRenderContext& ctx,Actor const& actor) {
+    static thread_local std::weak_ptr<LanternBanks const> requested;
+    static thread_local void const* level{};
+    if (level==actor.mLevel && !requested.expired()) return;
+    if (auto bank=lanternMeshes.load(); bank && models::requestTextures(ctx,bank->first)) {
+        requested=bank;
+        level=actor.mLevel;
+    }
+}
 
 // Better Lanterns has its own four matching tables. Never make loading
 // this set conditional on the general item replacement pack.
@@ -19,7 +31,7 @@ void loadLanterns(ll::mod::NativeMod& mod) {
         auto& pair = set->third;
         pair.right = models::read(dir/"lanterns_third_right.bin");
         pair.left = models::read(dir/"lanterns_third_left.bin");
-        pair.profiles = offhand::read(dir/"lanterns_offhand.bin",pair.left);
+        pair.profiles = offhand::read(dir/"lanterns_offhand.bin",pair.left,&set->arms);
         if (set->first.size()!=10 || pair.left.size()!=10 ||
             pair.right.size()!=10 || pair.profiles.size()!=10)
             throw std::runtime_error("Incomplete lantern set");
@@ -107,7 +119,7 @@ std::optional<glm::mat4> thirdFrame(Actor& actor, MatrixStack& stack, third::Han
 
 bool drawDisplay(BaseActorRenderContext& ctx,Actor& actor,ItemStack const& item,
                  models::Library const& bank,models::Library::const_iterator model,
-                 std::string_view id,bool main,int useTicks,glm::mat4 const& pose) {
+                 std::string_view id,bool main,int useTicks,glm::mat4 const& pose,bool completed=false) {
     auto& stack = *ctx.mScreenContext.camera.worldMatrixStack;
     int tick = actor.mTickCount;
     models::VariantState state;
@@ -119,7 +131,10 @@ bool drawDisplay(BaseActorRenderContext& ctx,Actor& actor,ItemStack const& item,
         state.compassFrame = item.mItem->getAnimationFrameFor(static_cast<Player*>(&actor),false,&item,true);
     if (item.mItem && id=="minecraft:fishing_rod")
         state.cast = item.mItem->getAnimationFrameFor(static_cast<Player*>(&actor),false,&item,true)==1;
-    if (useTicks>0 && actor.isPlayer() &&
+    if (completed && !potions::drink(id,!main).empty()) {
+        state.remaining=0;
+        state.elapsed=id=="minecraft:honey_bottle" ? 40.f : 32.f;
+    } else if (useTicks>0 && actor.isPlayer() &&
         (id=="minecraft:potion" || id=="minecraft:ominous_bottle" || id=="minecraft:honey_bottle")) {
         auto& player=static_cast<Player&>(actor);
         auto const& active=*player.mItemInUse;

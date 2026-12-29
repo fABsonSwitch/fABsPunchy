@@ -28,7 +28,8 @@ struct Dispatch {
         return held && (hand.drawn==event.before || hand.drawn==event.after);
     }
     Frame update(clips::Bank const* bank, unsigned slot, Owner owner, int tick, float partial,
-                 float rate, Hand const& main, Hand const& off, bool allowed) {
+                 float rate, Hand const& main, Hand const& off, bool allowed,
+                 bool (*potionModel)(std::string_view,bool)=nullptr) {
         auto event=take(slot,main.held,tick);
         auto other=take(slot,off.held,tick,true);
         if (other && (!event || other->input.triggerTick>event->input.triggerTick)) event=std::move(other);
@@ -42,13 +43,16 @@ struct Dispatch {
                 playback={};
             source=std::move(*event);
         } else if (last<0) return {};
+        observeDropResult(source,main.held,tick);
         bool left=source.input.left;
         if (source.subclient!=slot || !matches(left?off:main,source)) {
             cancel();
             return {};
         }
         last=tick;
-        auto pose=playback.update(bank,source.before,source.id,tick,partial,rate,source.input);
+        auto pose=playback.update(bank,source.before,source.id,tick,partial,rate,source.input,
+                                  potionModel && !potions::throwing(source.id,left).empty() &&
+                                  potionModel(source.id,left));
         if (!playback.playing()) cancel();
         return {pose,left};
     }

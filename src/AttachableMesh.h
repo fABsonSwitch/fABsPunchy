@@ -2,6 +2,8 @@
 #include "AttachablePose.h"
 #include "HeldModels.h"
 #include <nlohmann/json.hpp>
+#include <algorithm>
+#include <span>
 
 namespace punchy::attachable {
 // Only the stock, one-bone, box-UV layout has a defined native-to-hand
@@ -31,6 +33,8 @@ inline models::Model readNative(Kind k,std::string const& source) {
     require(!root.contains("rotation") && !root.contains("texture_meshes") && !root.value("mirror",false));
     auto const& cubes=root.at("cubes");
     require(cubes.is_array() && !cubes.empty() && cubes.size()<=32);
+    if (k==Kind::Shield) require(width==64 && height==64 && cubes.size()==2 &&
+        root.at("binding")=="q.item_slot_to_bone_name(c.item_slot)");
     models::Batch batch;
     batch.texture=k==Kind::Trident?"textures/entity/trident":"textures/entity/shield";
     batch.quads.reserve(cubes.size()*6);
@@ -67,5 +71,145 @@ inline models::Model readNative(Kind k,std::string const& source) {
     models::Model result;
     result.push_back(std::move(batch));
     return result;
+}
+
+inline bool stockShield(std::string const& entity) {
+    using Json=nlohmann::json;
+    if (entity.size()>65536) return false;
+    auto definition=Json::parse(entity,nullptr,true,true);
+    auto const& link=definition.at("minecraft:attachable").at("description");
+    return link.at("identifier")=="minecraft:shield" &&
+           link.at("geometry").at("default")=="geometry.shield" &&
+           link.at("textures").at("default")=="textures/entity/shield" &&
+           link.at("materials").at("default")=="entity_alphatest" &&
+           link.at("render_controllers")==Json::array({"controller.render.shield"});
+}
+
+struct SpearAsset { std::string_view id,texture; };
+inline constexpr SpearAsset spears[]{
+    {"minecraft:wooden_spear",   "textures/entity/spear/wood_spear"},
+    {"minecraft:stone_spear",    "textures/entity/spear/stone_spear"},
+    {"minecraft:copper_spear",   "textures/entity/spear/copper_spear"},
+    {"minecraft:iron_spear",     "textures/entity/spear/iron_spear"},
+    {"minecraft:golden_spear",   "textures/entity/spear/gold_spear"},
+    {"minecraft:diamond_spear",  "textures/entity/spear/diamond_spear"},
+    {"minecraft:netherite_spear","textures/entity/spear/netherite_spear"}
+};
+
+// A custom geometry or a different texture binding has its own renderer.
+inline bool stockSpear(SpearAsset asset,std::string const& geo,std::string const& entity) {
+    using Json=nlohmann::json;
+    if (geo.size()>65536 || entity.size()>65536) return false;
+    auto document=Json::parse(geo,nullptr,true,true);
+    auto const& all=document.at("minecraft:geometry");
+    if (all.size()!=1) return false;
+    auto const& desc=all.at(0).at("description");
+    auto const& bones=all.at(0).at("bones");
+    if (desc.at("identifier")!="geometry.spear" || desc.at("texture_width")!=32 ||
+        desc.at("texture_height")!=32 || bones.size()!=1) return false;
+    auto const& bone=bones.at(0);
+    auto const& sprites=bone.at("texture_meshes");
+    if (bone.at("name")!="spear" || bone.contains("cubes") || bone.contains("rotation") ||
+        bone.at("binding")!="q.item_slot_to_bone_name(c.item_slot)" || sprites.size()!=1) return false;
+    auto const& sprite=sprites.at(0);
+    if (sprite.at("texture")!="default" || sprite.at("use_pixel_depth")!=false ||
+        sprite.at("rotation")!=Json::array({0,-45,90}) ||
+        sprite.at("local_pivot")!=Json::array({0,.5,0})) return false;
+    auto definition=Json::parse(entity,nullptr,true,true);
+    auto const& link=definition.at("minecraft:attachable").at("description");
+    return link.at("identifier")==std::string{asset.id} && link.at("geometry").at("default")=="geometry.spear" &&
+           link.at("textures").at("default")==std::string{asset.texture} &&
+           link.at("materials").at("default")=="entity_alphatest" &&
+           link.at("render_controllers")==Json::array({"controller.render.item_default"});
+}
+
+using SpearAlpha=std::array<unsigned char,32*32>;
+
+inline std::optional<SpearAlpha> spearAlpha(unsigned width,unsigned height,
+                                             std::span<unsigned char const> rgba) {
+    if (width!=32 || height!=32 || rgba.size()!=32*32*4) return {};
+    SpearAlpha alpha{};
+    for (size_t i=0;i<alpha.size();++i) alpha[i]=rgba[4*i+3];
+    return alpha;
+}
+
+// The in-hand sprite spans 16 model pixels. Use the occupied runs on
+// each face and extrude only exposed texel edges, including inner gaps.
+inline models::Model spriteMesh(std::string_view texture,glm::mat4 const& display,
+                                int pixels,std::span<unsigned char const> alpha) {
+    if (pixels<1 || pixels>64 || alpha.size()!=size_t(pixels*pixels))
+        throw std::runtime_error("Unsupported item texture size");
+    models::Batch batch;
+    batch.texture=texture;
+    float pixel=16.f/pixels;
+    auto filled=[&](int x,int y) {
+        return x>=0 && y>=0 && x<pixels && y<pixels && alpha[pixels*y+x]>=128;
+    };
+    auto point=[&](int x,int y,float z,float u,float v) {
+        auto p=display*glm::vec4{pixel*x-8,8-pixel*y,z,1};
+        return models::Vertex{p.x,p.y,p.z,u/pixels,v/pixels};
+    };
+    auto face=[&](int x,int y,int end,float z,bool back) {
+        auto p=[&](int i,int j){return point(i,j,z,float(i),float(j));};
+        models::Quad q{p(x,y),p(x,y+1),p(end,y+1),p(end,y)};
+        if (back) std::reverse(q.begin(),q.end());
+        batch.quads.push_back(q);
+    };
+    batch.quads.reserve(220);
+    for(int y=0;y<pixels;++y) for(int x=0;x<pixels;) {
+        if (!filled(x,y)) { ++x; continue; }
+        int start=x;
+        do {
+            auto edge=[&](int a,int b,int c,int d) {
+                auto p=[&](int i,int j,float z){return point(i,j,z,x+.5f,y+.5f);};
+                batch.quads.push_back({p(a,b,-.5f),p(c,d,-.5f),p(c,d,.5f),p(a,b,.5f)});
+            };
+            if (!filled(x-1,y)) edge(x,y,x,y+1);
+            if (!filled(x+1,y)) edge(x+1,y+1,x+1,y);
+            if (!filled(x,y-1)) edge(x+1,y,x,y);
+            if (!filled(x,y+1)) edge(x,y+1,x+1,y+1);
+            ++x;
+        } while (filled(x,y));
+        // Vanilla's generated front and back have a .01 model-pixel inset.
+        face(start,y,x,.49f,false);
+        face(start,y,x,-.49f,true);
+    }
+    if (batch.quads.empty()) throw std::runtime_error("Empty item texture");
+    models::Model result;
+    result.push_back(std::move(batch));
+    return result;
+}
+
+inline models::Model spearMesh(SpearAsset asset,SpearAlpha const& alpha) {
+    return spriteMesh(asset.texture,spearDisplay(),32,alpha);
+}
+
+struct RangedFrame { std::string_view texture,key; };
+inline constexpr RangedFrame rangedFrames[]{
+    {"textures/items/bow_standby","minecraft:bow"},
+    {"textures/items/bow_pulling_0","minecraft:bow#pulling_0"},
+    {"textures/items/bow_pulling_1","minecraft:bow#pulling_1"},
+    {"textures/items/bow_pulling_2","minecraft:bow#pulling_2"},
+    {"textures/items/crossbow_standby","minecraft:crossbow"},
+    {"textures/items/crossbow_pulling_0","minecraft:crossbow#pulling_0"},
+    {"textures/items/crossbow_pulling_1","minecraft:crossbow#pulling_1"},
+    {"textures/items/crossbow_pulling_2","minecraft:crossbow#pulling_2"},
+    {"textures/items/crossbow_arrow","minecraft:crossbow#arrow"},
+    {"textures/items/crossbow_firework","minecraft:crossbow#firework"}
+};
+inline constexpr bool ranged(std::string_view id) {
+    return id=="minecraft:bow" || id=="minecraft:crossbow";
+}
+
+// Java 26.4 uses integer use duration. A loaded projectile wins even
+// while the client still reports an active use timer.
+inline constexpr int rangedFrame(bool crossbow,int elapsed,int quick,std::string_view loaded,bool meshStarted) {
+    // The bow's duration clock starts at the .5 second mesh cue. The
+    // crossbow reads the original use duration once its own cue fires.
+    if (!crossbow) return elapsed<0 || !meshStarted?0:elapsed<23?1:elapsed<28?2:3;
+    if (!loaded.empty() && loaded!="minecraft:air")
+        return loaded=="minecraft:fireworks" || loaded=="minecraft:firework_rocket" ? 9 : 8;
+    int duration=25-5*std::clamp(quick,0,4);
+    return elapsed<0 || !meshStarted?4:elapsed>=duration?7:float(elapsed)/duration>=.58f?6:5;
 }
 } // namespace punchy::attachable

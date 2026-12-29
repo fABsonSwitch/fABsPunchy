@@ -90,6 +90,8 @@ Bank Bank::read(std::filesystem::path const& root) {
         clip.loop = source.contains("loop") && source.at("loop") == true;
         clip.holdLast = source.contains("loop") && source.at("loop") == "hold_on_last_frame";
         clip.v2 = meta.at("v2").get<bool>();
+        clip.potionSource = meta.contains("source") &&
+            meta.at("source") == "assets/minecraft/punchy/animations/potion.animation.json";
         require(clip.length > 0 && clip.length <= 3600 && clip.speed > 0 && clip.speed <= 100);
         for (auto kind : {Cue::Timeline, Cue::Sound}) {
             const char* field = kind == Cue::Timeline ? "timeline" : "sound_effects";

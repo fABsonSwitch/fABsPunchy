@@ -1,6 +1,7 @@
 #pragma once
 #include "Ownership.h"
 #include "Traversal.h"
+#include "PotionClips.h"
 
 namespace punchy {
 enum class UseKind { Air, Block, Entity, Drop };
@@ -22,6 +23,7 @@ public:
         bool active{}, dual{};
         Name supportItem{};
         bool meshStarted{};
+        glm::vec3 scale{1};
     };
 
     // The supplied 3.2d tuning has no separate place clip. Block/entity
@@ -85,10 +87,13 @@ private:
         };
         bool fire = action.name.starts_with("set_fire_");
         bool shears = action.name.starts_with("shears_");
-        return {side(action.from.main,action.left),
+        Pose pose{side(action.from.main,action.left),
                 action.dual ? side(action.from.other,!action.left) : clips::Hand{},
                 action.name,time,weight,true,action.dual,
                 fire ? Name{"minecraft:flint"} : Name{},shears && time >= .2917f};
+        if (action.name.starts_with("throw_potions_"))
+            pose.scale=potions::gripScale(clip,time,action.left);
+        return pose;
     }
 public:
     void cancel() { action = {}; }
@@ -98,7 +103,7 @@ public:
     // no speed cue run at the global rate. The interact cue takes precedence
     // over the manager's ordinary clip multiplier.
     Pose update(clips::Bank const* bank, Selection key, Name id, int tick, float partial,
-                float rate, Input input) {
+                float rate, Input input, bool potionMesh=false) {
         if (!key.actor || tick < 0 || !(partial >= 0 && partial <= 1) ||
             !(rate > 0) || !std::isfinite(rate) || !bank) {
             cancel();
@@ -112,6 +117,8 @@ public:
         last = tick;
         owner = key;
         auto clip = find(*bank,action.name);
+        if (action.name.starts_with("throw_potions_") &&
+            (!potionMesh || !potions::find(*bank,action.name))) clip = nullptr;
         if (!clip || action.left != input.left) {
             cancel();
             clip = nullptr;
@@ -119,10 +126,15 @@ public:
         if (input.triggerTick >= acceptFrom && input.triggerTick > seen && input.triggerTick <= tick) {
             seen = input.triggerTick;
             auto name = select(id,input.kind,input.left,input.fallback);
+            if (name=="throw_item" && input.kind!=UseKind::Drop && potionMesh) {
+                auto alternate=potions::throwing(id,input.left);
+                if (potions::find(*bank,alternate)) name=alternate;
+            }
             auto next = find(*bank,name);
             if (next && tick-seen <= (input.fallback ? 18 : 25)) {
                 auto previous = clip ? sample(*clip,seen) : Pose{};
                 float speed = name == "interact" ? next->speed :
+                    name.starts_with("throw_potions_") ? next->speed*potions::speed(rate) :
                     (name == "throw_item" || name.starts_with("set_fire_") || name == "mining_use_foward_2")
                         ? 5.5f*rate : next->speed*rate;
                 if (!std::isfinite(speed) || speed <= 0) { cancel(); return {}; }
@@ -130,7 +142,7 @@ public:
                 if (previous.active && previous.name == name) entrance = .15f;
                 else if (previous.dual) entrance = .12f;
                 action = {name,seen,speed,entrance,input.left,
-                    name.starts_with("shears_") || name.starts_with("set_fire_"),
+                    name.starts_with("shears_") || name.starts_with("set_fire_") || name.starts_with("throw_potions_"),
                     {previous.hand,previous.support}};
                 clip = next;
             }

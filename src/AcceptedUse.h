@@ -21,6 +21,17 @@ inline bool sameHand(Selection const& a, Selection const& b) {
     return a.actor && a.actor==b.actor && a.dimension==b.dimension && a.slot==b.slot;
 }
 
+// Player::drop can return success before removal reaches the client hand.
+// Admit only the same slot going empty shortly after that accepted drop.
+inline void observeDropResult(Event& event,Selection hand,int tick) {
+    if (event.input.kind==UseKind::Drop && event.accepted && !event.input.left &&
+        event.before==event.after && event.aux==event.resultAux && sameHand(hand,event.before) &&
+        hand.item==-1 && tick>=event.input.triggerTick && tick-event.input.triggerTick<=3) {
+        event.after=hand;
+        event.resultAux=-1;
+    }
+}
+
 // Bound the lifetime of undelivered events, including across camera changes.
 // Store IDs only. Neither player pointers nor mutable stacks survive the call.
 class Mailbox {
@@ -40,6 +51,12 @@ public:
             !sameHand(event.before,event.after) ||
             (event.id.empty() && (input.kind==UseKind::Air || input.kind==UseKind::Drop)) ||
             UsePlayback::select(event.id,input.kind,input.left,input.fallback).empty()) return false;
+        if (input.kind==UseKind::Drop && (input.left ||
+            (event.after.item!=-1 && (event.after!=event.before || event.aux!=event.resultAux)))) return false;
+        // A thrown bottle can leave the same stack or an empty hand. A
+        // replacement weapon must never inherit its throw and grip scale.
+        if (!potions::throwing(event.id,input.left).empty() && event.after.item!=-1 &&
+            (event.after!=event.before || event.resultAux!=event.aux)) return false;
         std::lock_guard guard(lock);
         auto& entry=events[event.subclient][input.left];
         if (entry.tick==input.triggerTick && sameHand(entry.last,event.before)) return false;
@@ -60,6 +77,7 @@ public:
             return {};
         }
         if (!entry.pending) return {};
+        observeDropResult(*entry.pending,hand,tick);
         if (tick-entry.tick>3 || (entry.pending->before!=hand && entry.pending->after!=hand)) {
             entry.pending.reset();
             return {};

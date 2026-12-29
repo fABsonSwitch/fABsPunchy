@@ -22,7 +22,7 @@ LL_TYPE_INSTANCE_HOOK(ObserveEnvironment, ll::memory::HookPriority::Normal, Loca
     q.offItem=!off.isNull();
     q.primaryBusy=getItemUseDuration()>0 || isBlocking() || mAttackAnim || mOAttackAnim;
     std::lock_guard lock(swingMutex);
-    q.equip=slots[slot].equip.phase!=Equip::Idle;
+    q.equip=slots[slot].equip.playing();
     reactions[slot].tick(key,mTickCount,q);
 }
 

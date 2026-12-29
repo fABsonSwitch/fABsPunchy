@@ -18,7 +18,8 @@
 #include <chrono>
 #include "mc/world/level/BlockSource.h"
 #include "mc/world/level/block/Block.h"
-#include "Equip.h"
+#include "Change.h"
+#include "SwitchDisplay.h"
 #include "Traversal.h"
 #include "Mobility.h"
 #include "Crawl.h"
@@ -29,6 +30,9 @@
 #include "AttachableLoader.h"
 
 #include "ThirdPerson.h"
+#include "BowThird.h"
+#include "mc/world/actor/RenderParams.h"
+#include "mc/client/options/IOptionRegistry.h"
 #include "mc/client/world/actor/animation/ClientAnimationComponent.h"
 #include "mc/world/actor/animation/BoneOrientation.h"
 #include "mc/world/actor/SkeletalHierarchyIndex.h"
@@ -98,7 +102,9 @@ struct PlayerSlot : HandState {
     bool attackEvent{}, critical{};
     std::chrono::steady_clock::time_point lastFrame{};
     bool slime{};
-    Equip equip{};
+    Change equip{};
+    SwitchDisplay display{};
+    potions::Ready ready[2]{};
     ConsumeDisplay<::ItemStack> consume{};
     int motionTick{-1};
     float animationSpeed{};
@@ -109,7 +115,6 @@ struct PlayerSlot : HandState {
         strike.cancel();
         special.cancel();
         use.cancel();
-        equip = {};
         swing = {};
     }
 };
@@ -201,6 +206,10 @@ LL_TYPE_INSTANCE_HOOK(ObserveSwing, ll::memory::HookPriority::Normal, LocalPlaye
             slots[slot].syncSpeed(cfg->animationSpeed);
             slots[slot].inspection.cancel();
             if (slots[slot].enter(view.owner, key, event.tick)) {
+                // The new accepted action takes precedence over any
+                // uncompleted visual switch. No input or inventory edits.
+                auto& changing=slots[slot].equip;
+                if(changing.mainPlaying() || changing.mainChanged(key,Equip::token(getCarriedItem())))changing={};
                 slots[slot].accept(event);
                 slots[slot].attackEvent = attack;
                 slots[slot].critical = attack && slots[slot].recharge.accept(
@@ -268,19 +277,27 @@ public:
             set(lz, tz, az, sleeve.turn.z);
         }
     }
-    void replaceAttachment() {
+    static MolangVariableIndex attachmentIndex(bool off) {
         static const HashedString full("variable.fabs_punchy_attachment"), shortName("fabs_punchy_attachment");
-        set(attachment,full,shortName,1.f);
+        static const HashedString left("variable.fabs_punchy_off_attachment"), shortLeft("fabs_punchy_off_attachment");
+        auto id=MolangVariable::getVariableIndex((off?left:full).getHash());
+        return id!=MolangVariableIndex::Unknown ? id :
+            MolangVariable::getVariableIndex((off?shortLeft:shortName).getHash());
     }
-    MolangVariableIndex attachment{MolangVariableIndex::Unknown};
+    void replaceAttachment(bool off,MolangVariableIndex id) {
+        (off ? offAttachment : attachment)=id;
+        variables.setMolangVariable(id,MolangScriptArg(1.f));
+    }
+    MolangVariableIndex attachment{MolangVariableIndex::Unknown}, offAttachment{MolangVariableIndex::Unknown};
     ~ArmVisibility() {
-        for (auto id : {attachment, attackPose, grip, support, x, y, z, lx, ly, lz, rx, ry, rz, dx, dy, dz}) {
+        for (auto id : {attachment, offAttachment, attackPose, grip, support, x, y, z, lx, ly, lz, rx, ry, rz, dx, dy, dz}) {
             if (id != MolangVariableIndex::Unknown) variables.setMolangVariable(id, MolangScriptArg(0.f));
         }
     }
 };
 
 struct ThirdBanks;
+struct TransferModel;
 struct Pass {
     LocalPlayer* player;
     MatrixStack& stack;
@@ -319,13 +336,26 @@ struct Pass {
     bool modelsEnabled{};
     ItemStack const* attachment{};
     models::Model const* attachmentModel{};
+    models::Model const* attachmentFallback{};
     bool attachmentDrawn{};
+    ItemStack const* offAttachment{};
+    models::Model const* offAttachmentModel{};
+    bool offAttachmentDrawn{}, companion{};
     ArmVisibility* playerVisibility{};
     std::shared_ptr<models::Library const> drawBank{};
     int useTicks{-1};
     float elapsedUse{-1.f};
+    int offUseTicks{};
+    bool offCompleted{};
+    ItemStack const* transfer{};
+    glm::mat4 transferPose{1};
+    std::shared_ptr<ThirdBanks const> transferBank{};
     ItemStack const* consumeVisual{};
     bool consumeLeft{}, consumeDrawn{};
+    ItemStack const* switchVisual{};
+    bool switchDrawn{};
+    TransferModel* handoff{};
+    bool changingMain{},changingOff{};
     uint64_t actor{};
     uint32_t subclient{};
     int32_t tick{};
@@ -347,7 +377,18 @@ bool supportedInWater(LocalPlayer& player) {
 }
 
 #include "ThirdPerson.inl"
+#include "BowThird.inl"
 #include "WorldMotion.inl"
+
+bool potionModel(std::string_view id,bool left) {
+    if (items::lookup(id)) return false;
+    if (left) {
+        auto pair=thirdMeshes.load();
+        return pair && pair->profiles.contains(id) && potions::matched(pair->left,id);
+    }
+    auto first=meshes.load();
+    return first && potions::matched(*first,id);
+}
 
 // set_fire_right switches only the rendered support item, preserving inventory.
 inline glm::mat4 flintPose(glm::mat4 const& travel) {
@@ -355,6 +396,7 @@ inline glm::mat4 flintPose(glm::mat4 const& travel) {
     return travel * profile;
 }
 #include "AttachablePass.inl"
+#include "ChangeRender.inl"
 
 LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandRenderer,
     &ItemInHandRenderer::renderFirstPerson, void, ::BaseActorRenderContext& ctx,
@@ -391,6 +433,10 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         uses::mailbox.discard(slot);
     };
     if (!cfg->enableMod) { clear(); return draw(); }
+    if (cfg->showArms) {
+        prepareLanterns(ctx,*actor);
+        prepareRanged(ctx,*actor,cfg->items3D);
+    }
     auto const& hands = *mHandAnimationState;
     auto const& main = hands[HandSlot::Mainhand];
     auto key = selection(*actor,*main.mItem);
@@ -398,24 +444,54 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     auto view = viewFor(slot,key.actor,tick);
     int remaining = actor->getItemUseDuration();
     auto bankForEquip = library.load();
+    int potionTicks=-1;
+    if (remaining>0 && cfg->items3D && cfg->showArms) {
+        auto const& active=*actor->mItemInUse;
+        bool off=active.mSlot->mContainerId==ContainerID::Offhand;
+        if (!active.mItem->isNull()) {
+            auto const& id=active.mItem->getTypeName();
+            if (!potions::drink(id,off).empty() && potionModel(id,off))
+                potionTicks=active.getUsedDuration(actor->getEntityContext());
+        }
+    }
     ConsumeState::Frame consumption;
+    auto const& actual=actor->getCarriedItem();
+    bool selectedVisual{};
     {
         std::lock_guard lock(swingMutex);
         auto& state=slots[slot];
         if (state.selected.actor != key.actor || state.selected.dimension != key.dimension || tick < state.lastTick)
             state = {};
         consumption=sampleConsumption(state.consume,*actor,ctx.mClientInstance,bankForEquip.get(),
-                                      *cfg,view.owner,key,tick,ctx.mFrameAlpha,remaining);
+                                      *cfg,view.owner,key,tick,ctx.mFrameAlpha,remaining,potionTicks);
         if (consumption.pose.active || consumption.pose.sync) {
             state.inspection.cancel();
-            state.equip={};
             state.swing={};
         }
+        auto heldKey=selection(*actor,actual);
+        bool interrupted=state.selected==heldKey && state.swing.actor==heldKey.actor &&
+            state.swing.tick<=tick && tick-state.swing.tick<=1 &&
+            (state.swing.action==Action::Swing || state.swing.action==Action::Mine);
+        // Shield use, trident release and active consumables retain their
+        // own draw decisions. Don't claim unknown attachables or UI draws.
+        auto supported=[&](ItemStack const& stack) {
+            if (stack.isNull()) return true;
+            auto id=stack.getTypeName();
+            return handItem(id) && !cfg->blocked(id) &&
+                   (gripFor(id)!=Grip::Reserved || Change::kind(id)!=Change::Kind::Ordinary);
+        };
+        bool eligible=bankForEquip && cfg->showArms && !remaining && !consumption.visual &&
+            !consumption.pose.active && !consumption.pose.sync && !actor->isBlocking() &&
+            supported(actual) && supported(*main.mItem) &&
+            !(actual.isNull() && main.mItem->getTypeName()=="minecraft:trident");
+        selectedVisual=state.display.select(heldKey,Equip::token(actual),Equip::token(*main.mItem),
+                                            tick,actor->mLevel,view.owner,interrupted,eligible);
     }
     auto const& consume=consumption.pose;
     bool busy=remaining>0 || consume.active;
     auto const& other = consumption.visual && consume.left ? *consumption.visual : *hands[HandSlot::Offhand].mItem;
-    auto const& item = consumption.visual && !consume.left ? *consumption.visual : *main.mItem;
+    auto const& item = consumption.visual && !consume.left ? *consumption.visual :
+                       selectedVisual ? actual : *main.mItem;
     key=selection(*actor,item);
     using Scope = settings::Config::Scope;
     auto rule = item.isNull() ? Scope::None : cfg->exclusion(item.getTypeName());
@@ -431,13 +507,44 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
                    (view.owner == Owner::Standalone || view.owner == Owner::Build || view.owner == Owner::Idle)
                        ? items::lookup(item.getTypeName()) : nullptr;
     if (binding) grip = binding->grip;
-    auto meshBank = !binding && !blockMain && cfg->showArms && !item.isNull() &&
-                    (view.owner == Owner::Standalone || view.owner == Owner::Build || view.owner == Owner::Idle)
-                    ? firstBank(item.getTypeName(),cfg->items3D) : nullptr;
+    bool const allowLocal = !binding && !blockMain && cfg->showArms && !item.isNull() &&
+        (view.owner == Owner::Standalone || view.owner == Owner::Build || view.owner == Owner::Idle);
+    // Resolve the incoming mesh while the previous stack is lowering.
+    // Bedrock normally submits the new stack three ticks later. Waiting
+    // for that draw can expose its flat fallback for one or two frames.
+    if (cfg->items3D && !blockMain && cfg->showArms && bankForEquip && !actual.isNull() &&
+        (view.owner==Owner::Standalone || view.owner==Owner::Build || view.owner==Owner::Idle) &&
+        Equip::token(actual)!=Equip::token(*main.mItem)) {
+        static thread_local std::array<int,4> requestedTick{-1,-1,-1,-1};
+        static thread_local std::array<Equip::Token,4> requestedItem{};
+        auto token=Equip::token(actual);
+        if(requestedTick[slot]!=tick || requestedItem[slot]!=token) {
+            requestedTick[slot]=tick;
+            requestedItem[slot]=token;
+            auto id=actual.getTypeName();
+            if (id=="minecraft:lodestone_compass") id="minecraft:compass";
+            if (auto incoming=firstBank(id,true)) {
+                auto found=incoming->find(id);
+                if(found!=incoming->end()) {
+                    models::VariantState variant;
+                    variant.aux=actual.getAuxValue();
+                    if(auto name=models::variantKey(id,variant,*incoming); !name.empty()) {
+                        auto model=incoming->find(name);
+                        if(model!=incoming->end())found=model;
+                    }
+                    models::requestTextures(ctx,found->second);
+                }
+            }
+        }
+    }
+    auto meshBank = allowLocal ? firstBank(item.getTypeName(),cfg->items3D) : nullptr;
     bool customModel = meshBank && (meshBank->contains(item.getTypeName()) ||
         (item.getTypeName()=="minecraft:lodestone_compass" && meshBank->contains("minecraft:compass")));
-    auto attachment = localAttachment(ctx,item,meshBank.get());
-    if (attachment) customModel = true;
+    auto attachment = allowLocal ? localAttachment(ctx,item,meshBank.get()) : nullptr;
+    if (!attachment && !busy && customModel && meshBank && item.getTypeName()=="minecraft:spyglass")
+        attachment=&meshBank->at("minecraft:spyglass");
+    bool rangedWeapon=allowLocal && attachable::ranged(item.getTypeName());
+    if (attachment || rangedWeapon) customModel = true;
     // Only replace idle special items where the local pack supplies a model.
     // Zoom, charged attacks and all other special uses keep the native pass.
     if (customModel && grip == Grip::Reserved && !busy) grip = Grip::General;
@@ -447,14 +554,18 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     };
     float emptyWeight{};
     Mobility::Pose world;
-    bool lanternMain=customModel && !item.isNull() && third::lantern(item.getTypeName()) && bool(lanternMeshes.load());
-    bool lanternOff=!blockOff && !other.isNull() && third::lantern(other.getTypeName()) && bool(lanternMeshes.load());
+    bool lanternMain=customModel && !item.isNull() && third::lantern(item.getTypeName());
+    bool lanternOff=!blockOff && !other.isNull() && third::lantern(other.getTypeName());
+    auto lights=(lanternMain || lanternOff)?lanternMeshes.load():nullptr;
+    if (!lights)lanternMain=lanternOff=false;
     BarePunch::Pose punch;
     Mining::Pose mine;
     StrikePlayback::Pose hit;
     SpecialPlayback::Pose special;
     uses::Dispatch::Frame useFrame;
     auto const& use=useFrame.pose;
+    potions::Ready::Pose ready;
+    std::shared_ptr<ThirdBanks const> bottleHands;
     bool blocking = actor->isBlocking();
     Swing swing;
     Inspection inspect;
@@ -474,14 +585,9 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     glm::mat4 travel{1}, offTravel{1};
     Traversal::Layer stroke[2]{};
     CrawlPose low[2]{};
-    auto findEquip = [&](char const* name) -> clips::Clip const* {
-        if (!bankForEquip) return nullptr;
-        auto it = bankForEquip->clips.find(name);
-        return it == bankForEquip->clips.end() || !it->second.renderable ? nullptr : &it->second;
-    };
-    auto out = findEquip("hand_out"), in = findEquip("hand_in");
-    clips::Clip const* playing{};
-    float clipTime{};
+    Change::Pose change;
+    TransferModel handoff;
+    bool playing{};
     bool animate;
     {
         std::lock_guard lock(swingMutex);
@@ -495,23 +601,32 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             down(cfg->inspectKey, 1), down(cfg->inspectOldKey, 2),
             !busy && !blocking && focused && !actor->mAttackAnim && !actor->mOAttackAnim, down(cfg->inspectReworkKey, 4),
             grip == Grip::General ? item.getTypeName() : "",
-            secondary == Grip::General ? other.getTypeName() : "");
+            secondary == Grip::General ? other.getTypeName() : "",
+            ctx.mFrameAlpha, motion_detail::tuning(*cfg,false).rate);
         // Use the actual active hand and duration, including controller and touch.
         // The renderer can show a previous hotbar selection for several frames.
+        auto const& selected=actor->getCarriedItem();
+        auto const& secondaryStack=actor->getOffhandSlot();
+        bool offUsing=remaining>0 && actor->mItemInUse->mSlot->mContainerId==ContainerID::Offhand;
+        bool mainGuard=selected.getTypeName()=="minecraft:shield" && key==carried &&
+            (remaining>0 ? !offUsing : blocking);
+        bool offGuard=secondaryStack.getTypeName()=="minecraft:shield" && !other.isNull() &&
+            secondaryStack.getId()==other.getId() && (remaining>0 ? offUsing : blocking && !mainGuard);
+        bool released=selected.isNull() && item.getTypeName()=="minecraft:trident" && !remaining;
         if (!consume.active && animate && cfg->showArms && bankForEquip && !blockMain && !blockOff && !binding &&
-            !inspect.actor && key == carried && !actor->mDestroyingBlock &&
+            !inspect.actor && (key==carried || offGuard || released) && !actor->mDestroyingBlock &&
             !(state.attackEvent && state.swing.actor == key.actor && state.swing.tick >= tick-1)) {
             auto const& held = actor->getCarriedItem();
             auto const& off = actor->getOffhandSlot();
             auto const& id = held.getTypeName();
             auto const& offId = off.getTypeName();
             SpecialRoute::Input route;
-            route.key = key;
+            route.key = carried;
             route.id = held.isNull() ? std::string_view{} : std::string_view{id};
             route.off = off.isNull() ? std::string_view{} : std::string_view{offId};
             route.offId = off.isNull() ? -1 : int(off.getId());
-            route.blocked = route.offId != (other.isNull() ? -1 : int(other.getId())) ||
-                (grip == Grip::Reserved && !SpecialRoute::supports(id) && id != "minecraft:spyglass") ||
+            route.blocked = (!mainGuard && route.offId != (other.isNull() ? -1 : int(other.getId()))) ||
+                (!offGuard && grip == Grip::Reserved && !SpecialRoute::supports(id) && id != "minecraft:spyglass") ||
                 (secondary == Grip::Reserved && offId != "minecraft:shield");
             route.blocking = blocking;
             route.sneaking = actor->isSneaking();
@@ -536,8 +651,6 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             special = state.special.update(bankForEquip.get(),route,tick,ctx.mFrameAlpha,
                                            motion_detail::tuning(*cfg,false).rate);
         } else state.special.cancel();
-        auto const& selected=actor->getCarriedItem();
-        auto const& secondaryStack=actor->getOffhandSlot();
         auto aux=[](ItemStack const& stack) {return stack.isNull()?-1:int(stack.getAuxValue());};
         bool attackingNow=state.swing.actor==key.actor && state.swing.tick>=tick-1 &&
                           (state.swing.action==Action::Swing || state.swing.action==Action::Mine);
@@ -550,17 +663,19 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             animate && cfg->showArms && !busy && !consume.suppressUse && !blocking &&
             !special.active && !special.hideHands && !blockMain && !blockOff && !binding &&
             grip!=Grip::Reserved && secondary!=Grip::Reserved && ctx.mClientInstance.isInGameInputEnabled() &&
-            !actor->mDestroyingBlock && !attackingNow);
+            !actor->mDestroyingBlock && !attackingNow,cfg->items3D ? potionModel : nullptr);
         if (use.active) {
             state.inspection.cancel();
             inspect={};
-            state.equip={};
             state.swing={};
             state.attackEvent=false;
         }
         if (special.active) {
             if (grip == Grip::Reserved) grip = Grip::General;
             if (secondary == Grip::Reserved) secondary = Grip::General;
+        } else if (animate && cfg->showArms && bankForEquip && !busy && !binding && !blockMain && !blockOff) {
+            if (grip==Grip::Reserved && SpecialRoute::steadyGrip(item.getTypeName(),false)) grip=Grip::General;
+            if (secondary==Grip::Reserved && SpecialRoute::steadyGrip(other.getTypeName(),true)) secondary=Grip::General;
         }
         float dx = position.x-state.stride.x, dz = position.z-state.stride.z;
         distance = state.stride.sample(tick,position.x,position.z);
@@ -658,7 +773,17 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             if (!blockMain) right = pose(false);
             if (!blockOff && (!other.isNull() || stroke[1].weight > 0 || low[1].active)) left = pose(true);
         }
-        if (busy || blockMain || special.active || use.active) state.swing = {};
+        bool switching=animate && cfg->showArms && bankForEquip && !busy && !blockMain && !blockOff &&
+            !special.active && !use.active && !inspect.actor &&
+            (state.equip.mainPlaying() || state.equip.mainChanged(carried,Equip::token(selected)));
+        if (switching) {
+            state.miningInput={};
+            state.mining={};
+            state.punch={};
+            state.strike.cancel();
+            state.attackEvent=false;
+        }
+        if (busy || blockMain || special.active || use.active || switching) state.swing = {};
         swing = state.swing;
         bool bare = animate && !use.active && !special.active && !blockMain && !busy && item.isNull() && !inspect.actor;
         punch = state.punch.update(bankForEquip.get(),bare ? swing : Swing{},key.actor,tick,
@@ -668,7 +793,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         bool digging = focused && actor->mDestroyingBlock;
         bool miningEvent = swing.actor == key.actor && swing.action == Action::Mine;
         bool attacking = state.attackEvent && swing.actor == key.actor && swing.action == Action::Swing;
-        bool canMine = animate && !use.active && !special.active && focused && !blockMain && !busy && !inspect.actor &&
+        bool canMine = animate && !switching && !use.active && !special.active && focused && !blockMain && !busy && !inspect.actor &&
                        (item.isNull() || cfg->showArms) && grip != Grip::Reserved &&
                        secondary != Grip::Reserved && (miningEvent || digging || (attacking && grip == Grip::Blade) ||
                            ((state.mining.playing() || state.strike.playing()) && !swing.actor)) &&
@@ -721,21 +846,81 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
                 motion_detail::tuning(*cfg,false).rate,{strikeTick,strikeCritical,cube,false,grounded});
             if (hit.active && grip == Grip::Reserved) grip = Grip::General;
         } else state.strike.cancel();
-        if (out && in) {
-            auto const& selected = actor->getCarriedItem();
-            bool allowed = animate && !use.active && !special.active && !blockMain && cfg->showArms && !busy && !inspect.actor &&
-                !hit.active && !actor->mAttackAnim && !actor->mOAttackAnim && grip != Grip::Reserved &&
-                secondary != Grip::Reserved && !item.isNull() && (binding || item.getTypeName().starts_with("minecraft:"));
-            clipTime = state.equip.update(tick, ctx.mFrameAlpha, key.slot, key.item,
-                selected.isNull() ? -1 : int(selected.getId()), motion_detail::tuning(*cfg,false).rate,
-                allowed, out->speed, in->speed, out->length, in->length);
-            if (state.equip.phase != Equip::Idle)
-                playing = state.equip.phase == Equip::Lower ? out : in;
-        } else state.equip = {};
+        auto weapon=Change::kind(item.getTypeName());
+        auto offWeapon=Change::kind(other.getTypeName());
+        // Keep the last observed hands through draws, charges and drinks.
+        // A cancellation with consume.sync may itself be the slot change.
+        auto hold=Change::occupation(special,remaining>0 || blocking,consume.active,
+                                     use.active,consume.active?consume.left:useFrame.left);
+        bool changesAllowed=animate && cfg->showArms && !special.hideHands && !inspect.actor &&
+            !blockMain && !blockOff &&
+            (grip!=Grip::Reserved || weapon!=Change::Kind::Ordinary) &&
+            (secondary!=Grip::Reserved || offWeapon==Change::Kind::Shield) &&
+            (item.isNull() || binding || handItem(item.getTypeName()));
+        Change::Hands held{Equip::token(selected),Equip::token(secondaryStack)};
+        bool canPass=changesAllowed && hold==Change::Hold::Free && state.equip.wantsPass(held) &&
+            !binding && !riding && !input.swimming && !input.climbing &&
+            !input.crawling && !immersed && !actor->isGliding() && !stroke[0].weight && !stroke[1].weight &&
+            !low[0].active && !low[1].active && !cfg->blockedHand(selected.getTypeName(),secondaryStack.getTypeName()) &&
+            handoff.prepare(selected,secondaryStack,item,other,cfg->items3D);
+        change=state.equip.update(bankForEquip.get(),carried,actor->mLevel,view.owner,tick,ctx.mFrameAlpha,
+            motion_detail::tuning(*cfg,false).rate,held,
+            {Equip::token(item),Equip::token(other)},changesAllowed,canPass,
+            lanternMain && !selected.isNull() && third::lantern(selected.getTypeName()),
+            lanternOff && !secondaryStack.isNull() && third::lantern(secondaryStack.getTypeName()),
+            Change::kind(selected.getTypeName()),Change::kind(secondaryStack.getTypeName()),hold,
+            selectedVisual && state.display.forced);
+        if(changesAllowed && !change.mainActive && hold==Change::Hold::Free) {
+            if(hit.active)state.equip.rememberAction({hit.hand.arm,
+                Traversal::strikeGrip(hit.hand,item.getTypeName(),customModel)});
+            else if(mine.active)state.equip.rememberAction({mine.hand.arm,
+                item.isNull() || customModel?mine.hand.item:Traversal::toolGrip(mine.hand,item.getTypeName())});
+            else if(punch.active)state.equip.rememberAction({punch.travel,punch.travel});
+        }
+        playing=change.mainActive || change.offActive;
+        // The inventory already names the destination hand. During the
+        // transfer both wrists need the same tuning until the catch.
+        if (change.transfer && third::lantern(handoff.id)) {
+            if (!lights) lights=lanternMeshes.load();
+            lanternMain=lanternOff=bool(lights);
+        }
+        // Idle attachment handling is unchanged outside the equip window.
+        if (playing && grip==Grip::Reserved && weapon!=Change::Kind::Ordinary) grip=Grip::General;
+        if (playing && secondary==Grip::Reserved && offWeapon==Change::Kind::Shield) secondary=Grip::General;
+        // A right-hand throw-ready pose passes the bottle from the empty
+        // support hand. Never replace another stack for that gesture.
+        bool availablePose=cfg->items3D && cfg->showArms && animate && bankForEquip && !binding &&
+                           !blockMain && !blockOff && !actor->mRemoved;
+        bool freePose=!busy && !special.active && !use.active && !inspect.actor && !hit.active &&
+                      !mine.active && !punch.active && !blocking && !actor->mAttackAnim &&
+                      !actor->mOAttackAnim && !actor->mDestroyingBlock;
+        for (bool off : {false,true}) {
+            auto const& source=off ? other : item;
+            auto id=source.isNull() ? std::string{} : source.getTypeName();
+            if (!availablePose || potions::equip(id,off).empty() || (!off && !other.isNull()) ||
+                (!off && (!customModel || key!=carried || !potionModel(id,false))) ||
+                !potions::readySource(source,off?secondaryStack:selected,secondaryStack,off) ||
+                !potionModel(id,true)) {
+                state.ready[off]={};
+                continue;
+            }
+            bottleHands=thirdMeshes.load();
+            if (!bottleHands || !bottleHands->profiles.contains(id)) continue;
+            auto bottleKey=selection(*actor,source);
+            if (off) bottleKey.slot=-1;
+            ready=state.ready[off].update(bankForEquip.get(),bottleKey,aux(source),id,off,
+                tick,ctx.mFrameAlpha,motion_detail::tuning(*cfg,false).rate,
+                freePose && !change.transfer && (off || !change.mainActive || change.raising));
+            if (ready.active) {
+                if (off) change.offActive=false;
+                else change.mainActive=change.offActive=false;
+                playing=change.mainActive || change.offActive;
+            }
+        }
         // Explicit actions own their hands. Keep the background movement
         // clocks current so finishing an action does not restart a stroke.
         bool available=animate && cfg->showArms && !binding && grip!=Grip::Reserved && secondary!=Grip::Reserved;
-        bool occupied=busy || playing || inspect.actor || special.active || use.active ||
+        bool occupied=busy || playing || ready.active || inspect.actor || special.active || use.active ||
                       hit.active || mine.active || punch.active || actor->mAttackAnim || actor->mOAttackAnim;
         auto q=state.environment;
         q.dt=dt;
@@ -805,7 +990,8 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         grip, swing.forFrame(key.actor, tick),
         actor->mOAttackAnim, actor->mAttackAnim, main.mPreviousHeight, main.mHeight, view.sway
     };
-    if (playing) frame.previousHeight = frame.height = 1.f;
+    if(change.mainActive)frame.previousSwing=frame.swing=0.f;
+    if (selectedVisual || change.mainActive || lanternMain || (ready.active && !ready.left)) frame.previousHeight = frame.height = 1.f;
     Pose motion{}, offMotion{};
     float brace{};
     if (special.active || use.active) {
@@ -832,6 +1018,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             support.grip = secondary;
             support.previousHeight = off.mPreviousHeight;
             support.height = off.mHeight;
+            if(change.offActive || lanternOff)support.previousHeight=support.height=1.f;
             support.swing = support.previousSwing = 0;
             offMotion = sampleHand(support, {}, key.actor, *cfg, input, inspect, true, true, &left);
             if (other.isNull() && swordInspection(inspect.style)) {
@@ -844,17 +1031,26 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     Pass pass{actor, *screen.camera.worldMatrixStack, motion, item.isNull() ? -1 : int(item.getId()), !blockMain && cfg->showArms && !item.isNull(), offMotion, brace,
         {{}, brace > 0 ? supportOffset(motion, brace) : glm::vec3{0.f}},
         grip == Grip::Blade || grip == Grip::Pick || grip == Grip::Hammer || grip == Grip::Shovel};
-    if (pass.show && item.mItem && (binding || item.getTypeName().starts_with("minecraft:"))) {
+    if (pass.show && item.mItem && (binding || handItem(item.getTypeName()))) {
         pass.mount = grip == Grip::Blade ? Mount::Sword :
                     pass.sprite || item.mItem->isHandEquipped() ? Mount::Handle :
                     item.mBlock ? Mount::Block : Mount::Flat;
     }
+    if (selectedVisual) pass.switchVisual=&item;
     pass.binding = std::move(binding);
     pass.modelsEnabled = customModel && pass.show;
+    pass.companion=cfg->items3D && bool(meshes.load());
     if (pass.modelsEnabled) pass.drawBank=meshBank;
+    pass.offUseTicks=remaining;
+    RangedAttachment ranged;
+    if (rangedWeapon && pass.modelsEnabled) {
+        ranged=rangedAttachment(ctx,*actor,item,meshBank.get(),remaining,special.meshStarted);
+        attachment=ranged.model;
+    }
     if (attachment && pass.modelsEnabled) {
         pass.attachment = &item;
         pass.attachmentModel = attachment;
+        pass.attachmentFallback = ranged.fallback;
         pass.context = &ctx;
     }
     if (remaining > 0 && !item.isNull()) {
@@ -868,6 +1064,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     if (consume.active) {
         pass.consumeVisual=consumption.visual.get();
         pass.consumeLeft=consume.left;
+        pass.offCompleted=consume.left && consumption.completed;
         if (!consume.left && consumption.completed) {
             pass.useTicks=0;
             pass.elapsedUse=item.getTypeName()=="minecraft:honey_bottle" ? 40.f : 32.f;
@@ -940,9 +1137,17 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     pass.useArmFrame = pass.inspectMesh || (!pass.authored && !blockMain && !brace &&
                        (pass.mount != Mount::Native || item.isNull()));
     if (playing && pass.useArmFrame && !pass.inspectMesh) {
-        auto outgoing = equipFrame(bankForEquip->sample(*playing,clipTime,false),palmPosition(armModelFrame()));
-        pass.travel = travel * outgoing.arm;
-        pass.itemTravel = travel * outgoing.item;
+        if (change.mainActive) {
+            pass.changingMain=true;
+            pass.travel=travel*change.main.arm;
+            pass.itemTravel=travel*change.main.item;
+        }
+        if (change.offActive) {
+            pass.changingOff=true;
+            offArm=offTravel*change.off.arm;
+            pass.offTravel=offTravel*change.off.item;
+        }
+        if (change.transfer) pass.handoff=&handoff;
     }
     if (pass.useArmFrame && special.active) {
         pass.special = special;
@@ -1043,14 +1248,14 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             auto contact = glm::vec4(palmPosition(armModelFrame()),1.f);
             pass.itemTravel[3] += pass.travel*contact - pass.itemTravel*contact;
         }
-        if (!hit.active && low[1].active && stroke[1].weight == 0 && !blockOff) {
+        if (!change.offActive && !hit.active && low[1].active && stroke[1].weight == 0 && !blockOff) {
             offArm = pass.offTravel = armFrame(true) * low[1].arm * glm::inverse(armFrame(true));
             if (other.isNull()) {
                 pass.offTravel[3].y -= low[1].drop/16.f;
                 pass.sleeve = travelSleeve(wristMatrix(pass.motion)*pass.travel,wristMatrix(left,true)*pass.offTravel);
                 pass.brace = brace = 1.f;
             }
-        } else if (!hit.active && stroke[1].weight > 0 && !blockOff) {
+        } else if (!change.offActive && !hit.active && stroke[1].weight > 0 && !blockOff) {
             auto const& gripFrame = stroke[1].hand;
             auto support = Traversal::blend(offTravel,gripFrame.arm,stroke[1].weight);
             offArm = support;
@@ -1066,30 +1271,80 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         if (consume.left) {
             offArm=consume.hand.arm;
             pass.offTravel=consume.hand.item;
+            if (consume.dual && item.isNull() && !blockMain) {
+                pass.travel=consume.support.arm;
+                pass.itemTravel=consume.support.item;
+            }
         }
         else {
             pass.travel=consume.hand.arm;
             pass.itemTravel=consume.hand.item;
+            if (consume.dual && other.isNull() && !blockOff) {
+                offArm=consume.support.arm;
+                pass.sleeve=travelSleeve(pass.travel,offArm);
+                pass.brace=brace=consume.weight;
+            }
         }
     }
-    if (pass.useArmFrame && emptyWeight > 0)
+    if (pass.useArmFrame && !change.mainActive && emptyWeight > 0)
         pass.travel = emptyArmTravel(pass.travel,emptyWeight);
     if (pass.useArmFrame && !pass.authored && !pass.inspectMesh && !inspect.actor && !pass.binding) {
         pass.hideMain=world.hideMain;
         pass.hideOff=world.hideOff;
         if (lanternMain) {
-            LanternMotion::apply(pass.travel,pass.itemTravel,world.lantern[0],false,world.tuning[0]);
+            auto const* pose=&lights->arms[0];
+            if (change.mainActive) Change::pin(pass.travel,pass.itemTravel,LanternMotion::hook(false,pose));
+            LanternMotion::apply(pass.travel,pass.itemTravel,world.lantern[0],false,world.tuning[0],pose);
             if (brace>0 && other.isNull() && stroke[1].weight>0) {
                 auto support=offArm;
                 support[3].y-=1.f-stroke[1].weight;
                 pass.sleeve=travelSleeve(wristMatrix(pass.motion)*pass.travel,wristMatrix(left,true)*support);
             }
         }
-        if (lanternOff)
-            LanternMotion::apply(offArm,pass.offTravel,world.lantern[1],true,world.tuning[1]);
+        if (lanternOff) {
+            auto const* pose=&lights->arms[1];
+            if (change.offActive) Change::pin(offArm,pass.offTravel,LanternMotion::hook(true,pose));
+            LanternMotion::apply(offArm,pass.offTravel,world.lantern[1],true,world.tuning[1],pose);
+        }
         if (world.hideOff && !other.isNull() && stroke[1].weight>0 && !brace) {
             pass.sleeve=travelSleeve(wristMatrix(pass.motion)*pass.travel,wristMatrix(left,true)*offArm);
             pass.brace=brace=1.f;
+        }
+    }
+    if (ready.active && pass.useArmFrame && !pass.inspectMesh) {
+        if (ready.left) {
+            offArm=offTravel*ready.hand.arm;
+            pass.offTravel=offTravel*ready.hand.item;
+        } else {
+            pass.travel=travel*ready.hand.arm;
+            pass.itemTravel=travel*ready.hand.item;
+            offArm=offTravel*ready.support.arm;
+            pass.sleeve=travelSleeve(wristMatrix(pass.motion)*pass.travel,wristMatrix(pass.other,true)*offArm);
+            pass.brace=brace=1.f;
+            if (ready.transfer) {
+                pass.hideMain=true;
+                if (glm::all(glm::greaterThan(ready.supportScale,glm::vec3{.0001f}))) {
+                    auto grip=potions::scaleItem(ready.support.item,ready.supportScale,true);
+                    pass.transfer=&item;
+                    pass.transferPose=wristMatrix(pass.other,true)*offTravel*grip*
+                        bottleHands->profiles.at(item.getTypeName());
+                    pass.transferBank=std::move(bottleHands);
+                    pass.context=&ctx;
+                }
+            }
+        }
+    }
+    if (pass.useArmFrame && (consume.active || use.active || ready.active)) {
+        auto scale=consume.active ? consume.scale : use.active ? use.scale : ready.scale;
+        if (scale!=glm::vec3{1}) {
+            bool off=consume.active ? consume.left : use.active ? useFrame.left : ready.left;
+            if (glm::any(glm::lessThanEqual(scale,glm::vec3{.0001f}))) {
+                if (off) pass.hideOff=true;
+                else pass.hideMain=true;
+            } else {
+                auto& matrix=off ? pass.offTravel : pass.itemTravel;
+                matrix=potions::scaleItem(matrix,scale,off);
+            }
         }
     }
     if (tuned != profiles::Pose{}) {
@@ -1101,6 +1356,9 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         } else {
             pass.travel = arm * pass.travel;
             pass.itemTravel = arm * pass.itemTravel * itemAdjust;
+            // Both sleeves inherit the edited arm transform. The pickaxe
+            // prop is submitted separately in camera space.
+            if (pass.inspectMesh && pass.prop) pass.propPose = arm * pass.propPose;
         }
     }
     if (tunedOff != profiles::Pose{}) {
@@ -1108,7 +1366,28 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         pass.offTravel = adjustment * pass.offTravel * editor::delta(tunedOff.item,{});
         offArm = adjustment * offArm;
     }
-    if (pass.useArmFrame && !other.isNull() && (!busy || consume.active) && !inspect.actor && !blockOff &&
+    if (pass.handoff) {
+        auto rightFrame=wristMatrix(pass.motion);
+        auto leftFrame=wristMatrix(pass.other,true);
+        pass.sleeve=travelSleeve(rightFrame*pass.travel,leftFrame*offArm);
+        pass.brace=brace=1.f;
+        handoff.place(change,rightFrame*pass.itemTravel,leftFrame*pass.offTravel,
+                      lights && third::lantern(handoff.id) ? &lights->arms : nullptr);
+    }
+    // Shield guarding and the following idle frames use the same wrist.
+    // Draw after the hand editor, so the sleeve and shield share its offset.
+    if (pass.useArmFrame && !other.isNull() && other.getTypeName()=="minecraft:shield" &&
+        cfg->showArms && !blockOff && !pass.binding && !pass.authored && !inspect.actor &&
+        !pass.handoff && !items::lookup("minecraft:shield")) {
+        if (auto model=localAttachment(ctx,other,nullptr)) {
+            pass.offAttachment=&other;
+            pass.offAttachmentModel=model;
+            pass.context=&ctx;
+            pass.sleeve=travelSleeve(wristMatrix(pass.motion)*pass.travel,wristMatrix(pass.other,true)*offArm);
+            pass.brace=brace=1.f;
+        }
+    }
+    if (pass.useArmFrame && !other.isNull() && (!busy || consume.active || change.offActive) && !inspect.actor && !blockOff &&
         cfg->showArms && !pass.authored && !pass.binding && !pass.brace) {
         auto id = other.getTypeName();
         auto banks = thirdBank(id,cfg->items3D);
@@ -1126,12 +1405,16 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             }
         }
     }
+    if(pass.changingOff && !pass.brace && !other.isNull()) {
+        pass.sleeve=travelSleeve(wristMatrix(pass.motion)*pass.travel,wristMatrix(pass.other,true)*offArm);
+        pass.brace=brace=1.f;
+    }
     // The first-person controller can hide even an empty slot. Request
     // the skin and sleeve explicitly after held-item transforms are set.
     if (item.isNull() && !blockMain) pass.show = true;
     // The baked mesh and the skin already share the sampled wrist motion.
     // Keep Bedrock's additional attack rotation out of this draw alone.
-    pass.ownsAttack = pass.useArmFrame && (hit.active || mine.active || punch.active || special.active || use.active || consume.active);
+    pass.ownsAttack = pass.useArmFrame && (change.mainActive || hit.active || mine.active || punch.active || special.active || use.active || consume.active);
     ArmVisibility playerVisible(*actor->mMolangVariables, pass.show, brace, pass.sleeve, pass.gripPose, pass.ownsAttack);
     struct Reset {
         ~Reset() { current = nullptr; }
@@ -1139,6 +1422,14 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     pass.playerVisibility=&playerVisible;
     current = &pass;
     draw();
+    // The old stack may still be empty or batched into the player. Only
+    // issue a missing item pass after seeing the player's actual palm.
+    if (pass.switchVisual && !pass.switchDrawn && !pass.attachmentDrawn && pass.hasPalm &&
+        !pass.switchVisual->isNull() && !pass.hideMain && !pass.handoff)
+        renderItem(ctx,*actor,*pass.switchVisual,false,ItemContextFlags::FirstPersonPass,false,true);
+    // Between two native hand updates both callbacks can be absent.
+    if (pass.handoff && pass.hasPalm && !pass.handoff->attempted)
+        pass.handoff->draw(ctx,*actor,pass.cameraFrame);
     // A last bite can empty the inventory slot before the end clip.
     // Only supply a missing first-person draw if the arm rendered and the
     // native main-hand item callback did not run. Never change the slot.
@@ -1160,7 +1451,7 @@ LL_TYPE_INSTANCE_HOOK(ArmModel, ll::memory::HookPriority::Normal, DataDrivenMode
         if ((data.mActor && data.mActor != current->player) || data.mItemStack->isNull() ||
             data.mItemStack->getId() != current->mainId) return draw();
     } else if (data.mActor != current->player) return draw();
-    if (!isItem && current->mount != Mount::Native && !current->stack.stack->empty()) {
+    if (!isItem && (current->mount != Mount::Native || current->handoff) && !current->stack.stack->empty()) {
         current->palm = palmPosition(current->useArmFrame ? armModelFrame() : *current->stack.getTop()._m);
         current->hasPalm = true;
     }
@@ -1209,17 +1500,31 @@ LL_TYPE_INSTANCE_HOOK(ArmModel, ll::memory::HookPriority::Normal, DataDrivenMode
         current->applied = true;
         // This client batches attachables into the player draw. Let the
         // original show through whenever the wrist replacement is unavailable.
-        if (current->attachment && drawAttachment(*current)) {
-            current->playerVisibility->replaceAttachment();
-            if (separate) visible.replaceAttachment();
+        for (bool off : {false,true}) {
+            bool stale=!off && current->switchVisual && !current->attachment;
+            if (!stale && !(off ? current->offAttachment : current->attachment)) continue;
+            auto id=ArmVisibility::attachmentIndex(off);
+            if (id==MolangVariableIndex::Unknown || (!stale && !drawAttachment(*current,off))) continue;
+            current->playerVisibility->replaceAttachment(off,id);
+            if (separate) visible.replaceAttachment(off,id);
         }
         draw();
+        if (current->transfer && current->transferBank) {
+            auto const& bottle=*std::exchange(current->transfer,nullptr);
+            auto const& left=current->transferBank->left;
+            auto id=bottle.getTypeName();
+            auto model=left.find(id);
+            if (model==left.end() || !drawDisplay(*current->context,*current->player,bottle,left,model,
+                                                 id,false,0,current->cameraFrame*current->transferPose))
+                current->hideMain=false;
+        }
         if ((current->inspectMesh || current->special.active || current->use.active) && current->prop) {
             auto const* prop = std::exchange(current->prop,nullptr);
             auto propScope = current->stack.push(false);
             auto& frame = *current->stack.getTop()._m;
             frame = current->cameraFrame * current->propPose;
             auto id = prop->getTypeName();
+            if (current->special.active && id=="minecraft:arrow" && !drawHandArrow(*current)) return;
             if (id == "minecraft:diamond" || id == "minecraft:flint") {
                 if ((current->modelsEnabled || id=="minecraft:diamond") &&
                     drawLeftProp(*current->context,current->tick,id)) return;
@@ -1253,8 +1558,26 @@ LL_TYPE_INSTANCE_HOOK(HeldItem, ll::memory::HookPriority::Normal, ItemInHandRend
         &*ctx.mScreenContext.camera.worldMatrixStack != &current->stack)
         return origin(ctx, actor, incoming, json, flags, asIs, main);
     if (itemScope.outer && (main ? current->hideMain : current->hideOff)) return;
+    if (itemScope.outer && (main ? current->attachmentDrawn : current->offAttachmentDrawn)) {
+        auto replaced=main ? current->attachment : current->offAttachment;
+        if (replaced && !incoming.isNull() && incoming.getId()==replaced->getId() &&
+            incoming.getAuxValue()==replaced->getAuxValue()) return;
+    }
+    if (auto* hand=current->handoff; hand && itemScope.outer && hand->matches(incoming) &&
+        !(unsigned(flags)&unsigned(ItemContextFlags::Glint)) && !current->view->stack->empty() &&
+        !current->stack.stack->empty() && hand->draw(ctx,actor,armToWorld(*current->view->getTop()._m))) return;
     bool replacement=current->consumeVisual && main!=current->consumeLeft && itemScope.outer;
-    auto const& item=replacement?*current->consumeVisual:incoming;
+    bool switching=main && itemScope.outer && current->switchVisual && !replacement;
+    auto const& item=replacement ? *current->consumeVisual : switching ? *current->switchVisual : incoming;
+    if (switching) {
+        if (current->switchDrawn || current->attachmentDrawn || item.isNull() ||
+            (unsigned(flags)&unsigned(ItemContextFlags::Glint))) return;
+        current->switchDrawn=true;
+        // Incoming flags describe the obsolete stack, which can be a
+        // block or a model with its own attachable. Use a plain hand pass.
+        json=false;
+        asIs=false;
+    }
     if (replacement) {
         current->consumeDrawn=true;
         if (item.isNull()) return;
@@ -1270,14 +1593,21 @@ LL_TYPE_INSTANCE_HOOK(HeldItem, ll::memory::HookPriority::Normal, ItemInHandRend
         auto model = bank.find(id);
         if (model!=bank.end()) {
             auto camera = armToWorld(*current->view->getTop()._m);
-            if (drawDisplay(ctx,actor,item,bank,model,id,false,0,camera*current->offModel)) return;
+            if (drawDisplay(ctx,actor,item,bank,model,id,false,current->offUseTicks,
+                            camera*current->offModel,current->offCompleted)) return;
         }
     }
     if (main && !item.isNull() && item.getId() == current->mainId) {
         if (current->special.hideItem && !current->special.left) return;
         auto motion = current->authored ? current->matrices.item : wristMatrix(current->motion) * current->itemTravel;
-        if (current->useArmFrame) motion = current->cameraFrame * motion;
-        if (current->hasPalm && !current->stack.stack->empty()) {
+        // Rapid changes can deliver the item before the player model.
+        // Use the same fixed arm bind without faking an observed skin draw.
+        bool early=current->changingMain && !current->hasPalm && current->useArmFrame &&
+                   !current->view->stack->empty();
+        if (early) current->palm=palmPosition(armModelFrame());
+        if (current->useArmFrame)
+            motion=(early ? armToWorld(*current->view->getTop()._m) : current->cameraFrame)*motion;
+        if ((current->hasPalm || early) && !current->stack.stack->empty()) {
             auto scope = current->stack.push(false);
             auto& frame = *current->stack.getTop()._m;
             if (current->useArmFrame && current->modelsEnabled && !current->view->stack->empty()) {
@@ -1329,7 +1659,8 @@ LL_TYPE_INSTANCE_HOOK(HeldItem, ll::memory::HookPriority::Normal, ItemInHandRend
             if (current->useArmFrame && current->mount == Mount::Flat && !json && !asIs) {
                 frame = motion * legacySpriteFrame();
             } else {
-                frame = heldFrame(motion, current->palm, current->mount);
+                frame = heldFrame(motion, current->palm, current->mount,
+                                  current->mount==Mount::Handle && !current->binding && reverseToolFace(item.getTypeName()));
                 if (current->useArmFrame && current->mount == Mount::Flat && json && asIs && item.mItem) {
                     auto transform = item.mItem->getItemTransform(ItemTransformType::FirstPersonRightHand,1.f);
                     frame = componentFrame(motion, *transform._m, frame);
@@ -1350,13 +1681,17 @@ LL_TYPE_INSTANCE_HOOK(HeldItem, ll::memory::HookPriority::Normal, ItemInHandRend
         return drawWithMatrix(current->stack, motion, current->applied, draw);
     }
     auto pose = main ? current->motion : current->other;
-    drawWithMatrix(current->stack, wristMatrix(pose,!main) * (main ? current->travel : current->offTravel),
-                   current->applied, draw);
+    auto delta=wristMatrix(pose,!main) * (main ? current->travel : current->offTravel);
+    if (!main && current->changingOff && !current->view->stack->empty()) {
+        auto camera=armToWorld(*current->view->getTop()._m);
+        delta=camera*delta*glm::inverse(camera);
+    }
+    drawWithMatrix(current->stack,delta,current->applied,draw);
 }
 
 class Mod {
     uses::Hooks useHooks;
-    bool swing{}, arm{}, held{}, first{}, environment{};
+    bool swing{}, arm{}, held{}, first{}, environment{},worldBow{};
 public:
     static Mod& instance() {
         static Mod mod;
@@ -1393,6 +1728,11 @@ public:
         }
         loadThird(mod);
         loadLanterns(mod);
+        if (auto banks=thirdMeshes.load(); !worldBow && banks &&
+            (third::bow::complete(*banks,false) || third::bow::complete(*banks,true))) {
+            worldBow=WorldBow::hook()>=0;
+            if (!worldBow)mod.getLogger().warn("Keeping native third-person bows");
+        }
         if (epicOwner() == Owner::Legacy) {
             ll::mod::NativeMod::current()->getLogger().info(
                 "First-person motion paused. This Epic Fight version does not report combat mode.");
@@ -1422,6 +1762,7 @@ public:
         taps = 0;
         if (keyboard && ll::event::EventBus::getInstance().removeListener(keyboard)) keyboard.reset();
         if (first && FirstPerson::unhook()) first = false;
+        if (worldBow && WorldBow::unhook()) worldBow=false;
         if (held && HeldItem::unhook()) held = false;
         if (arm && ArmModel::unhook()) arm = false;
         if (environment && ObserveEnvironment::unhook()) environment = false;
@@ -1431,7 +1772,7 @@ public:
         reactions = {};
         for (auto& prop : props) prop.clear();
         bool editorStopped = editor::stop();
-        return settings::stop() && usesStopped && editorStopped && !keyboard && !first && !held && !arm && !swing && !environment;
+        return settings::stop() && usesStopped && editorStopped && !keyboard && !first && !held && !arm && !swing && !environment && !worldBow;
     }
 };
 } // namespace client

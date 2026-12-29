@@ -3,10 +3,17 @@
 #include "Motion.h"
 #include "ArmFrame.h"
 #include <glm/gtc/matrix_transform.hpp>
+#include <string_view>
 
 namespace punchy {
 
 enum class Mount { Native, Handle, Sword, Flat, Block };
+
+// Bedrock's flat tool texture has the cutting edge on the opposite
+// diagonal to Java's handheld display. Do not turn baked 3D geometry.
+constexpr bool reverseToolFace(std::string_view id) {
+    return id.starts_with("minecraft:") && (id.ends_with("_axe") || id.ends_with("_hoe"));
+}
 
 // Generated items in Punchy use the third-person item display in the
 // first-person arm. Model units are sixteenths of a block.
@@ -63,7 +70,7 @@ inline glm::vec3 nativeContact(Mount mount) {
     return {-.563f,-.615f,.51f};
 }
 
-inline glm::mat4 heldFrame(glm::mat4 const& motion, glm::vec3 palm, Mount mount) {
+inline glm::mat4 heldFrame(glm::mat4 const& motion, glm::vec3 palm, Mount mount, bool reverseFace=false) {
     // RenderItem receives an independent equip/swing transform. Use the
     // native bind orientation once and let the arm own those animations.
     static auto const bind = [] {
@@ -98,6 +105,13 @@ inline glm::mat4 heldFrame(glm::mat4 const& motion, glm::vec3 palm, Mount mount)
             return glm::scale(m,glm::vec3{1.4283f});
         }();
         frame *= toolFrame;
+        if (reverseFace) {
+            // A half turn about the diagonal through the handle exchanges
+            // the two texture axes without moving the grip or mirroring UVs.
+            static auto const halfTurn=glm::rotate(glm::mat4{1},glm::radians(180.f),
+                glm::normalize(glm::vec3{0, .422618f+.906308f, .422618f-.906308f}));
+            frame *= halfTurn;
+        }
     }
     return glm::translate(frame,-nativeContact(mount)) * bind;
 }

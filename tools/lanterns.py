@@ -74,9 +74,33 @@ def grip_profile(model, profile, hand):
     return result
 
 
-def build(pack, punchy, out):
+def tuning(punchy, punched):
     template = "resourcepacks/punchy/assets/minecraft/punchy/compat/tuning_template.json"
-    profiles = json.loads(punchy.read(template))["item"]["LANTERN"]["transforms"]
+    default = json.loads(punchy.read(template))["item"]["LANTERN"]
+    path = "assets/minecraft/punchy/compat/punchy_lantern.json"
+    if punched is None or path not in punched.namelist():
+        return default["transforms"], b""
+    entries = json.loads(punched.read(path))["itemSpecific"]
+    # One spring and one pair of arms persist across finish changes.
+    # Reject mixed sets instead of applying the wrong pivot to a variant.
+    def pair(item):
+        values = entries.get(item, {})
+        return tuple(values.get(key, default[key]) for key in ("transforms","armTransforms"))
+    profiles, arms = pair("minecraft:lantern")
+    if any(pair(item) != (profiles, arms) for item in MODELS):
+        raise ValueError("Mixed lantern grip profiles")
+    trailer = bytearray(b"LAP1")
+    for hand in ("right","left"):
+        arm, item = arms[hand], profiles[hand]
+        if arm["scale"] != 1 or any(arm["pivot"+c] != 0 for c in "XYZ"):
+            raise ValueError("Unsupported lantern arm pivot or scale")
+        trailer.extend(profile_values(arm))
+        trailer.extend(struct.pack("<4f",item["scale"],*(item["pivot"+c] for c in "XYZ")))
+    return profiles, trailer
+
+
+def build(pack, punchy, out, *, punched=None):
+    profiles, trailer = tuning(punchy, punched)
     profile_values(profiles["left"])
     profile_values(profiles["right"])
     count = struct.pack("<I", len(MODELS))
@@ -119,7 +143,9 @@ def build(pack, punchy, out):
     for hand, buf in caches.items():
         name = f"lanterns_third_{hand}.bin" if hand else "lanterns.bin"
         (config/name).write_bytes(buf)
-    (config/"lanterns_offhand.bin").write_bytes(offhand)
+    # Keep the arm data and both pivots in this same set. A normal export
+    # without a compatibility pack remains byte-identical to the old bank.
+    (config/"lanterns_offhand.bin").write_bytes(offhand + trailer)
     return {"ids": sorted(MODELS), "textures": len(used), "quads_per_bank": quads}
 
 
@@ -128,6 +154,12 @@ if __name__ == "__main__":
     parser.add_argument("lanterns", type=Path)
     parser.add_argument("punchy", type=Path)
     parser.add_argument("out", type=Path)
+    parser.add_argument("--punched", type=Path, help="Optional Punched J3DS lantern and arm tuning")
     args = parser.parse_args()
     with ZipFile(args.lanterns) as pack, ZipFile(args.punchy) as punchy:
-        print(json.dumps(build(pack, punchy, args.out), indent=2))
+        if args.punched:
+            with ZipFile(args.punched) as patch:
+                result = build(pack, punchy, args.out, punched=patch)
+        else:
+            result = build(pack, punchy, args.out)
+        print(json.dumps(result, indent=2))

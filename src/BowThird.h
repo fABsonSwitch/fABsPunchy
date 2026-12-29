@@ -1,0 +1,96 @@
+#pragma once
+#include "ThirdPerson.h"
+#include "AttachableMesh.h"
+
+namespace punchy::third::bow {
+// Both views share mesh names, but first-person animation cues must
+// not delay an observed archer's draw.
+template<class Banks> bool complete(Banks const& banks,bool crossbow) {
+    for (int i=crossbow?4:0;i<(crossbow?10:4);++i) {
+        auto id=attachable::rangedFrames[i].key;
+        if (!banks.right.contains(id) || !banks.left.contains(id)) return false;
+    }
+    return true;
+}
+constexpr bool enabled(Owner owner,bool blocked,bool provider,bool enchanted) {
+    return !blocked && !provider && !enchanted &&
+           (owner==Owner::Standalone || owner==Owner::Idle || owner==Owner::Build);
+}
+inline int pull(int used,float partial) {
+    if (used<0 || !(partial>=0 && partial<=1)) return -1;
+    // 0.65 and 0.9 of the 20-tick draw. Keep the partial tick for
+    // callers that interpolate all the way to the next simulation tick.
+    double t=double(used)+partial;
+    return t>=18 ? 3 : t>=13 ? 2 : 1;
+}
+constexpr int ammo(std::string_view loaded) {
+    if (loaded.empty() || loaded=="minecraft:air")return 0;
+    if (loaded=="minecraft:arrow" || loaded=="minecraft:tipped_arrow")return 8;
+    if (loaded=="minecraft:fireworks" || loaded=="minecraft:firework_rocket")return 9;
+    return -1;
+}
+constexpr int replicated(int frame,bool charging,bool secondBow,bool crossbow=false) {
+    // Stock controllers select default and pulling_0..2 with
+    // query.get_animation_frame. Crossbow frames 4/5 are arrow/rocket.
+    if (frame<0 || frame>(crossbow?5:3) || (!frame && charging) || (frame && secondBow))return -1;
+    return frame+(crossbow?4:0);
+}
+
+// An attachable receives the actor root before the native item transform.
+// Validate its physical parent and grip instead of treating the actor
+// root as an ItemInHandRenderer sprite matrix.
+inline std::optional<glm::mat4> pose(bool player,mob::Layout layout,size_t count,bool left,
+        glm::mat4 const& root,glm::mat4 const& body,glm::mat4 arm,glm::mat4 const& jointMatrix,
+        glm::vec3 rest) {
+    using mob::Rig;
+    if (!finite(root) || !finite(arm) || !finite(body) || !finite(jointMatrix) ||
+        !(std::abs(glm::determinant(glm::mat3(root)))>1.e-7f) ||
+        !(std::abs(glm::determinant(glm::mat3(arm)))>1.e-7f))return {};
+    auto samePoint=[](glm::vec3 a,glm::vec3 b){
+        return glm::all(glm::lessThan(glm::abs(a-b),glm::vec3{.001f}));
+    };
+    float side=left?1.f:-1.f;
+    bool slim=false;
+    glm::vec3 grip{side,7,1};
+    auto kind=layout.rig;
+    if (player) {
+        if (count!=17 && count!=22 && count!=26)return {};
+        slim=samePoint(rest,{side*5,-2.5f,0});
+        if(!slim && !samePoint(rest,{side*5,-2,0}))return {};
+        if(count!=17)grip.z=0;
+    } else {
+        if (kind==Rig::Ground || kind==Rig::Native || !layout.matches(count) || (left && layout.single))return {};
+        if(kind==Rig::Vex) {
+            if (!samePoint(rest,{side*1.75f,3.75f,0}))return {};
+            grip={side*.25f,2.75f,0};
+        } else {
+            if (!samePoint(rest,{side*(kind==Rig::Parched?5.5f:5.f),-2,0}) &&
+                !samePoint(rest,{side*5,22,0})) return {};
+            if(!left && kind==Rig::Illager)grip={-.5f,6,.5f};
+            if(!left && kind==Rig::WitherSkeleton)grip.x=0;
+        }
+    }
+    // animation.player.bow_equipped rotates rightitem by -10 degrees
+    // around Y. Its shoulder already includes the aiming animation.
+    auto local=glm::inverse(arm)*jointMatrix;
+    glm::vec3 x=local[0];
+    if (!finite(local) || !samePoint(local[3],grip) || !samePoint(local[1],{0,1,0}) ||
+        !samePoint(local[2],{-x.z,0,x.x}) || std::abs(x.y)>.001f ||
+        std::abs(glm::dot(x,x)-1.f)>.001f || x.x<.984f ||
+        ((!player || left) && !samePoint(x,{1,0,0})))return {};
+    for (int i=0;i<3;++i)arm[3][i]/=16.f;
+    auto out=root*arm;
+    if(slim)out[3]+=root*(body[0]*(-side*.5f/16));
+    if(!player && (kind==Rig::Skeleton || kind==Rig::WitherSkeleton || kind==Rig::Parched))
+        out[3]+=root*(body[0]*(-side/16));
+    if(!player && kind==Rig::Vex) {
+        out=glm::scale(out,glm::vec3{.55f});
+        out=glm::translate(out,glm::vec3{-side*.75f,-2.5f,1.25f}/16.f);
+    }
+    out=glm::translate(out,glm::vec3{side,10,-2}/16.f);
+    out=glm::rotate(out,glm::radians(-90.f),{1,0,0});
+    out=glm::rotate(out,glm::radians(180.f),{0,1,0});
+    if(!finite(out))return {};
+    return glm::scale(out,glm::vec3{1.f/16});
+}
+} // namespace punchy::third::bow

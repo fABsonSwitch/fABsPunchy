@@ -61,9 +61,14 @@ inline Library read(std::filesystem::path const& source) {
             if (version>=0x334d4850u) batch.flags=number(uint8_t{});
             if (batch.flags>7) throw std::runtime_error("Unsupported mesh material");
             auto size = number(uint32_t{});
-            if (id.size()!=24 || id.find_first_not_of("0123456789abcdef")!=id.npos || !size || size>16384)
-                throw std::runtime_error("Invalid mesh texture or size");
-            batch.texture = "textures/punchy/items/" + id;
+            bool bow=version==0x334d4850u && (entry->first=="minecraft:bow" ||
+                entry->first=="minecraft:bow#pulling_0" || entry->first=="minecraft:bow#pulling_1" ||
+                entry->first=="minecraft:bow#pulling_2");
+            bool native=bow && (id=="blocks/log_oak" || id=="blocks/log_birch_top" ||
+                id=="blocks/cactus_side" || id=="blocks/stone" || id=="items/arrow");
+            if ((!native && (id.size()!=24 || id.find_first_not_of("0123456789abcdef")!=id.npos)) ||
+                !size || size>16384) throw std::runtime_error("Invalid mesh texture or size");
+            batch.texture = (native ? "textures/" : "textures/punchy/items/") + id;
             batch.quads.resize(size);
             f.read(reinterpret_cast<char*>(batch.quads.data()),size*sizeof(Quad));
             for (auto const& q : batch.quads) for (auto const& v : q) {
@@ -75,5 +80,7 @@ inline Library read(std::filesystem::path const& source) {
     if (f.peek()!=std::char_traits<char>::eof()) throw std::runtime_error("Unexpected mesh data");
     return out;
 }
+bool requestTextures(BaseActorRenderContext& ctx, Library const& library);
+void requestTextures(BaseActorRenderContext& ctx, Model const& model);
 bool draw(BaseActorRenderContext& ctx, Model const& model, int tick, uint32_t tint=0x385dc6, Actor* holder=nullptr);
 } // namespace punchy::models

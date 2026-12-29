@@ -5,6 +5,12 @@
 namespace punchy {
 enum class Owner { Standalone, Build, Idle, Combat, Legacy, Moves };
 
+// Epic Fight controls the mode in both cases. Punchy still owns the
+// same first-person hands in build mode and an idle combat view.
+constexpr bool sameEquipProvider(Owner a,Owner b) {
+    return a==b || (a==Owner::Build && b==Owner::Idle) || (a==Owner::Idle && b==Owner::Build);
+}
+
 struct View {
     Owner owner{};
     bool sway{true};

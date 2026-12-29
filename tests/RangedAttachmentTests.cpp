@@ -1,0 +1,86 @@
+#include "AttachableMesh.h"
+#include "SpecialRoute.h"
+#include <cassert>
+#include <iostream>
+
+using namespace punchy;
+using namespace punchy::attachable;
+
+int main(int argc,char** argv) {
+    if (argc<2 || argc>3) return 2;
+    auto bank=clips::Bank::read(argv[1]);
+    int frames=0;
+    for (bool cross:{false,true}) for (int quick=0;quick<=3;++quick) {
+        SpecialRoute route;
+        SpecialRoute::Input q;
+        q.id=cross?"minecraft:crossbow":"minecraft:bow";
+        q.key={1,0,0,10};
+        q.usingItem=true;
+        q.quickCharge=quick;
+        int charge=25-5*quick;
+        for (int t=0;t<35;++t) {
+            q.elapsed=t;
+            if (cross && t>=charge) {
+                q.charged=true;
+                q.usingItem=false;
+            }
+            for (int frame=0;frame<8;++frame) {
+                float partial=frame/8.f;
+                auto action=route.update(&bank,q,t,partial,1.f);
+                auto actual=rangedFrame(cross,t,quick,q.charged?"minecraft:arrow":"",action.meshStarted);
+                int expected;
+                if (!cross) expected=t<10?0:t<23?1:t<28?2:3;
+                else if(q.charged)expected=8;
+                else if((t+partial)*1.25f/charge<.7917f)expected=4;
+                else expected=t*100<58*charge?5:6;
+                assert(actual==expected);
+                ++frames;
+            }
+        }
+    }
+    assert(rangedFrame(false,-1,0,"",true)==0);
+    assert(rangedFrame(true,-1,0,"",false)==4);
+    assert(rangedFrame(true,25,0,"",true)==7);
+    assert(rangedFrame(true,1,0,"minecraft:fireworks",false)==9);
+    assert(rangedFrame(true,-1,0,"minecraft:firework_rocket",false)==9);
+    assert(rangedFrame(true,1,0,"minecraft:arrow",false)==8);
+    int vertices=0;
+    for (auto const& frame:rangedFrames) {
+        auto display=rangedDisplay(frame.key.starts_with("minecraft:crossbow"));
+        std::array<unsigned char,256> alpha{};
+        if (argc==3) {
+            auto file=std::filesystem::path(frame.texture).filename().string()+".alpha";
+            std::ifstream input(std::filesystem::path(argv[2])/file,std::ios::binary);
+            if (!input.read(reinterpret_cast<char*>(alpha.data()),alpha.size()) || input.peek()!=EOF) return 2;
+        } else {
+            for (int i=0;i<16;++i)alpha[i*17]=255;
+            for(int i=3;i<14;++i)alpha[16*5+i]=255;
+        }
+        auto model=spriteMesh(frame.texture,display,16,alpha);
+        assert(model.size()==1 && model.front().texture==frame.texture);
+        auto inv=glm::inverse(display);
+        int faces[16][16]{};
+        for (auto const& quad:model.front().quads) {
+            glm::vec3 p[4]{};
+            for(int i=0;i<4;++i) {
+                auto const& v=quad[i];
+                assert(v.u>=0 && v.u<=1 && v.v>=0 && v.v<=1);
+                p[i]=glm::vec3(inv*glm::vec4(v.x,v.y,v.z,1));
+                ++vertices;
+            }
+            if (std::abs(p[0].z-p[2].z)>.9f) continue;
+            assert(std::abs(std::abs(p[0].z)-.49f)<1.e-5f);
+            float lo=16,hi=0,y=16;
+            for(int j=0;j<4;++j) {
+                assert(std::abs(p[j].x+8-quad[j].u*16)<.00001f);
+                assert(std::abs(8-p[j].y-quad[j].v*16)<.00001f);
+                lo=std::min(lo,quad[j].u*16);
+                hi=std::max(hi,quad[j].u*16);
+                y=std::min(y,quad[j].v*16);
+            }
+            for(int x=int(lo);x<int(hi);++x) ++faces[int(y)][x];
+        }
+        for(int y=0;y<16;++y)for(int x=0;x<16;++x) assert(faces[y][x]==2*(alpha[y*16+x]>=128));
+    }
+    std::cout<<"Passed "<<frames<<" bow and crossbow subframes, ten texture states, "<<vertices<<" vertices\n";
+}

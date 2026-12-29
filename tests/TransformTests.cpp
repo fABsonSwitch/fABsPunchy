@@ -79,6 +79,23 @@ int main() {
         return glm::mat3(heldFrame(glm::mat4{1},hand,mount)*glm::inverse(native));
     };
     auto bladeUp = glm::normalize(viewBasis(Mount::Sword)[1]);
+    {
+        check(reverseToolFace("minecraft:diamond_hoe") && reverseToolFace("minecraft:copper_axe") &&
+              !reverseToolFace("minecraft:iron_pickaxe") && !reverseToolFace("other:iron_axe"),
+              "only flat vanilla hoes and axes turn around the handle");
+        auto grip=glm::vec4(nativeContact(Mount::Handle),1);
+        auto shaft=glm::vec4{0,.422618f+.906308f,.422618f-.906308f,0};
+        auto edge=glm::vec4{0,.422618f-.906308f,-.906308f-.422618f,0};
+        bool aligned=true;
+        for(int i=-180;i<=180;i+=3) {
+            auto arm=wristMatrix({.03f,.12f,-.05f,15.f,float(i)*.7f,float(i)});
+            auto a=heldFrame(arm,palmAnchor,Mount::Handle)*glm::inverse(native);
+            auto b=heldFrame(arm,palmAnchor,Mount::Handle,true)*glm::inverse(native);
+            aligned &= glm::length(a*grip-b*grip)<.00001f && glm::length(a*shaft-b*shaft)<.00001f &&
+                       glm::length(a*edge+b*edge)<.00001f && glm::determinant(a)*glm::determinant(b)>0;
+        }
+        check(aligned,"tool cutting edge reversed while preserving grip, shaft and winding");
+    }
     auto blockUp = glm::normalize(viewBasis(Mount::Block)[1]);
     check(bladeUp.x > .22f && bladeUp.x < .25f && bladeUp.y > .96f,
           "sword is upright beside the cuff");

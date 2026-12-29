@@ -30,7 +30,7 @@ public:
     void clear() {*this={};}
     Frame update(clips::Bank const* bank, Selection key, void const* level, Owner provider, int tick, float partial,
                  float rate, Stack const& main, Stack const& off, Stack const& inUse,
-                 Use kind, bool active, bool held, bool left, bool allowed) {
+                 Use kind, bool active, bool held, bool left, bool allowed, int potionTicks=-1) {
         if (!allowed || !bank || !level || !key.actor || tick<0 ||
             (provider!=Owner::Standalone && provider!=Owner::Build && provider!=Owner::Idle)) {
             clear();
@@ -51,6 +51,11 @@ public:
         auto const& selected=hand?off:main;
         key.item=selected.isNull()?-1:selected.getId();
         bool swapped=original && !same(*original,selected) && same(*original,hand?main:off);
+        // Holding Use through a same-slot replacement is not proof of a
+        // finished drink. Preserve only an empty hand or a returned bottle.
+        if (!active && original && !selected.isNull() && !same(*original,selected) &&
+            !potions::drink(original->getTypeName(),sourceLeft).empty() &&
+            selected.getTypeName()!="minecraft:glass_bottle") swapped=true;
         bool starts=active && held;
         if (!playback.playing() && !starts) {
             auto pose=playback.update(bank,key,{},tick,partial,rate,{Use::None,false,held});
@@ -63,7 +68,7 @@ public:
             ++revision;
         }
         auto pose=playback.update(bank,key,selected.isNull()?std::string{}:selected.getTypeName(),tick,partial,rate,
-                                  {kind,active,held,hand,swapped,false,revision});
+                                  {kind,active,held,hand,swapped,false,revision,potionTicks});
         if (!pose.active) {
             original.reset();
             observed.reset();

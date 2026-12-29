@@ -44,9 +44,9 @@ inline bool valid(std::span<Key const> keys) noexcept {
     return true;
 }
 
-// Numeric channels only. Times are in seconds. Looping and angle wrapping,
-// when appropriate, belong to the caller.
-inline glm::vec3 sampleValidated(std::span<Key const> keys, float seconds, glm::vec3 fallback) noexcept {
+// Times are in seconds. Only legacy angular channels request wrapping.
+inline glm::vec3 sampleValidated(std::span<Key const> keys, float seconds, glm::vec3 fallback,
+                                 bool legacyAngles = false) noexcept {
     if (keys.empty() || !std::isfinite(seconds)) return fallback;
     if (seconds < keys.front().time) return keys.front().pre;
     if (seconds >= keys.back().time) return keys.back().post;
@@ -61,6 +61,10 @@ inline glm::vec3 sampleValidated(std::span<Key const> keys, float seconds, glm::
     glm::dvec3 const from{left.post}, to{right.pre};
     glm::dvec3 value;
     if (left.mode == Mode::CatmullRom || right.mode == Mode::CatmullRom) {
+        // Punchy holds matching vectors. Neighbouring keys must not pull
+        // a stationary hand or grip through the hold.
+        auto gap = right.pre - left.post;
+        if (std::abs(gap.x)<=.0001f && std::abs(gap.y)<=.0001f && std::abs(gap.z)<=.0001f) return left.post;
         // Duplicate an endpoint at a boundary or jump so the curve never
         // borrows a tangent from the far side of a discontinuity.
         auto before = next - 1 == keys.begin() || left.pre != left.post ? left.post : (next - 2)->post;
@@ -74,7 +78,16 @@ inline glm::vec3 sampleValidated(std::span<Key const> keys, float seconds, glm::
             double u = t - 1.;
             t = 1. + u * u * (overshoot + (overshoot + 1.) * u);
         }
-        value = from + t * (to - from);
+        auto delta = to - from;
+        if (legacyAngles && right.mode == Mode::Linear) {
+            // 3.2d shortens a partial turn but preserves authored full spins.
+            for (int i=0; i!=3; ++i) {
+                float d = right.pre[i] - left.post[i];
+                if (std::abs(d)>180.f && std::abs(d)<359.9999f)
+                    delta[i] = d - std::copysign(360.f,d);
+            }
+        }
+        value = from + t * delta;
     }
     glm::vec3 result{value};
     return detail::finite(result) ? result : fallback;

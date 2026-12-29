@@ -24,6 +24,15 @@ public:
         return id=="minecraft:bow" || id=="minecraft:crossbow" || id=="minecraft:shield" ||
             id=="minecraft:trident" || id=="minecraft:fishing_rod" || S::spearStage(id,0)!=0;
     }
+    // The draw and equip tracks fade to an identity wrist. Preserve that
+    // wrist on the first idle frame, including a loaded crossbow.
+    static constexpr bool steadyGrip(Name id,bool left) {
+        return id=="minecraft:shield" || (!left && (id=="minecraft:bow" || id=="minecraft:crossbow"));
+    }
+    static float guardWeight(S::Pose const& p,bool left) {
+        return p.action==S::Action::Guard && p.left==left ?
+            smooth(p.time/.2f)*p.weight : 0.f;
+    }
     void cancel() { *this={}; }
     S::Pose update(clips::Bank const* bank,Input const& in,int tick,float partial,float rate) {
         if (!bank || in.blocked || !in.key.actor) { cancel(); return {}; }
@@ -60,6 +69,9 @@ public:
             return main;
         }
         auto other=in.key;
+        // The support hand has one slot. Scrolling the main hotbar must
+        // not restart an offhand shield's blocking animation.
+        other.slot=0;
         other.item=in.offId;
         S::Input guard;
         guard.left=true;

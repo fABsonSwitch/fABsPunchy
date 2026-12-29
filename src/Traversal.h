@@ -113,17 +113,22 @@ struct Traversal {
 
     // Legacy traversal keys are in the local axes of the bound shoulder.
     // The held model receives the inverse of the grip rotation.
-    static clips::Hand at(clips::Clip const& clip,float t,bool left) {
+    static clips::Hand at(clips::Clip const& clip,float t,bool left,bool inspect=false) {
         auto const& track = clip.tracks[left ? clips::LeftArm : clips::RightArm];
         auto p = curve::sampleValidated(track.position,t,glm::vec3{0});
         auto turn = [&](clips::Channels const& c) {
-            auto r = glm::radians(curve::sampleValidated(c.rotation,t,glm::vec3{0}));
+            auto r = glm::radians(curve::sampleValidated(c.rotation,t,glm::vec3{0},inspect));
             auto m = glm::rotate(glm::mat4{1},r.y,{0,0,1});
             m = glm::rotate(m,-r.z,{0,1,0});
             return glm::rotate(m,r.x,{1,0,0});
         };
         auto const& frame = armFrame(left);
-        auto arm = glm::translate(frame,{p.x,-p.z,-p.y}) * turn(track) * glm::inverse(frame);
+        auto local = glm::translate(frame,{p.x,-p.z,-p.y}) * turn(track);
+        // Classic sword inspection scales the shoulder after rotation. The
+        // grip inherits the same scale, including during the blade spin.
+        if (inspect && !track.scale.empty())
+            local = glm::scale(local,curve::sampleValidated(track.scale,t,glm::vec3{1}));
+        auto arm = local * glm::inverse(frame);
         auto const& grip = clip.tracks[left ? clips::LeftGrip : clips::RightGrip];
         if (grip.rotation.empty() && grip.position.empty()) return {arm,arm};
         auto const& bind = gripFrame(left);

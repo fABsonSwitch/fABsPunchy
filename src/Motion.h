@@ -38,6 +38,13 @@ constexpr Grip gripFor(std::string_view id) {
     return Grip::General;
 }
 
+// Epic Fight retains paired gloves, skills, combat and custom stances.
+// When it releases a recognised weapon, including an Epic Fight spear,
+// the normal Punchy slot animation applies. Only vanilla spears override it.
+constexpr bool handItem(std::string_view id) {
+    return id.starts_with("minecraft:") || (id.starts_with("epicfight:") && gripFor(id)!=Grip::Reserved);
+}
+
 struct Swing {
     std::uint64_t actor{};
     int tick{};

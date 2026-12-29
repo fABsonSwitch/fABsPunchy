@@ -1,0 +1,103 @@
+#include "BowThird.h"
+#include "HeldModels.h"
+#include <exception>
+#define CHECK(test) do{if(!(test)){std::fprintf(stderr,"FAIL line %d: %s\n",__LINE__,#test);return 1;}}while(false)
+#include <cstdio>
+#include <limits>
+using namespace punchy;
+using namespace punchy::third;
+struct Pair { models::Library right,left; };
+static bool close(glm::mat4 const& a,glm::mat4 const& b) {
+    for(int i=0;i<4;++i)if(glm::length(a[i]-b[i])>.00001f)return false;
+    return true;
+}
+int main(int argc,char** argv) try {
+    if(argc!=2)return 2;
+    auto dir=std::filesystem::path(argv[1]);
+    Pair banks{models::read(dir/"held_third_right.bin"),models::read(dir/"held_third_left.bin")};
+    CHECK(bow::complete(banks,false));
+    for(bool crossbow:{false,true}) {
+        if(crossbow && !banks.right.contains("minecraft:crossbow"))continue;
+        CHECK(bow::complete(banks,crossbow));
+        for(int i=crossbow?4:0;i<(crossbow?10:4);++i)for(auto bank:{&banks.right,&banks.left}){
+            auto entry=bank->extract(std::string(attachable::rangedFrames[i].key));
+            CHECK(!entry.empty() && !entry.mapped().empty() && !bow::complete(banks,crossbow));
+            bank->insert(std::move(entry));
+        }
+    }
+    CHECK(!supportsItem("minecraft:bow",false) && !supportsItem("minecraft:bow",true));
+    CHECK(!mob::supports(mob::Rig::Skeleton,"minecraft:bow"));
+    CHECK(bow::pull(0,0)==1 && bow::pull(12,.999f)==1 && bow::pull(12,1)==2);
+    CHECK(bow::pull(13,0)==2 && bow::pull(17,.999f)==2 && bow::pull(17,1)==3);
+    CHECK(bow::pull(18,0)==3 && bow::pull(145,0)==3);
+    CHECK(bow::pull(-1,0)==-1 && bow::pull(0,std::numeric_limits<float>::quiet_NaN())==-1);
+    for(int i=0;i<=3;++i)CHECK(bow::replicated(i,i!=0,false)==i);
+    CHECK(bow::replicated(0,true,false)==-1 && bow::replicated(1,true,true)==-1);
+    CHECK(bow::replicated(4,false,false)==-1 && bow::replicated(-1,false,false)==-1);
+    for(auto owner:{Owner::Standalone,Owner::Build,Owner::Idle,Owner::Combat,Owner::Legacy,Owner::Moves}) {
+        bool free=owner==Owner::Standalone || owner==Owner::Build || owner==Owner::Idle;
+        for(int m=0;m<8;++m)CHECK(bow::enabled(owner,m&1,m&2,m&4)==(free && !m));
+    }
+    for(int i=0;i<6;++i)CHECK(bow::replicated(i,i>0,false,true)==4+i);
+    CHECK(bow::replicated(6,false,false,true)==-1 && bow::replicated(5,true,true,true)==-1);
+    CHECK(bow::ammo("minecraft:arrow")==8 && bow::ammo("minecraft:tipped_arrow")==8);
+    CHECK(bow::ammo("minecraft:fireworks")==9 && bow::ammo("minecraft:firework_rocket")==9);
+    CHECK(bow::ammo("minecraft:air")==0 && bow::ammo("")==0 && bow::ammo("other:rocket")==-1);
+    for(int quick=0;quick<=4;++quick) {
+        int duration=25-5*quick;
+        for(int t=0;t<=duration+1;++t) {
+            int target=t>=duration?7:100*t>=58*duration?6:5;
+            CHECK(attachable::rangedFrame(true,t,quick,{},true)==target);
+        }
+    }
+    std::printf("PASS %d paired mesh keys, no ordinary draw, draw thresholds, ammo, native frames and owner gates\n",
+                bow::complete(banks,true)?10:4);
+    int count{};
+    for(bool left:{false,true})for(float pitch:{-.9f,0.f,1.3f,2.2f}) {
+        float side=left?1.f:-1.f;
+        auto root=glm::scale(glm::translate(glm::mat4{1},{.3f,1.2f,-1.5f}),{1,-1,-1});
+        auto body=glm::rotate(glm::mat4{1},.35f,{0,1,0});
+        for(int n:{17,22,26})for(bool thin:{false,true}) {
+            glm::vec3 rest{side*5,thin?-2.5f:-2,0};
+            auto arm=glm::rotate(glm::translate(body,rest*glm::vec3{1,-1,1}),pitch,{1,0,0});
+            auto joint=glm::translate(arm,{side,7,n==17?1.f:0.f});
+            auto hand=left?Hand::Off:Hand::Main;
+            auto anchor=joint;anchor[3]=glm::vec4(glm::vec3(anchor[3])/16.f,1);
+            auto display=glm::translate(root*anchor,(left?glm::vec3{3.5f,2,-4}:glm::vec3{5,3,-3})/16.f);
+            auto original=socketFrame(root,display,joint,hand,false,arm,body,rest,n);
+            CHECK(original);
+            for(auto angle:{0.f,-5.f,-10.f}) {
+                auto jointMatrix=glm::rotate(joint,glm::radians(left?0.f:angle),{0,1,0});
+                auto pose=bow::pose(true,{},n,left,root,body,arm,jointMatrix,rest);
+                CHECK(pose && close(*pose,*original));++count;
+            }
+            CHECK(!bow::pose(true,{},n,left,root,body,arm,glm::translate(joint,{1,0,0}),rest));
+            CHECK(!bow::pose(true,{},n,left,root,body,arm,glm::rotate(joint,1.f,{0,1,0}),rest));
+            CHECK(!bow::pose(true,{},n,left,glm::mat4{0},body,arm,joint,rest));
+            CHECK(!bow::pose(true,{},n,left,root,body,arm,joint,rest+glm::vec3{1,0,0}));
+            CHECK(!bow::pose(true,{},107,left,root,body,arm,joint,rest));
+        }
+        for(auto entity:{"skeleton","stray","bogged","parched","wither_skeleton","zombie","drowned",
+                         "piglin","armor_stand","zombie_villager","vindicator","vex","zombie_pigman"}) {
+            auto layout=mob::layout(std::string("minecraft:")+entity);
+            auto rig=layout.rig;
+            using R=mob::Rig;
+            glm::vec3 rest{side*(rig==R::Parched?5.5f:5.f),-2,0},local{side,7,1};
+            if(rig==R::Vex){rest={side*1.75f,3.75f,0};local={side*.25f,2.75f,0};}
+            if(rig==R::Illager&&!left)local={-.5f,6,.5f};
+            if(rig==R::WitherSkeleton&&!left)local.x=0;
+            auto arm=glm::rotate(glm::translate(body,rest*glm::vec3{1,-1,1}),pitch,{1,0,0});
+            auto jointMatrix=glm::translate(arm,local);
+            auto pose=bow::pose(false,layout,layout.bones,left,root,body,arm,jointMatrix,rest);
+            if(left && layout.single){CHECK(!pose);continue;}
+            auto anchor=jointMatrix;anchor[3]=glm::vec4(glm::vec3(anchor[3])/16.f,1);
+            auto display=glm::translate(root*anchor,(left?glm::vec3{3.5f,2,-4}:glm::vec3{5,3,-3})/16.f);
+            auto normal=mob::socket(rig,left,false,root,display,jointMatrix,arm,body,rest);
+            CHECK(normal && pose && close(*pose,normal->pose));++count;
+            CHECK(!bow::pose(false,mob::layout("minecraft:witch"),layout.bones,left,root,body,arm,jointMatrix,rest));
+            CHECK(!bow::pose(false,{},layout.bones,left,root,body,arm,jointMatrix,rest));
+        }
+    }
+    std::printf("PASS %d matched player and adult mob sockets including stock bow aim, both arms and invalid rigs\n",count);
+}
+catch(std::exception const& e){std::fprintf(stderr,"%s\n",e.what());return 3;}

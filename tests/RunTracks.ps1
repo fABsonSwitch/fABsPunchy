@@ -12,13 +12,13 @@ try {
     $common = '/nologo','/std:c++20','/EHsc','/W4','/WX','/Isrc',"/external:I$glm","/external:I$json",'/external:W0',"/Fo:$out/"
     & cl.exe @common /c src/ClipBank.cpp src/HandProfiles.cpp
     if ($LASTEXITCODE) { throw 'Could not compile the shared test sources' }
-    foreach ($name in 'HandProfilesTests','BarePunchTests','MiningTests','StrikeSelectionTests','StrikePlaybackTests','SpecialPlaybackTests',
-                      'UseHookTests','UsePlaybackTests','ConsumeDisplayTests','ConsumePlaybackTests',
-                      'RidePlaybackTests','WaterPlaybackTests','MobilityTests','CrawlTests','ClipBankTests') {
+    foreach ($name in 'SpearMeshTests','RangedAttachmentTests','SteadyGripTests','HandProfilesTests','BarePunchTests','MiningTests','StrikeSelectionTests','StrikePlaybackTests','SpecialPlaybackTests',
+                      'ChangeTests','UseHookTests','UsePlaybackTests','ConsumeDisplayTests','ConsumePlaybackTests',
+                      'RidePlaybackTests','WaterPlaybackTests','MobilityTests','CrawlTests','SwordInspectionTests','ClipBankTests') {
         $inputs = if ($name -eq 'HandProfilesTests') { 'HandProfiles' } else { 'ClipBank' }
         & cl.exe @common "/Fe:$out/$name.exe" "tests/$name.cpp" "$out/$inputs.obj"
         if ($LASTEXITCODE) { throw "Could not compile $name" }
-        if ($name -eq 'HandProfilesTests') { & "$out/$name.exe" } else { & "$out/$name.exe" $bankPath }
+        if ($name -in 'HandProfilesTests','SpearMeshTests') { & "$out/$name.exe" } else { & "$out/$name.exe" $bankPath }
         if ($LASTEXITCODE) { throw "$name failed" }
     }
 } finally {

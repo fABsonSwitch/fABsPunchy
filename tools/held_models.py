@@ -84,11 +84,20 @@ def profiles(patch,hand="right"):
     return {**defaults, **{i:groups[g] for i,g in members.items() if g in groups}, **specific}
 
 
-def offhand_profiles(base,patch,root):
+def offhand_profiles(base,patch,root,*,archery=None,crossbow=None):
     """Reuse left display geometry in first person, with the left profile."""
     from j3ds_rules import inspect_items
     transforms = profiles(patch,"left")
     rules = inspect_items(base,"thirdperson_lefthand")
+    for name, packs in (("bow",archery),("crossbow",crossbow)):
+        if packs is None:
+            continue
+        from archery import tuning
+        key = "minecraft:" + name
+        if key in rules.java_ids:
+            raise ValueError("Duplicate archery entry: " + key)
+        rules.java_ids[key] = key
+        transforms[key] = tuning(packs[1], "left", name.upper())
     data = bytearray(b"PHL1"+struct.pack("<I",len(rules.java_ids)))
     for item,source in sorted(rules.java_ids.items()):
         profile = transforms.get(source,{})
@@ -280,7 +289,7 @@ def potion_rules(pack, context):
     return rules
 
 
-def build(base,patch,root,*,third_hand=None,potions=None):
+def build(base,patch,root,*,third_hand=None,potions=None,archery=None,crossbow=None):
     from j3ds_rules import inspect_items
     from j3ds_animation import bake_texture
     texture_keys = set()
@@ -307,6 +316,14 @@ def build(base,patch,root,*,third_hand=None,potions=None):
                 raise ValueError(f"Duplicate variant: {key}")
             tint = inventory.tint_defaults.get(ref) == (0x385dc6,)
             jobs[key] = (ref, inventory.java_ids[item], source, tint)
+    if crossbow is not None:
+        from archery import crossbow_models, tuning
+        if third_hand is None:
+            transforms["minecraft:crossbow"] = tuning(crossbow[1], "right", "CROSSBOW")
+        for key, ref in crossbow_models(crossbow[0]):
+            if key in jobs:
+                raise ValueError("Duplicate crossbow entry: " + key)
+            jobs[key] = (ref, "minecraft:crossbow", crossbow[0], False)
     for item, (ref, java_id, source, tint) in sorted(jobs.items()):
         path = asset(ref,"models","json")
         if path not in source.namelist():
@@ -351,8 +368,15 @@ def build(base,patch,root,*,third_hand=None,potions=None):
             buf.extend(struct.pack("<I",len(data)//80))
             buf.extend(data)
         entries.append(buf)
+    if archery is not None:
+        from archery import compile_bow
+        if "minecraft:bow" in jobs:
+            raise ValueError("Duplicate bow entry")
+        bows, bow_quads = compile_bow(*archery, third_hand, mesh_batches, string)
+        entries.extend(bows)
+        count += bow_quads
     cache.write_bytes(b"PHM3"+struct.pack("<I",len(entries))+b"".join(entries))
-    return dict(defaults=len(rules.models),models=len(entries),quads=count,textures=len(texture_keys),
+    return dict(defaults=len(rules.models)+int(archery is not None)+int(crossbow is not None),models=len(entries),quads=count,textures=len(texture_keys),
                 missing=missing,unhandled=rules.unhandled,profiles=len(transforms))
 
 
@@ -363,12 +387,22 @@ if __name__=="__main__":
     parser.add_argument("out",type=Path)
     parser.add_argument("--third",action="store_true",help="Also bake right and left third-person held models")
     parser.add_argument("--potions",type=Path,help="Replace the eight bottles with Just 3D Potions 1.2")
+    parser.add_argument("--archery",type=Path,nargs=2,metavar=("ARCHERY_ZIP","PUNCHY_JAR"),
+                        help="Include Universal 3D Archery Legacy and the matching bow tuning")
+    parser.add_argument("--crossbow",type=Path,nargs=2,metavar=("CROSSBOW_ZIP","PUNCHY_JAR"),
+                        help="Include Alternate 3D Crossbow and the matching crossbow tuning")
     args=parser.parse_args()
     with ZipFile(args.models) as base, ZipFile(args.patch) as patch, \
-            (ZipFile(args.potions) if args.potions else nullcontext()) as potions:
-        report=build(base,patch,args.out,potions=potions)
+            (ZipFile(args.potions) if args.potions else nullcontext()) as potions, \
+            (ZipFile(args.archery[0]) if args.archery else nullcontext()) as bows, \
+            (ZipFile(args.archery[1]) if args.archery else nullcontext()) as punchy, \
+            (ZipFile(args.crossbow[0]) if args.crossbow else nullcontext()) as bolts, \
+            (ZipFile(args.crossbow[1]) if args.crossbow else nullcontext()) as crossbow_mod:
+        archery = (bows,punchy) if args.archery else None
+        crossbow = (bolts,crossbow_mod) if args.crossbow else None
+        report=build(base,patch,args.out,potions=potions,archery=archery,crossbow=crossbow)
         if args.third:
-            report["third"]={hand:build(base,None,args.out,third_hand=hand,potions=potions)
+            report["third"]={hand:build(base,None,args.out,third_hand=hand,potions=potions,archery=archery,crossbow=crossbow)
                              for hand in ("right","left")}
-            report["offhand"]=offhand_profiles(base,patch,args.out)
+            report["offhand"]=offhand_profiles(base,patch,args.out,archery=archery,crossbow=crossbow)
         print(json.dumps(report,indent=2))

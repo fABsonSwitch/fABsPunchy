@@ -5,21 +5,85 @@
 #include "mc/deps/core/file/PathBuffer.h"
 #include "mc/deps/core/resource/ResourceLocation.h"
 #include "mc/resources/ResourcePackManager.h"
+#include "mc/deps/core/image/Image.h"
 
 namespace punchy::attachable {
-inline models::Library loadNative(IClientInstance& client) {
+inline models::Library loadNative(IClientInstance& client,std::string_view only={}) {
     models::Library library;
     auto& packs=client.getResourcePackManager();
+    auto load=[&](std::string const& file,std::string& data) {
+        return packs.load(::ResourceLocation{Core::PathView(file.c_str())},data);
+    };
     for(auto k:{Kind::Trident,Kind::Shield}) {
+        auto id=k==Kind::Trident?"minecraft:trident":"minecraft:shield";
+        if (!only.empty() && only!=id) continue;
         try {
             auto file=k==Kind::Trident?"models/entity/trident.geo.json":"models/entity/shield.geo.json";
             std::string source;
-            if (packs.load(::ResourceLocation{Core::PathView(file)},source))
-                library.emplace(k==Kind::Trident?"minecraft:trident":"minecraft:shield",readNative(k,source));
+            if (k==Kind::Shield &&
+                (!load("attachables/shield.entity.json",source) || !stockShield(source))) continue;
+            source.clear();
+            if (load(file,source)) library.emplace(id,readNative(k,source));
         } catch(std::exception const&) {
             // Missing or incompatible model. Native renderer remains owner.
         }
     }
+    for (auto asset : spears) {
+        if (!only.empty() && only!=asset.id) continue;
+        try {
+            std::string geo,entity;
+            auto name=std::string{asset.id.substr(10)};
+            if (!load("models/entity/spear.geo.json",geo) ||
+                !load("attachables/"+name+".entity.json",entity) || !stockSpear(asset,geo,entity)) continue;
+            // Decode through the active Bedrock pack stack. Draw with the
+            // original resource path, keeping all texture data in the client.
+            auto path=std::string{asset.texture};
+            auto image=packs.loadTexture(::ResourceLocation{Core::PathView(path.c_str())});
+            if (image.imageFormat!=mce::ImageFormat::RGBA8Unorm || !image.mImageBytes.data()) continue;
+            auto alpha=spearAlpha(image.mWidth,image.mHeight,
+                                  {image.mImageBytes.data(),image.mImageBytes.size()});
+            if (alpha) library.emplace(asset.id,spearMesh(asset,*alpha));
+        } catch(std::exception const&) {
+            // Invalid or replaced resources keep their normal renderer.
+        }
+    }
+    for (auto const& frame:rangedFrames) {
+        if (only!=frame.texture) continue;
+        try {
+            auto path=std::string{frame.texture};
+            auto image=packs.loadTexture(::ResourceLocation{Core::PathView(path.c_str())});
+            unsigned n=image.mWidth;
+            if (image.imageFormat!=mce::ImageFormat::RGBA8Unorm || !image.mImageBytes.data() ||
+                n!=image.mHeight || (n!=16 && n!=32 && n!=64) || image.mImageBytes.size()!=4*n*n) break;
+            std::vector<unsigned char> alpha(n*n);
+            for (size_t i=0;i<alpha.size();++i) alpha[i]=image.mImageBytes.data()[4*i+3];
+            library.emplace(path,spriteMesh(path,rangedDisplay(frame.key.starts_with("minecraft:crossbow")),
+                                            int(n),alpha));
+        } catch (std::exception const&) {
+            // Keep the native draw for missing or incompatible resources.
+        }
+        break;
+    }
     return library;
+}
+
+inline models::Model const* nativeModel(IClientInstance& client,std::string_view id) {
+    struct Cache {
+        IClientInstance const* client{};
+        ResourcePackStack const* stack{};
+        models::Library models;
+    };
+    static thread_local Cache cache;
+    auto& packs=client.getResourcePackManager();
+    if (packs.mPendingRestack) return nullptr;
+    auto* stack=packs.mFullStack.get();
+    if (cache.client!=&client || cache.stack!=stack) cache={&client,stack,{}};
+    auto it=cache.models.find(id);
+    if (it==cache.models.end()) {
+        auto found=loadNative(client,id);
+        it=cache.models.try_emplace(std::string{id}).first;
+        if (auto model=found.find(id);model!=found.end()) it->second=std::move(model->second);
+    }
+    return it->second.empty()?nullptr:&it->second;
 }
 } // namespace punchy::attachable

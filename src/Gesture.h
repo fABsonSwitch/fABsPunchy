@@ -84,7 +84,8 @@ public:
     void cancel() { current = {}; }
     Inspection update(Owner next, Selection key, int offId, int tick, Grip primary, Grip secondary,
                       bool general, bool classic, bool allowed, bool rework = false,
-                      std::string_view mainId = {}, std::string_view offhandId = {}) {
+                      std::string_view mainId = {}, std::string_view offhandId = {},
+                      float partial = 0.f, float rate = 1.f) {
         bool startGeneral = general && !generalDown;
         bool startClassic = classic && !oldDown;
         bool startRework = rework && !reworkDown;
@@ -101,6 +102,9 @@ public:
         auto target = current.offhand ? second : first;
         auto required = swordInspection(current.style) ? InspectStyle::General : current.style;
         if (!eligible || main != key || other != offId || owner != next || tick < last || target != required) cancel();
+        // Return the hands to locomotion and item actions on the same frame
+        // that the authored clip finishes. Preserve key edges until release.
+        if (current.actor && current.progress(Frame{tick,partial},rate)>=1.f) cancel();
         last = tick;
         main = key;
         other = offId;
