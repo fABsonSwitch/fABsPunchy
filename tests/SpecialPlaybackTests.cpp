@@ -242,6 +242,14 @@ void recoil(clips::Bank& bank) {
         if (off) ++q.offId;
         else ++q.key.slot;
         check(!at(82,.5f).rootImpulse,"replacing the shield clears outstanding root motion");
+        q.shieldHit=false;
+        at(83,.5f);
+        q.shieldHit=true;
+        check(at(84,.5f).rootImpulse>0,"guard still accepts an impact on a replacement shield");
+        q.shieldPhysics=false;
+        auto still=at(85,.5f);
+        check(still.active && !still.rootImpulse && still.left==off && !at(86,.5f).rootImpulse,
+              "disabling item physics cancels the shield spring while keeping the guard pose");
     }
 }
 void spearRecoil(clips::Bank& bank) {

@@ -134,12 +134,5 @@ bool drawAttachment(Pass& pass,bool left) {
     if (!drawn && ((left && pass.flatOff) || attachable::ranged(id) || editor::nativeWeapon(id,left)))
         (left ? pass.offAttachmentNative : pass.rangedNative)=true;
     if (left && drawn) maskOffhand(pass);
-    // The loading animation can also submit a stock sprite from the renderer's
-    // main-hand copy. Mask that copy only once the replacement is on screen.
-    if (!left && drawn && pass.renderer && id=="minecraft:crossbow" &&
-        pass.special.action==SpecialPlayback::Action::Load && !pass.switchVisual && !pass.handoff) {
-        auto& cached=*(*pass.renderer->mHandAnimationState)[HandSlot::Mainhand].mItem;
-        pass.crossbowCache.mask(cached,pass.attachment,pass.player->getCarriedItem());
-    }
     return drawn;
 }

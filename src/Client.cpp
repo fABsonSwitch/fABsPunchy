@@ -416,7 +416,6 @@ struct Pass {
     bool attachmentDrawn{},rangedNative{};
     ItemStack const* offAttachment{};
     OffhandCache<ItemStack> offCache{};
-    OffhandCache<ItemStack> crossbowCache{};
     models::Model const* offAttachmentModel{};
     bool offAttachmentDrawn{}, offAttachmentNative{}, flatOff{}, companion{};
     ArmVisibility* playerVisibility{};
@@ -756,7 +755,10 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             }
         }
     }
-    float emptyWeight{};
+    bool const freeLeft=cfg->showEmptyOffhand && cfg->showArms && !blockMain && !blockOff &&
+        !binding && other.isNull() && actor->getOffhandSlot().isNull() &&
+        (view.owner==Owner::Standalone || view.owner==Owner::Build || view.owner==Owner::Idle);
+    float emptyWeight{},emptyLeftWeight{};
     Mobility::Pose world;
     ArmEffects::Pose overlays{};
     bool lanternMain=customModel && !item.isNull() && third::lantern(item.getTypeName());
@@ -862,7 +864,8 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             route.blocking = blocking;
             route.sneaking = actor->isSneaking();
             route.useHeld = useHeld && ctx.mClientInstance.isInGameInputEnabled();
-            if (!cfg->disableArmPhysics && (id=="minecraft:shield" || offId=="minecraft:shield"))
+            route.shieldPhysics=!cfg->disableArmPhysics && !cfg->disableNativeItemPhysics;
+            if (route.shieldPhysics && (id=="minecraft:shield" || offId=="minecraft:shield"))
                 route.shieldHit = actor->getStatusFlag(ActorFlags::BlockedUsingShield) ||
                                   actor->getStatusFlag(ActorFlags::BlockedUsingDamagedShield);
             route.usingItem = remaining > 0;
@@ -1001,10 +1004,18 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
                 sampleWorld(state,*actor,side,forward,wet,support,immersed,grounded,delta.y,fall,
                             input.swimming,cfg->enableSwimAnimation && overlay);
                 auto& ride=state.environment.ride;
+                if (cfg->disableBoatFirstPersonAnimations) ride.disableRowing();
                 if (movement && ride.kind==RidePlayback::Kind::Boat) {
                     auto const& paddles=*movement->mIsPaddling;
                     ride.paddles(paddles[unsigned(SharedTypes::Side::Left)],
                                  paddles[unsigned(SharedTypes::Side::Right)]);
+                    using F=::MoveInputState::Flag;
+                    bool unlocked=ctx.mClientInstance.isInGameInputEnabled() &&
+                        !movement->mFlagValues->test(unsigned(::MoveInputComponent::Flag::MoveInputStateLocked));
+                    auto down=[&](F key) { return unlocked && movement->mInputState->mFlagValues->test(unsigned(key)); };
+                    bool ul=down(F::UpLeft),ur=down(F::UpRight),dl=down(F::DownLeft),dr=down(F::DownRight);
+                    ride.steer(down(F::Up) || ul || ur,down(F::Down) || dl || dr,
+                               down(F::Left) || ul || dl,down(F::Right) || ur || dr);
                 }
             } else state.environment={};
             Traversal::Input motionInput{
@@ -1053,7 +1064,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
                 return p;
             };
             if (!blockMain) right = pose(false);
-            if (!blockOff && (!other.isNull() || stroke[1].weight > 0 || low[1].active)) left = pose(true);
+            if (!blockOff && (freeLeft || !other.isNull() || stroke[1].weight > 0 || low[1].active)) left = pose(true);
         }
         bool switching=animate && cfg->showArms && bankForEquip && !busy && !blockMain && !blockOff &&
             !special.active && !use.active && !inspect.actor &&
@@ -1223,7 +1234,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         q.water.jump=jump;
         q.lanternMain=lanternMain;
         q.lanternOff=lanternOff;
-        q.disablePhysics=cfg->disableArmPhysics;
+        q.disablePhysics=cfg->disableNativeItemPhysics;
         q.water.mainBusy=q.ride.mainBusy=blockMain || occupied || low[0].active;
         q.water.offBusy=q.ride.offBusy=blockOff || occupied || low[1].active;
         if (q.ride.kind!=RidePlayback::Kind::None && !inspect.actor && !hit.active && !mine.active &&
@@ -1282,6 +1293,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         if (bare && !riding && !actor->isGliding() && !immersed &&
             !input.swimming && !input.crawling && !input.climbing && !low[0].active)
             emptyWeight=state.gait.emptyWeight(ctx.mFrameAlpha)*(1.f-stroke[0].weight);
+        if (freeLeft) emptyLeftWeight=state.gait.emptyWeight(ctx.mFrameAlpha);
     }
     if (!animate || special.hideHands || (blocking && !special.active) ||
         (!blocking && *actor->mSwingingHand==HandSlot::Offhand &&
@@ -1341,13 +1353,13 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
                            motion_detail::tuning(*cfg, false).rate);
     } else {
         if (!blockMain) motion = sampleHand(frame, swing, key.actor, *cfg, input, inspect, false, false, &right);
-        if (!blockOff && (!other.isNull() || (inspect.actor && cfg->showArms))) {
+        if (!blockOff && (freeLeft || !other.isNull() || (inspect.actor && cfg->showArms))) {
             auto const& off = hands[HandSlot::Offhand];
             Frame support = frame;
             support.grip = secondary;
             support.previousHeight = off.mPreviousHeight;
             support.height = off.mHeight;
-            if(change.offActive || lanternOff)support.previousHeight=support.height=1.f;
+            if(change.offActive || lanternOff || freeLeft)support.previousHeight=support.height=1.f;
             support.swing = support.previousSwing = 0;
             offMotion = sampleHand(support, {}, key.actor, *cfg, input, inspect, true, true, &left);
             if (other.isNull() && swordInspection(inspect.style)) {
@@ -1544,7 +1556,9 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
                 offArm = offTravel * special.support.arm;
                 pass.offTravel = offTravel * special.support.item;
                 pass.sleeve = travelSleeve(wristMatrix(right)*pass.travel,wristMatrix(left,true)*offArm);
-                pass.brace = brace = special.weight;
+                // SpecialPlayback::fade already blends the full support transform.
+                // A fractional brace would fade its yaw a second time in Molang.
+                pass.brace = brace = 1.f;
                 if (!special.supportItem.empty()) {
                     propScope.visible = true;
                     pass.prop = propScope.cache.get(*actor,special.supportItem);
@@ -1634,17 +1648,18 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         if (!change.offActive && !hit.active && low[1].active && stroke[1].weight == 0 && !blockOff) {
             offArm = pass.offTravel = armFrame(true) * low[1].arm * glm::inverse(armFrame(true));
             if (other.isNull()) {
-                pass.offTravel[3].y -= low[1].drop/16.f;
+                if (!freeLeft) pass.offTravel[3].y -= low[1].drop/16.f;
                 pass.sleeve = travelSleeve(wristMatrix(pass.motion)*pass.travel,wristMatrix(left,true)*pass.offTravel);
                 pass.brace = brace = 1.f;
             }
         } else if (!change.offActive && !hit.active && stroke[1].weight > 0 && !blockOff) {
             auto const& gripFrame = stroke[1].hand;
-            auto support = Traversal::blend(offTravel,gripFrame.arm,stroke[1].weight);
+            auto base=freeLeft ? emptyArmTravel(offTravel,emptyLeftWeight,true) : offTravel;
+            auto support = Traversal::blend(base,gripFrame.arm,stroke[1].weight);
             offArm = support;
             pass.offTravel = Traversal::blend(offTravel,gripFrame.item,stroke[1].weight);
             if (other.isNull()) {
-                support[3].y -= 1.f-stroke[1].weight;
+                if (!freeLeft) support[3].y -= 1.f-stroke[1].weight;
                 pass.sleeve = travelSleeve(wristMatrix(pass.motion)*pass.travel,wristMatrix(left,true)*support);
                 pass.brace = brace = 1.f;
             }
@@ -1706,7 +1721,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             LanternMotion::apply(pass.travel,pass.itemTravel,world.lantern[0],false,world.tuning[0],pose);
             if (brace>0 && other.isNull() && stroke[1].weight>0) {
                 auto support=offArm;
-                support[3].y-=1.f-stroke[1].weight;
+                if (!freeLeft) support[3].y-=1.f-stroke[1].weight;
                 pass.sleeve=travelSleeve(wristMatrix(pass.motion)*pass.travel,wristMatrix(left,true)*support);
             }
         }
@@ -1756,6 +1771,14 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             }
         }
     }
+    // Fill only an unclaimed empty sleeve. Authored support poses, swaps
+    // and item transfers retain their original wrist and visibility.
+    bool idleSleeve=freeLeft && pass.useArmFrame && !inspect.actor && !pass.authored &&
+        !brace && !pass.changingOff && !pass.handoff && !pass.hideOff && !pass.transfer &&
+        !(special.active && (special.left || special.dual)) &&
+        !(use.active && (useFrame.left || use.dual)) &&
+        !(consume.active && (consume.left || consume.dual)) && !ready.active;
+    if (idleSleeve) offArm=emptyArmTravel(offArm,emptyLeftWeight,true);
     if (tuned != profiles::Pose{}) {
         auto arm = editor::delta(tuned.arm,glm::vec3{armFrame()[3]});
         auto itemAdjust = editor::itemDelta(tuned.item,false);
@@ -1784,6 +1807,10 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     // preparing mud, frost and freeze motion for the bare hand.
     if (item.isNull() && !blockMain) pass.show = true;
     effects::prepare(pass,ctx,overlays,offArm,blockOff);
+    if (idleSleeve) {
+        pass.sleeve=travelSleeve(wristMatrix(pass.motion)*pass.travel,wristMatrix(pass.other,true)*offArm);
+        pass.brace=brace=1.f;
+    }
     if (pass.handoff) {
         auto rightFrame=wristMatrix(pass.motion);
         auto leftFrame=wristMatrix(pass.other,true);
@@ -1911,7 +1938,6 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     current = &pass;
     draw();
     pass.offCache.restore();
-    pass.crossbowCache.restore();
     // The old stack may still be empty or batched into the player. Only
     // issue a missing item pass after seeing the player's actual palm.
     if (pass.switchVisual && !pass.switchDrawn && !pass.attachmentDrawn && pass.hasPalm &&

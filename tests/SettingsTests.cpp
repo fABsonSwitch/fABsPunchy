@@ -90,6 +90,8 @@ int check() {
     assert(fs::is_regular_file(file) && !registered);
     auto defaults = read();
     assert(defaults->enableMod && defaults->showArms && !defaults->disableArmPhysics);
+    assert(!defaults->showEmptyOffhand && !defaults->disableNativeItemPhysics &&
+           !defaults->disableBoatFirstPersonAnimations);
     assert(defaults->enableSway && defaults->enableCustomWalk && defaults->enableSprintArmSwing);
     assert(defaults->enableFallArmAnimation && defaults->enableClimbAnimation);
     assert(defaults->enableSwimAnimation && defaults->enableCrawlAnimation);
@@ -159,7 +161,7 @@ int check() {
     assert(start(dir) && !registered && stop());
     fixture(*api);
     assert(start(dir) && registered);
-    assert(categories == 4 && flags == 15 && numbers == 4 && keyCount == 4 && saves == 1);
+    assert(categories == 4 && flags == 18 && numbers == 4 && keyCount == 4 && saves == 1);
     assert(getModels(nullptr) == 1.);
     setModels(nullptr, .2);
     setModels(nullptr, std::numeric_limits<double>::quiet_NaN());
@@ -171,6 +173,10 @@ int check() {
     assert(getToggle(&general[3]) == 1);
     setToggle(&general[3], 0);
     assert(read()->disableArmPhysics);
+    assert(!read()->disableNativeItemPhysics && getToggle(&general[4]));
+    setToggle(&general[4], 0);
+    setToggle(&general[3], 1);
+    assert(!read()->disableArmPhysics && read()->disableNativeItemPhysics);
     setKey(&binds[3], keys.index('I'));
     assert(read()->editorKey == 'I' && read()->inspectKey == 'P');
     setKey(&binds[3], keys.index('P'));
@@ -208,7 +214,7 @@ int check() {
     setExclusions(nullptr, "minecraft:apple, Bad:#ID");
     assert(read()->itemBlacklist.size() == 2 && !read()->blocked("minecraft:apple") && read()->blocked("mod:token"));
     for (auto& setting : general) {
-        if (setting.field != &Config::enableMod) setToggle(&setting, 0);
+        if (setting.field != &Config::enableMod) setToggle(&setting, setting.field==&Config::showEmptyOffhand);
     }
     for (auto& setting : movement) setToggle(&setting, 0);
     for (auto& setting : effects) setToggle(&setting, 0);
@@ -249,6 +255,7 @@ int check() {
     assert(read()->autoPerspective && !read()->items3D);
     assert(read()->inspectKey == 'J' && !read()->inspectOldKey && read()->inspectReworkKey == 'U');
     auto loaded = read();
+    assert(loaded->showEmptyOffhand && loaded->disableNativeItemPhysics && loaded->disableBoatFirstPersonAnimations);
     assert(!loaded->showArms && !loaded->enableSway && !loaded->enableCustomWalk && !loaded->enableSprintArmSwing);
     assert(!loaded->enableFallArmAnimation && !loaded->enableClimbAnimation);
     assert(!loaded->enableSwimAnimation && !loaded->enableCrawlAnimation);
@@ -276,6 +283,7 @@ int check() {
     assert(read()->blocked("mod:blade") && !read()->blockedHand("minecraft:stick", "mod:blade"));
     onReset(nullptr);
     assert(!read()->autoPerspective && read()->items3D);
+    assert(!read()->showEmptyOffhand && !read()->disableNativeItemPhysics && !read()->disableBoatFirstPersonAnimations);
     assert(read()->enableMod && read()->itemBlacklist.empty() && read()->inspectKey == 'I');
     assert(read()->inspectOldKey == 'J' && !read()->inspectReworkKey);
     getExclusions(nullptr, ids, sizeof(ids));

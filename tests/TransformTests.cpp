@@ -148,6 +148,17 @@ int main() {
     check(shared,"legacy and component sprite centers coincide throughout equip");
     check(glm::length(hand - glm::vec3(armFrame()*glm::vec4{-1,8,0,1})) < .00001f,
           "native empty hand resolves to the Java palm");
+    bool mirrored=true;
+    for (int i=0;i<=20;++i) {
+        auto weight=float(i)/20.f;
+        auto reflect=glm::scale(glm::mat4{1},{-1,1,1});
+        auto gait=armTravel({.22f,-.02f,.03f,.02f,-.09f,.04f},0,.25f,false);
+        auto right=emptyArmTravel(gait,weight)*armFrame();
+        auto left=emptyArmTravel(reflect*gait*reflect,weight,true)*armFrame(true);
+        auto target=reflect*right*reflect;
+        for (int j=0;j<4;++j) mirrored &= glm::length(target[j]-left[j])<.00001f;
+    }
+    check(mirrored,"left empty-hand tuning mirrors the main hand throughout the sprint blend");
     bool swapping = true;
     for (auto mount : {Mount::Sword,Mount::Handle,Mount::Block,Mount::Flat}) {
         auto grip = glm::inverse(native) * glm::vec4(nativeContact(mount),1);

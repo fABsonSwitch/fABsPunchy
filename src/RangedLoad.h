@@ -12,8 +12,8 @@ struct RangedLoad {
     Selection finishing{};
     int finishingTick{-1}, finishingStack{};
 
-    // Bedrock clears the use timer one tick before the charged stack arrives.
-    // Show the taut string for just that tick. Never infer a projectile or shot.
+    // The use timer can clear a tick before the stack update, and the next
+    // tick can render before that update lands. Never infer ammo or a shot.
     bool finalPull(Selection key,int stack,int tick,int remaining,bool active,bool loading) {
         if (!loading || (remaining>0 && (!active || remaining!=1))) {
             finishingTick=-1;
@@ -26,7 +26,7 @@ struct RangedLoad {
             return false;
         }
         if (finishingTick<0) return false;
-        if (key!=finishing || stack!=finishingStack || tick<finishingTick || tick-finishingTick>1) {
+        if (key!=finishing || stack!=finishingStack || tick<finishingTick || tick-finishingTick>2) {
             finishingTick=-1;
             return false;
         }

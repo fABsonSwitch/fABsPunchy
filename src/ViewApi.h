@@ -18,6 +18,12 @@ enum PunchyMovesView {
 };
 typedef uint32_t (*PunchyMovesViewFn)(uint32_t subclient, uint64_t actor, int32_t tick);
 
+// Optional third-person item pose. A successful call writes 16 floats
+// in column-major order, relative to the Java hand pivot in model pixels.
+// Pass 0 for main hand, 1 for offhand. Other return values leave the grip unchanged.
+typedef uint32_t (*PunchyMovesItemFn)(uint32_t subclient, uint64_t actor, int32_t tick,
+    int32_t dimension, int32_t item, uint32_t hand, float partial, float* matrix);
+
 // Optional Punchy_AutoPerspectiveV1 returns 1 for rear-view combat,
 // 0 to preserve perspective. The combat provider owns the switch.
 typedef int (*PunchyAutoPerspectiveFn)(void);

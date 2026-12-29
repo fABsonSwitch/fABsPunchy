@@ -259,6 +259,7 @@ void transitions(clips::Bank const& bank) {
     }
 }
 void run(clips::Bank& bank) {
+    auto near=[](float a,float b) {return std::abs(a-b)<1.e-5f;};
     transitions(bank);
     look(bank);
     interactions(bank);
@@ -288,8 +289,8 @@ void run(clips::Bank& bank) {
           "oar rest");
     boat.forward=1;
     auto next=at(72,boat,1);
-    check(next.leftReach>0 && next.leftReach<1 && next.phase>0 && next.phase<.0625f,
-          "rowing phase approaches 1.25 cycles/sec");
+    check(next.leftReach>0 && next.leftReach<1 && near(next.phase,.0625f),
+          "first physical stroke locks to a sixteenth of a turn");
     auto pull=at(93,boat);
     check(pull.leftReach>.99f && pull.rightReach>.99f && pull.reverse==0 &&
           !same(pull.main.arm,still.main.arm),"full stroke");
@@ -314,6 +315,32 @@ void run(clips::Bank& bank) {
     auto lock=at(218,boat,1);
     check(std::abs(lock.phase-.75f)<.0001f,"optional paddle marker lock");
     check(!at(219,{}).oars,"dismount resets");
+    {
+        R::Input tap{Boat,41};
+        tap.steer(false,false,true,false);
+        R rider;
+        auto first=rider.update(&bank,key,0,1,tap);
+        check(!first.leftReach && near(first.rightReach,.13862449f) && near(first.phase,.0625f),
+              "left turn pulls the right paddle on the first tap");
+        tap={Boat,41};
+        auto release=rider.update(&bank,key,1,1,tap);
+        check(release.rightReach>first.rightReach && !release.leftReach,
+              "released tap carries only the moving arm");
+        for(int n=2;n<65;++n)rider.update(&bank,key,n,1,tap);
+        tap.side=.001f;
+        tap.forward=-.0001f;
+        tap.steer(false,false,false,true);
+        auto other=rider.update(&bank,key,65,1,tap);
+        check(!other.rightReach && near(other.leftReach,.13862449f) && near(other.phase,.0625f),
+              "opposite tap starts a fresh paddle clock after a stop");
+        tap={Boat,41};
+        tap.side=-.5f;
+        tap.paddles(true,true);
+        tap.steer(false,true,true,false);
+        check(tap.forward<0 && tap.side==-.5f,"reverse key fills only the silent axis");
+        auto backward=rider.update(&bank,key,66,1,tap);
+        check(backward.reverse>0 && backward.rightReach>0,"backstroke overrides both paddle bits");
+    }
     bool rigid=true;
     for (int i=0;i<360;++i) {
         auto p=at(220+i,i<180 ? R::Input{Horse,1,.1f} : R::Input{Boat,2,0,1},.5f);

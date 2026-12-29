@@ -22,10 +22,10 @@
           "rightSleeve": "(v.fabs_punchy_grip ?? 0) || v.mainhand_map_or_photo || !q.is_item_equipped('main_hand')"
         },
         {
-          "leftArm": "(v.fabs_punchy_support ?? 0) > 0 || v.two_handed_map || (!q.item_is_charged && (v.offhand_map_or_photo || (v.item_use_normalized > 0 && v.item_use_normalized < 1)))"
+          "leftArm": "(v.fabs_punchy_support ?? 0) > 0 || v.two_handed_map || (!q.item_is_charged && (v.offhand_map_or_photo || (v.item_use_normalized > 0 && v.item_use_normalized < 1 && !((v.fabs_punchy_attack ?? 0) && (v.fabs_punchy_grip ?? 0) && !q.is_item_equipped('off_hand')))))"
         },
         {
-          "leftSleeve": "(v.fabs_punchy_support ?? 0) > 0 || v.two_handed_map || (!q.item_is_charged && (v.offhand_map_or_photo || (v.item_use_normalized > 0 && v.item_use_normalized < 1)))"
+          "leftSleeve": "(v.fabs_punchy_support ?? 0) > 0 || v.two_handed_map || (!q.item_is_charged && (v.offhand_map_or_photo || (v.item_use_normalized > 0 && v.item_use_normalized < 1 && !((v.fabs_punchy_attack ?? 0) && (v.fabs_punchy_grip ?? 0) && !q.is_item_equipped('off_hand')))))"
         }
       ]
     }

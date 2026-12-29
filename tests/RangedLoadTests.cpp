@@ -53,7 +53,10 @@ int main(int,char** argv) {
             return load.finalPull(held,stack,tick,remaining,remaining>0,loading);
         };
         check(!use(21,2) && !use(22,0),"early cancellation keeps the empty model");
-        check(!use(31,1) && use(32,0) && use(32,0) && !use(33,0),"bridge only the acknowledgement tick");
+        check(!use(31,1) && use(32,0) && use(32,0) && use(33,0) && !use(34,0),"bound the acknowledgement gap even if ammo never arrives");
+        check(!use(8173,1) && use(8174,0) && use(8175,0) &&
+              !use(8175,0,14,false) && !use(8175,0),
+              "Quick Charge III can acknowledge in the middle of the second tick");
         check(!use(41,1) && !use(42,0,15) && !use(42,0),"different stack invalidates final pull");
         check(!use(51,1) && !use(52,0,14,false),"confirmed load takes precedence");
         use(61,1);

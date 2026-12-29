@@ -84,6 +84,25 @@ inline bool finite(glm::mat4 const& m) {
     return true;
 }
 
+// Apply the held item's local animation once, after validating the stock
+// hand. The caller keeps the exporting module loaded for this call.
+inline bool applyItem(glm::mat4& pose,PunchyMovesItemFn query,unsigned slot,std::uint64_t actor,
+                      int tick,int dimension,int itemToken,bool left,float partial) {
+    if (!query || slot>=4 || !actor || itemToken<0 || !(partial>=0.f && partial<=1.f))return false;
+    float data[16]{};
+    if (query(slot,actor,tick,dimension,itemToken,unsigned(left),partial,data)!=1)return false;
+    glm::mat4 delta{1.f};
+    for (int col=0;col<4;++col) for (int row=0;row<4;++row)
+        delta[col][row]=data[4*col+row];
+    if (!finite(delta) || delta[3].w!=1.f || !(glm::determinant(glm::mat3(delta))>0.f))return false;
+    for (int i=0;i<3;++i) if (delta[i].w!=0.f || std::abs(delta[3][i])>128.f ||
+                                glm::length(glm::vec3(delta[i]))>16.001f)return false;
+    auto result=pose*delta;
+    if (!finite(result))return false;
+    pose=result;
+    return true;
+}
+
 // A stack can refer to a block even when Bedrock displays its inventory
 // sprite in the hand. Validate the sprite offset and uniform 3/8 scale
 // before discarding that display transform. A cube still uses its own bind.

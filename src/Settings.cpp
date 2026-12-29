@@ -60,6 +60,8 @@ Toggle general[]{
     {"showArms", "Show arms", "Show the hand with a supported held item.", &Config::showArms},
     {"enableSway", "Hand sway", "Allow gentle motion while idle.", &Config::enableSway},
     {"disableArmPhysics", "Arm physics", "Let arms lag and settle when you move.", &Config::disableArmPhysics, true},
+    {"disableNativeItemPhysics", "Item physics", "Allow lanterns to swing and shields to react to hits.", &Config::disableNativeItemPhysics, true},
+    {"showEmptyOffhand", "Show empty offhand", "Show your free left hand alongside the main hand.", &Config::showEmptyOffhand},
 };
 Toggle movement[]{
     {"enableCustomWalk", "Walking motion", "Use Punchy's walking animation.", &Config::enableCustomWalk},
@@ -69,6 +71,7 @@ Toggle movement[]{
     {"enableSwimAnimation", "Swimming", "Animate the arms while swimming.", &Config::enableSwimAnimation},
     {"enableCrawlAnimation", "Crawling", "Animate the arms while crawling.", &Config::enableCrawlAnimation},
     {"enableElytraFlightAnimation", "Elytra flight", "Spread your arms while gliding with an elytra.", &Config::enableElytraFlightAnimation},
+    {"disableBoatFirstPersonAnimations", "Rowing", "Animate your arms when steering a boat or raft.", &Config::disableBoatFirstPersonAnimations, true},
 };
 Toggle effects[]{
     {"enableFreezeShake", "Shivering", "Let your hands shake as you freeze.", &Config::enableFreezeShake},

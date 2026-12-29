@@ -7,6 +7,25 @@
 using namespace punchy;
 using namespace punchy::third;
 int main() {
+    {
+        auto grip=glm::scale(glm::rotate(glm::mat4{1.f},.7f,{0,1,0}),glm::vec3{1.f/16.f});
+        auto base=grip;
+        auto query=[](std::uint32_t slot,std::uint64_t actor,int tick,int dimension,int itemToken,
+                       std::uint32_t hand,float partial,float* m)->std::uint32_t {
+            if (slot!=1 || actor!=42 || tick!=8 || dimension!=3 || itemToken!=82 || hand!=1)return 0;
+            m[0]=m[5]=m[10]=m[15]=1.f;
+            m[12]=-2.f;
+            if (partial==0)m[12]=std::numeric_limits<float>::infinity();
+            if (partial==.25f)m[15]=0.f;
+            if (partial==.5f)m[5]=-1.f;
+            return 1;
+        };
+        assert(!applyItem(grip,nullptr,1,42,8,3,82,true,1.f));
+        assert(!applyItem(grip,query,1,42,8,3,82,false,1.f));
+        for (auto alpha:{-1.f,0.f,.25f,.5f,2.f}) assert(!applyItem(grip,query,1,42,8,3,82,true,alpha));
+        assert(grip==base && applyItem(grip,query,1,42,8,3,82,true,1.f));
+        assert(grip==glm::translate(base,{-2.f,0,0}));
+    }
     struct Stack {
         int id{},aux{},block{},tag{};
         bool isNull() const {return id==0;}

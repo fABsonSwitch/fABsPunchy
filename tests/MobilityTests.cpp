@@ -316,6 +316,13 @@ void world(clips::Bank const& bank) {
     q.ride.mainItem=q.ride.offItem=true;
     for(int t=97;t<110;++t) p=frame(t);
     check(!arms[0].weight && arms[1].weight==1 && p.hideOff,"rowing stows occupied offhand");
+    q.ride.disableRowing();
+    p=frame(109);
+    check(!arms[0].weight && !arms[1].weight && !p.hideOff && q.ride.vehicle==87,
+          "disabling first-person rowing releases both arms without dismounting");
+    q.ride.kind=RidePlayback::Kind::Horse;
+    q.ride.disableRowing();
+    check(q.ride.kind==RidePlayback::Kind::Horse,"the boat option leaves mounted riders alone");
     q.ride={};
     q.water.offBusy=q.water.mainBusy=true;
     frame(110);

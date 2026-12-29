@@ -20,6 +20,12 @@ public:
         float pitch{},headYaw{}; // Degrees relative to the controlled boat.
         float ridingBase[2]{1,1};
 
+        // Keep the vehicle ID for water and flight suppression. Only the
+        // first-person paddle pose and its boarding transition are optional.
+        void disableRowing() {
+            if (kind==Kind::Boat) kind=Kind::None;
+        }
+
         // Vanilla Bedrock hulls point east at zero yaw. Java's rowing
         // reference and player view both measure from south (+Z).
         static float boatLook(float viewYaw,float hullYaw) {
@@ -38,6 +44,13 @@ public:
         // shield. Active guarding still belongs to the action controller.
         static bool occupiesGrip(std::string_view id) {
             return !id.empty() && id!="minecraft:shield";
+        }
+        // MovementIntent resolves each axis separately, falling back to
+        // the processed button state when the vehicle consumes an axis.
+        void steer(bool up,bool down,bool left,bool right) {
+            if (kind!=Kind::Boat || !vehicle) return;
+            if (std::abs(forward)<=.001f) forward=up ? 1.f : down ? -1.f : 0.f;
+            if (std::abs(side)<=.001f) side=float(left)-float(right);
         }
         void paddles(bool left,bool right) {
             hasPaddles=left || right;
@@ -68,11 +81,11 @@ private:
     using Clip=clips::Clip;
     struct Spring {
         float value{},velocity{};
-        void step(float wanted,float omega) {
+        void step(float wanted,float omega,bool settle=false) {
             float x=value-wanted, b=velocity+omega*x, e=std::exp(-.05f*omega);
             value=std::clamp(wanted+(x+.05f*b)*e,0.f,1.f);
             velocity=value>0 && value<1 ? (velocity-.05f*b*omega)*e : 0.f;
-            if (std::abs(value-wanted)<.0001f && std::abs(velocity)<.001f) {
+            if (settle && std::abs(value-wanted)<.0001f && std::abs(velocity)<.001f) {
                 value=wanted;
                 velocity=0;
             }
@@ -87,6 +100,7 @@ private:
     Selection owner{};
     Kind kind{};
     std::uint64_t vehicle{};
+    float paddleAngle[2]{};
     int last{-1},started{},settled{};
     bool stowed{};
     static Clip const* find(clips::Bank const& bank,std::string_view id) {
@@ -154,18 +168,25 @@ private:
         if (last<started) before=now;
         bool back=q.forward<0;
         bool drive[2]{q.paddleLeft,q.paddleRight};
+        if (!q.hasPaddles) {
+            drive[0]=q.forward>0 || q.side<0;
+            drive[1]=q.forward>0 || q.side>0;
+        }
+        // AbstractBoat advances each active paddle by pi/8 per 20 Hz tick.
+        // A stopped paddle resets even while the other keeps turning.
+        for (int i=0;i<2;++i)
+            paddleAngle[i]=drive[i] ? paddleAngle[i]+.3926991f : 0.f;
         if (back) {
             drive[0]=q.side>=0;
             drive[1]=q.side<=0;
-        } else if (!q.hasPaddles) {
-            drive[0]=q.forward>0 || q.side<0;
-            drive[1]=q.forward>0 || q.side>0;
         }
         bool moving=drive[0] || drive[1];
         float target=moving ? (back?-.55f:1.25f) : 0.f;
         now.pace=follow(now.pace,target,target*now.pace>=0 && std::abs(target)>std::abs(now.pace)?.06f:.30f);
-        now.phase+=.05*now.pace;
-        float marker=std::max(q.phaseLeft,q.phaseRight);
+        now.phase+=.05f*now.pace;
+        float marker=std::fmax(q.phaseLeft,q.phaseRight);
+        if (!(marker>=0) || !std::isfinite(marker))
+            marker=std::max(paddleAngle[0],paddleAngle[1])/6.2831855f;
         if (moving && !back && std::isfinite(marker) && marker>=0) {
             double diff=marker-now.phase;
             diff-=std::floor(diff+.5);
@@ -189,7 +210,7 @@ private:
         for (int i=0;i<2;++i) {
             bool pulls=free[i] && (drive[i] || (moving && !free[1-i]));
             float goal=pulls ? (back?.35f:1.f) : 0.f;
-            now.reach[i].step(goal,goal>now.reach[i].value?13.f:8.f);
+            now.reach[i].step(goal,goal>now.reach[i].value?13.f:8.f,true);
         }
         now.twist.step(freeMain && freeOff ? 1.f : 0.f,10);
     }

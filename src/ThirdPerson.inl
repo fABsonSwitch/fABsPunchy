@@ -249,6 +249,15 @@ bool drawMob(BaseActorRenderContext& ctx,Actor& actor,ItemStack const& incoming,
     return model!=bank.end() && drawDisplay(ctx,actor,held,bank,model,id,main,0,pose->pose);
 }
 
+void applyMovesItem(glm::mat4& pose,unsigned slot,Actor& actor,ItemStack const& held,
+                    bool left,float partial) {
+    LoadedModule moves(L"fABsPunchyMoves.dll");
+    if (!moves)return;
+    auto query=moves.find<PunchyMovesItemFn>("PunchyMoves_ItemV1");
+    third::applyItem(pose,query,slot,std::uint64_t(actor.getRuntimeID().rawID),actor.mTickCount,
+                     int(actor.getDimensionId()),int(held.getId()),left,partial);
+}
+
 bool drawThird(BaseActorRenderContext& ctx, Actor& actor, ItemStack const& item,
                ItemContextFlags flags, bool main, bool outer) {
     auto& screen = ctx.mScreenContext;
@@ -294,5 +303,6 @@ bool drawThird(BaseActorRenderContext& ctx, Actor& actor, ItemStack const& item,
     auto& stack = *screen.camera.worldMatrixStack;
     auto pose = thirdFrame(actor,stack,hand,item.mBlock!=nullptr,id);
     if (!pose) return false;
+    if (&actor==viewer) applyMovesItem(*pose,slot,actor,actual,!main,ctx.mFrameAlpha);
     return drawDisplay(ctx,actor,actual,bank,model,id,main,useTicks,*pose);
 }

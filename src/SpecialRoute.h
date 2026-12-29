@@ -81,6 +81,7 @@ public:
         bool cast{},charged{},loyalty{},riptide{};
         int elapsed{},quickCharge{},crossbowStack{};
         bool useHeld{},shieldHit{},spearHit{};
+        bool shieldPhysics{true};
     };
     static constexpr bool spearContact(bool entity,bool tile,float distanceSquared) {
         return entity || (tile && distanceSquared>=0 && distanceSquared<9);
@@ -151,6 +152,10 @@ public:
         bool offUse=in.usingItem && in.offUse;
         bool offGuard=offShield && (offUse || (!mainUse && in.blocking && !mainShield));
         bool mainGuard=mainShield && (mainUse || (!offUse && in.blocking));
+        // A settings change can arrive during the five-tick shield recoil.
+        // Keep the guard pose and discard the old impulse immediately.
+        if (!in.shieldPhysics && !impact.spear) impact={};
+        bool shieldHit=in.shieldPhysics && in.shieldHit;
         S::Input q;
         q.usingItem=mainUse;
         // Only native use can start a charge. A timer ending while use
@@ -170,7 +175,7 @@ public:
             left.cancel();
             if (main.action==S::Action::Spear)
                 return impact.apply(main,in.key,mainUse,in.spearHit,tick,partial);
-            return impact.apply(main,in.key,mainGuard,in.shieldHit,tick,partial);
+            return impact.apply(main,in.key,mainGuard,shieldHit,tick,partial);
         }
         auto other=in.key;
         // The support hand has one slot. Scrolling the main hotbar must
@@ -183,7 +188,7 @@ public:
         guard.usingItem=offUse;
         guard.held=in.sneaking || offUse || in.useHeld;
         auto support=left.update(bank,other,in.off,tick,partial,rate,guard);
-        return impact.apply(support,other,offGuard,in.shieldHit,tick,partial);
+        return impact.apply(support,other,offGuard,shieldHit,tick,partial);
     }
     static glm::mat4 itemFrame(S::Pose const& p,Name id,bool mesh) {
         if (id=="minecraft:bow")

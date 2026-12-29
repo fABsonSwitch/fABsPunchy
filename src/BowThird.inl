@@ -132,6 +132,7 @@ bool drawWorldBow(ItemStack const& item,AttachableSlotIndex slot,RenderParams& p
     // model pixels. The arm socket math expects an actor in block units.
     auto pose=bowArm(actor,third::bow::root(*stack.getTop()._m),left,layout,owner);
     if(!pose)return false;
+    if (&actor==viewer) applyMovesItem(*pose,client,actor,held,left,ctx.mFrameAlpha);
     auto scope=stack.push(false);
     *stack.getTop()._m=*pose;
     if (!models::draw(ctx,model->second,actor.mTickCount,0xffffffu,&actor,enchanted))return false;
