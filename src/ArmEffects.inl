@@ -137,4 +137,18 @@ void drawFlames(Pass& pass,clips::ItemBonePose const& sleeve,float brace) {
         models::draw(*ctx,flames::model(),pass.tick,0xffffff,pass.player);
     }
 }
+
+void drawMap(Pass& pass,float height) {
+    if (pass.stack.stack->empty()) return;
+    // The native model parent already carries the player's camera and bob.
+    // Anchor both overlay renderers to that parent instead of moving the map.
+    static auto const unbind=glm::inverse(armFrame());
+    pass.cameraFrame=*pass.stack.getTop()._m*maps::mainArm(height)*unbind;
+    if (pass.effectContext) draw(pass,glm::mat4{1});
+    if (pass.flame.context) {
+        auto scope=pass.stack.push(false);
+        *pass.stack.getTop()._m=pass.cameraFrame*armModelFrame();
+        drawFlames(pass,{},0);
+    }
+}
 } // namespace effects

@@ -82,6 +82,16 @@ inline glm::mat4 offArm(float height) {
     return arm;
 }
 
+// Both map_hold and map_hold_main_hand use this right shoulder.
+// Mirror the authored left bind after removing its hand-specific adjustment.
+inline glm::mat4 mainArm(float height) {
+    auto arm=offArm(height);
+    arm[3]-=glm::vec4(leftShift*glm::vec3{1,-1,1},0);
+    arm[0]=-arm[0];
+    for (int i=0;i<4;++i) arm[i].x=-arm[i].x;
+    return arm;
+}
+
 // Compute the world-space change once at the paper layer. Reuse it for
 // each subsequent native layer so its local depth and icon pose survive.
 inline std::optional<glm::mat4> placement(glm::mat4 const& root,glm::mat4 const& paper,float height,bool left=false) {

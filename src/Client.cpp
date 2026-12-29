@@ -286,7 +286,9 @@ LL_TYPE_INSTANCE_HOOK(ObserveSwing, ll::memory::HookPriority::Normal, LocalPlaye
 
 // Scope each grip to its own equipped map. Both the raster and
 // player arm keep their native render passes and resource bindings.
+struct Pass;
 struct MapGrip {
+    Pass* layers{};
     static inline thread_local MapGrip* active{};
     static inline std::atomic_bool ready{};
     MapGrip* previous{active};
@@ -778,6 +780,10 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             pose.off=maps::Hands::height(off.mPreviousHeight,off.mHeight,ctx.mFrameAlpha);
         if (pose.main || pose.off) mapGrip.emplace(actor,*actor->mMolangVariables,ctx,pose);
     }
+    // A loaded map owns a native paper pass and a visible right arm.
+    // Sampling its skin layers must not enable the ordinary tool animation.
+    bool const mapArm=mapGrip && mapGrip->hands.main && mapGrip->hands.emptyOff &&
+        !(unsigned(flags)&unsigned(ItemContextFlags::WorldPass)) && !actor->getStatusFlag(ActorFlags::Invisible);
     // Resolve the incoming mesh while the previous stack is lowering.
     // Bedrock normally submits the new stack three ticks later. Waiting
     // for that draw can expose its flat fallback for one or two frames.
@@ -1384,8 +1390,9 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         q.water.mainId=mainType;
         auto const offType=other.isNull()?std::string{}:other.getTypeName();
         q.water.offId=offType;
-        if (available && !blockMain && (view.owner==Owner::Standalone || view.owner==Owner::Build ||
-                                       view.owner==Owner::Idle)) {
+        if ((available || (animate && mapArm)) && !blockMain &&
+            (view.owner==Owner::Standalone || view.owner==Owner::Build ||
+             view.owner==Owner::Idle)) {
             using Phase=ArmEffects::Equip;
             auto phase=change.name=="hand_in"?Phase::In:change.name=="hand_out"?Phase::Out:Phase::None;
             bool hotOff=!secondaryStack.isNull() && ArmEffects::hot(secondaryStack.getTypeName());
@@ -1460,15 +1467,31 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
                             bool(items::lookup(other.getTypeName())));
     if (nativePaper) grip=Grip::General;
     if (secondary == Grip::Reserved || grip == Grip::Reserved) {
-        if (busy || (tuned == profiles::Pose{} && tunedOff == profiles::Pose{})) return draw();
-        // Unrecognised items keep their own native renderer and grip.
-        // Apply only the adjustments explicitly selected in the editor.
+        bool const edit=!busy && (tuned!=profiles::Pose{} || tunedOff!=profiles::Pose{});
+        bool const layers=animate && mapArm && overlays.hands[0].visible();
+        bool const fire=animate && mapArm && actor->isOnFire() && flames::enabled(*cfg,view.owner) &&
+                        effects::skinType(*actor)!=ArmEffects::Skin::Unsupported;
+        if (!edit && !layers && !fire) return draw();
         Pass native{actor,*screen.camera.worldMatrixStack,{},item.isNull()?-1:int(item.getId()),false,{},0,{},false};
-        native.travel = editor::delta(tuned.arm,{});
-        native.itemTravel = native.travel * editor::delta(tuned.item,{});
-        native.offTravel = editor::delta(tunedOff.arm,{}) * editor::delta(tunedOff.item,{});
-        struct Clear { ~Clear() { current=nullptr; } } clearPass;
-        current=&native;
+        auto clearPass=gsl::finally([&] {
+            current=nullptr;
+            if (mapGrip) mapGrip->layers=nullptr;
+        });
+        if (layers || fire) {
+            native.tick=tick;
+            native.effects=overlays;
+            native.effects.hands[1]={};
+            if (layers) native.effectContext=&ctx;
+            if (fire) native.flame={&ctx,true,false};
+            mapGrip->layers=&native;
+        }
+        // Keep unedited native paper and player draws entirely independent.
+        if (edit) {
+            native.travel=editor::delta(tuned.arm,{});
+            native.itemTravel=native.travel*editor::delta(tuned.item,{});
+            native.offTravel=editor::delta(tunedOff.arm,{})*editor::delta(tunedOff.item,{});
+            current=&native;
+        }
         return draw();
     }
     if (bankForEquip && cfg->showArms) {
@@ -2167,10 +2190,17 @@ LL_TYPE_INSTANCE_HOOK(ArmModel, ll::memory::HookPriority::Normal, DataDrivenMode
     ::ActorRenderData& data, ::Vec3 const& position, ::Vec3 const& camera) {
     third::Scope uiScope(third::ui,data.mIsInUI);
     std::optional<MapGrip> mapGrip;
-    if (auto* map=MapGrip::active; map && third::first==1 && !third::ui && !data.mIsInUI &&
-        !data.mItemStack && data.mActor==map->actor && &data.mVariables!=&map->variables)
-        mapGrip.emplace(map->actor,data.mVariables,map->ctx,map->hands);
-    auto draw = [&] { origin(std::move(renderer), data, position, camera); };
+    auto* paper=MapGrip::active;
+    bool const mapModel=paper && third::first==1 && !third::ui && !data.mIsInUI &&
+                        !data.mItemStack && data.mActor==paper->actor;
+    if (mapModel && &data.mVariables!=&paper->variables)
+        mapGrip.emplace(paper->actor,data.mVariables,paper->ctx,paper->hands);
+    auto draw = [&] {
+        auto* layers=mapModel && paper->layers && (!mapGrip || mapGrip->hands.main)
+            ? std::exchange(paper->layers,nullptr) : nullptr;
+        origin(std::move(renderer), data, position, camera);
+        if (layers) effects::drawMap(*layers,*paper->hands.main);
+    };
     if (!current && !third::first && !third::ui && data.mActor && !data.mItemStack) {
         if (third::bow::GlintScope::inFrame()) return draw();
         third::bow::GlintScope scope(data.mActor);

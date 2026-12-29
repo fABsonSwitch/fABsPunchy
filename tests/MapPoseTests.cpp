@@ -48,6 +48,19 @@ int main() {
     arm=glm::rotate(arm,glm::radians(6.46188f),{0,1,0});
     arm=glm::rotate(arm,glm::radians(79.96017f),{1,0,0});
     arm=glm::scale(arm,glm::vec3{1.066667f});
+    // A mapped right hand retains the authored shoulder, swap height
+    // and player parent when frost, mud or fire is drawn over it.
+    for (int step=0;step<=20;++step) {
+        float h=step*.05f;
+        auto expected=arm;
+        expected[3].y-=.5859375f*(1.f-h);
+        auto mapped=root*maps::mainArm(h);
+        auto fx=mapped*glm::inverse(armFrame())*armFrame();
+        for (int i=0;i<4;++i) {
+            assert(glm::length(mapped[i]-expected[i])<1.e-6f);
+            assert(glm::length(fx[i]-expected[i])<1.e-6f);
+        }
+    }
     auto reference=armToWorld(glm::mat4{1})*armFrame();
     // Bring the hand forward to account for the 70 degree world lens.
     reference[3].z+=.07402495f;
