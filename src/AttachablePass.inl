@@ -83,7 +83,7 @@ bool drawHandArrow(Pass const& pass) {
 }
 
 bool drawAttachment(Pass& pass,bool left) {
-    if (!left && pass.rangedNative) return false;
+    if (left ? pass.offAttachmentNative : pass.rangedNative) return false;
     auto item=left ? pass.offAttachment : pass.attachment;
     auto model=left ? pass.offAttachmentModel : pass.attachmentModel;
     auto& drawn=left ? pass.offAttachmentDrawn : pass.attachmentDrawn;
@@ -103,10 +103,12 @@ bool drawAttachment(Pass& pass,bool left) {
     *pass.stack.getTop()._m=left && pass.offBank && third::lantern(item->getTypeName())
         ? camera*pass.offModel : camera*motion*local;
     bool enchanted=(attachable::ranged(item->getTypeName()) ||
-                    attachable::handheld(item->getTypeName())) && item->isEnchanted();
+                    attachable::handheld(item->getTypeName()) ||
+                    editor::nativeWeapon(item->getTypeName(),left)) && item->isEnchanted();
     drawn=models::draw(*pass.context,*model,pass.tick,0x385dc6,pass.player,enchanted);
     if (!drawn && !left && pass.attachmentFallback)
         drawn=models::draw(*pass.context,*pass.attachmentFallback,pass.tick,0x385dc6,pass.player,enchanted);
-    if (!drawn && !left && attachable::ranged(item->getTypeName())) pass.rangedNative=true;
+    if (!drawn && (attachable::ranged(item->getTypeName()) || editor::nativeWeapon(item->getTypeName(),left)))
+        (left ? pass.offAttachmentNative : pass.rangedNative)=true;
     return drawn;
 }

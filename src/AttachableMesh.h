@@ -9,18 +9,27 @@ namespace punchy::attachable {
 // Resolve only the known first-person attachment contract. An unrelated
 // resource pack can replace the file or own a completely different rig.
 inline std::string epicToolTexture(std::string_view id,std::string const& text) {
-    if (!handheld(id) || text.empty() || text.size()>65536) return {};
+    auto weapon=epicWeapon(id);
+    if ((!handheld(id) && !weapon) || text.empty() || text.size()>65536) return {};
     auto doc=nlohmann::json::parse(text,nullptr,false,true);
     if (doc.is_discarded()) return {};
     try {
         auto const& info=doc.at("minecraft:attachable").at("description");
+        std::string family{weapon ? weapon->family : "sword"};
         if (info.at("identifier").get_ref<std::string const&>()!=id ||
-            info.at("geometry").at("default")!="geometry.epicfight.sword" ||
-            info.at("animations").at("build_view")!="animation.epicfight.held.sword.build_view") return {};
+            info.at("geometry").at("default")!="geometry.epicfight."+family ||
+            info.at("animations").at("build_view")!="animation.epicfight.held."+family+".build_view") return {};
         auto const& condition=info.at("render_controllers").at(0).at("controller.render.item_default");
         if (!condition.is_string() || condition.get_ref<std::string const&>().find("v.ef_shield_wrist")==std::string::npos)
             return {};
         auto name=std::string{id.substr(10)};
+        if (weapon) {
+            auto path="textures/items/epicfight/"+name;
+            auto const& rule=condition.get_ref<std::string const&>();
+            if (rule.find("v.epicfight_rig")==std::string::npos || rule.find("v.ef_back")==std::string::npos ||
+                info.at("textures").at("default")!=path) return {};
+            return path;
+        }
         if (name.starts_with("wooden_") || name.starts_with("golden_")) name.erase(4,2);
         auto path="textures/items/"+name;
         if (info.at("textures").at("default")==path) return path;

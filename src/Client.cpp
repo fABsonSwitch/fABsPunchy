@@ -415,7 +415,7 @@ struct Pass {
     bool attachmentDrawn{},rangedNative{};
     ItemStack const* offAttachment{};
     models::Model const* offAttachmentModel{};
-    bool offAttachmentDrawn{}, companion{};
+    bool offAttachmentDrawn{}, offAttachmentNative{}, companion{};
     ArmVisibility* playerVisibility{};
     ArmEffects::Pose effects{};
     BaseActorRenderContext* effectContext{};
@@ -715,7 +715,8 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     auto attachment = allowLocal ? localAttachment(ctx,item,meshBank.get()) : nullptr;
     models::Model const* toolFallback{};
     if (allowLocal && (view.owner==Owner::Build || view.owner==Owner::Idle) &&
-        attachable::handheld(item.getTypeName())) {
+        (attachable::handheld(item.getTypeName()) ||
+         (editor::nativeWeapon(item.getTypeName(),false) && !items::lookup(item.getTypeName())))) {
         // Epic Fight's pack can bypass the ordinary held-item callback even
         // when it has released the arms. Replace that pass only if present.
         auto const id=item.getTypeName();
@@ -1805,18 +1806,25 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         pass.sleeve=travelSleeve(wristMatrix(pass.motion)*pass.travel,wristMatrix(pass.other,true)*offArm);
         pass.brace=brace=1.f;
     }
-    // The native dagger stays on the player's leftItem bone. Request its
-    // sleeve in idle play without submitting a second weapon or overriding
-    // an action that already controls the support arm.
+    // Only the paired dagger is supported on the left. Leave the active
+    // support arm and unrecognised attachables with their current renderer.
     if (pass.useArmFrame && cfg->showArms && !blockOff && !other.isNull() && !busy && !inspect.actor &&
-        !pass.binding && !pass.offBank && !pass.handoff && !pass.hideOff && !pass.brace &&
+        !pass.binding && !pass.offBank && !pass.handoff && !pass.hideOff && (!pass.brace || pass.changingOff) &&
         !special.active && !use.active && !ready.active && !items::lookup(other.getTypeName()) &&
         editor::nativeWeapon(other.getTypeName(),true)) {
         auto mainWrist=wristMatrix(pass.motion)*pass.travel;
         auto offWrist=wristMatrix(pass.other,true)*offArm;
         pass.sleeve=travelSleeve(mainWrist,offWrist);
         pass.sleeve.scale=glm::length(glm::vec3(offWrist[0]))/std::max(.0001f,glm::length(glm::vec3(mainWrist[0])));
-        pass.offGripPose=editor::nativeGrip(offArm,pass.offTravel,true);
+        if ((view.owner==Owner::Build || view.owner==Owner::Idle) &&
+            third::equipped(actor->getOffhandSlot(),other)) {
+            if (auto model=attachable::nativeModel(ctx.mClientInstance,other.getTypeName())) {
+                pass.offAttachment=&other;
+                pass.offAttachmentModel=model;
+                pass.context=&ctx;
+            }
+        }
+        if (!pass.offAttachment) pass.offGripPose=editor::nativeGrip(offArm,pass.offTravel,true);
         pass.brace=brace=1.f;
     }
     // The baked mesh and the skin already share the sampled wrist motion.
@@ -2002,24 +2010,26 @@ LL_TYPE_INSTANCE_HOOK(HeldItem, ll::memory::HookPriority::Normal, ItemInHandRend
     if (!current && (!asIs || (json && main && !incoming.isNull() && third::spear(incoming.getTypeName()))) &&
         drawThird(ctx,actor,incoming,flags,main,itemScope.outer)) return;
     bool glint=unsigned(flags)&unsigned(ItemContextFlags::Glint);
-    if (current && main && (itemScope.outer || glint) && current->useArmFrame && current->attachment &&
+    auto attached=current ? (main ? current->attachment : current->offAttachment) : nullptr;
+    if (attached && (itemScope.outer || glint) && current->useArmFrame &&
         current->context==&ctx && &actor==current->player && third::first==1 && !third::ui &&
         !(unsigned(flags)&(unsigned(ItemContextFlags::UIPass)|unsigned(ItemContextFlags::WorldPass))) &&
         &*ctx.mScreenContext.camera.worldMatrixStack==&current->stack && !current->handoff &&
-        (current->switchVisual || (!incoming.isNull() && incoming.getId()==current->attachment->getId())) &&
-        (attachable::ranged(current->attachment->getTypeName()) ||
-         attachable::handheld(current->attachment->getTypeName()))) {
+        ((main && current->switchVisual) || (!incoming.isNull() && incoming.getId()==attached->getId())) &&
+        ((main && (attachable::ranged(attached->getTypeName()) || attachable::handheld(attached->getTypeName()))) ||
+         editor::nativeWeapon(attached->getTypeName(),!main))) {
         // The item callback can arrive before the player model during a
         // scroll. Submit its resolved stage here or keep the entire native
         // pass. Never route it through the ordinary standby model as well.
         auto submit=[&] {
-            auto index=ArmVisibility::attachmentIndex(false);
+            auto index=ArmVisibility::attachmentIndex(!main);
             if (index==MolangVariableIndex::Unknown || !current->playerVisibility ||
-                !drawAttachment(*current,false)) return false;
-            current->playerVisibility->replaceAttachment(false,index);
+                !drawAttachment(*current,!main)) return false;
+            current->playerVisibility->replaceAttachment(!main,index);
             return true;
         };
-        if (attachable::rangedItem(current->attachmentDrawn,current->rangedNative,
+        if (attachable::rangedItem(main ? current->attachmentDrawn : current->offAttachmentDrawn,
+                                   main ? current->rangedNative : current->offAttachmentNative,
                                    !current->applied && !glint,submit))return;
         return origin(ctx,actor,incoming,json,flags,asIs,main);
     }

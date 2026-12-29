@@ -38,6 +38,37 @@ inline glm::mat4 handheldDisplay(std::string_view id) {
     return glm::scale(inspection::xyz(frame,{0,-90,55}),glm::vec3{.85f});
 }
 
+// Epic Fight 21.17.3.1 generated item models. Preserve Java's
+// third-person scale and XYZ rotation on Punchy's first-person wrist.
+// Grip measurements use the original PNG, counted from the lower left.
+struct Weapon {
+    std::string_view family;
+    int pixels;
+    float grip;
+    glm::vec3 angles,scale;
+};
+inline constexpr std::optional<Weapon> epicWeapon(std::string_view id) {
+    if (!id.starts_with("epicfight:") || !handItem(id)) return {};
+    auto family=id.substr(id.find_last_of(":_")+1);
+    if (family=="greatsword") return Weapon{family,32,7,{0,-90,45},{2,2,1}};
+    if (family=="longsword") return Weapon{family,24,5,{0,-90,45},{1.5f,1.5f,1}};
+    if (family=="tachi") return Weapon{family,30,4.5f,{20,-90,55},{1.875f,1.875f,.85f}};
+    if (family=="spear") return Weapon{family,40,18.5f,{0,-90,35},{2.5f,2.5f,1}};
+    if (family=="dagger") return Weapon{family,16,4,{0,-90,45},{1,1,1}};
+    if (family=="uchigatana") return Weapon{family,32,3.5f,{0,-90,55},{2,2,.85f}};
+    if (family=="bokken") return Weapon{family,32,4.5f,{-10,-90,35},{1.7f,1.7f,1}};
+    return {};
+}
+inline glm::mat4 epicDisplay(Weapon const& weapon) {
+    // In either socket the palm centre is (0,-2,2) model pixels.
+    // The dagger's left display mirrors Y and Z rotations, then Java
+    // reverses those signs for the left hand. Both use the same mesh.
+    auto frame=glm::translate(glm::mat4{1},{0,-2,2});
+    frame=glm::scale(inspection::xyz(frame,weapon.angles),weapon.scale);
+    float contact=weapon.grip*16.f/weapon.pixels-8.f;
+    return glm::translate(frame,{-contact,-contact,0});
+}
+
 inline constexpr std::optional<Kind> kind(std::string_view id) {
     if (id=="minecraft:trident") return Kind::Trident;
     if (id=="minecraft:shield") return Kind::Shield;
