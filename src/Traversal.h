@@ -169,6 +169,10 @@ inline clips::ItemBonePose travelSleeve(glm::mat4 const& main, glm::mat4 const& 
     auto local = glm::inverse(main * armModelFrame()) * support * armFrame(true);
     auto angles = clips::boneAngles(glm::mat3(local)) * glm::vec3{-1,1,-1};
     auto shift = (glm::vec3(local[3])-glm::vec3{5,2,0}) * glm::vec3{1,-1,1};
-    return {angles-glm::vec3{95,48,-115},shift};
+    // The support sleeve is a bone on the main-hand model. Compensate
+    // for that parent's size so each editor arm scale stays independent.
+    auto scale = glm::length(glm::vec3(local[0]));
+    if (std::abs(scale-1.f)<1.e-5f) scale=1.f;
+    return {angles-glm::vec3{95,48,-115},shift,scale};
 }
 } // namespace punchy

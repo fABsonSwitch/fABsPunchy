@@ -279,7 +279,70 @@ void spearRecoil(clips::Bank& bank) {
         check(!at(6).rootImpulse,"spear motion cannot leak to a shield");
     }
 }
+void chargeRelease(clips::Bank& bank) {
+    for (int variant=0;variant<3;++variant) {
+        SpecialRoute route;
+        SpecialRoute::Input q;
+        q.key=player;
+        q.id=trident;
+        q.loyalty=variant==1;
+        q.riptide=variant==2;
+        q.useHeld=true;
+        auto frame=[&](int tick){return route.update(&bank,q,tick,0,1);};
+        check(!frame(0).active,"held input alone cannot start a trident aim");
+        q.usingItem=true;
+        q.elapsed=11;
+        check(frame(1).action==Aim,"confirmed trident aim");
+        q.usingItem=false;
+        check(frame(2).action!=Throw,"ending native use while still held cannot launch a trident");
+        q.useHeld=false;
+        check(frame(3).action!=Throw && !frame(7).active,"release after cancellation cannot launch late");
+        q.usingItem=true;
+        check(frame(8).action==Aim,"native use without a keyboard signal still aims");
+        q.usingItem=false;
+        Name expected=variant==0?"use_trident_throw":variant==1?"use_trident_throw_loyalty":
+            "use_trident_throw_riptide";
+        check(frame(9).name==expected,"genuine trident release preserves the selected throw");
+    }
+    SpecialRoute route;
+    SpecialRoute::Input q;
+    q.key=player;
+    q.id=spear;
+    q.useHeld=true;
+    auto frame=[&](int tick){return route.update(&bank,q,tick,0,1);};
+    check(!frame(0).active,"held input alone cannot start a spear charge");
+    q.usingItem=true;
+    q.elapsed=214;
+    check(frame(1).stage==3,"last iron spear charge tick");
+    q.elapsed=215;
+    frame(2);
+    q.usingItem=false;
+    frame(3);
+    q.usingItem=true;
+    q.elapsed=1;
+    frame(5);
+    check(!frame(7).active,"held exhausted spear survives a timer gap without restarting");
+    q.useHeld=q.usingItem=false;
+    frame(8);
+    q.usingItem=true;
+    check(frame(9).stage==1,"a new press can charge the spear again");
+    for(auto id:{spear,trident}) {
+        route.cancel();
+        q.id=id;
+        q.usingItem=true;
+        q.elapsed=12;
+        check(frame(10).active,"confirmed charged weapon");
+        q.key.slot++;
+        q.blocked=!SpecialRoute::sameRangedUse(q.key.slot,q.key.slot-1,12,12,true);
+        check(!frame(11).active,"same-type weapon in a new slot rejects old charge");
+        q.blocked=!SpecialRoute::sameRangedUse(q.key.slot,q.key.slot,13,12,true);
+        check(!frame(12).active,"different server weapon stack rejects old charge");
+        q.usingItem=q.blocked=false;
+        check(!frame(13).active,"slot cancellation clears any pending throw");
+    }
+}
 void run(clips::Bank& bank) {
+    chargeRelease(bank);
     integration(bank);
     shieldAndView(bank);
     shieldImpact(bank);

@@ -847,6 +847,11 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
                 route.offUse = active.mSlot->mContainerId == ContainerID::Offhand;
                 auto const& stack = route.offUse ? off : held;
                 route.blocked |= stack.isNull() || active.mItem->isNull() || stack.getId()!=active.mItem->getId();
+                // A charge from the previous slot can still be present
+                // when the new slot holds another weapon of the same type.
+                if (!route.blocked && !route.offUse && active.mSlot->mContainerId==ContainerID::Inventory &&
+                    (id=="minecraft:trident" || SpecialPlayback::spearStage(id,0)) &&
+                    !liveRangedUse(*actor,held,active)) route.blocked=true;
                 if (!route.blocked) route.elapsed = active.getUsedDuration(actor->getEntityContext());
                 if (!route.blocked && !route.offUse && !cfg->disableArmPhysics &&
                     SpecialPlayback::spearStage(id,route.elapsed)) {

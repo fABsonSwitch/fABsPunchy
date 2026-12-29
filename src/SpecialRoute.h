@@ -153,9 +153,9 @@ public:
         bool mainGuard=mainShield && (mainUse || (!offUse && in.blocking));
         S::Input q;
         q.usingItem=mainUse;
-        // Keep an already confirmed block through brief native use gaps.
-        // The held input alone can never start a guard.
-        q.held=mainUse || (mainShield && (in.sneaking || in.useHeld));
+        // Only native use can start a charge. A timer ending while use
+        // is still held is not a trident release or a fresh spear press.
+        q.held=mainUse || in.useHeld || (mainShield && in.sneaking);
         q.blocked=offUse || offGuard;
         q.elapsedTicks=in.elapsed;
         q.triggerTick=castChanged ? tick : -1;
