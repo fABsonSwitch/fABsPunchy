@@ -37,7 +37,8 @@ INDEX = "config/first/index.json"
 ANIMATIONS = "config/first/animations/player.animation.json"
 FILES = {DLL, "manifest.json", INDEX, ANIMATIONS} | ICONS | PACK_JSON | BANKS
 PNG = b"\x89PNG\r\n\x1a\n"
-VERSION = r"(\d+)\.(\d+)\.(\d+)(?:-dev\.(\d+))?"
+NUMBER = r"(0|[1-9][0-9]*)"
+VERSION = rf"{NUMBER}\.{NUMBER}\.{NUMBER}(?:-(dev|beta)\.{NUMBER})?"
 MIB = 1 << 20
 
 
@@ -80,8 +81,9 @@ def binary(raw, version):
 
 
 def pack_version(files, version):
-    a, b, c, dev = re.fullmatch(VERSION, version).groups()
-    expected = [int(a), int(b), int(dev or c)]
+    # Bedrock resource packs use numeric triples. Preview .N maps to [major, minor, N].
+    a, b, c, _, preview = re.fullmatch(VERSION, version).groups()
+    expected = [int(a), int(b), int(preview or c)]
     pack = json.loads(files[PACK + "manifest.json"])
     module, = pack["modules"]
     require(pack["format_version"] == 2 and module["type"] == "resources"

@@ -186,6 +186,15 @@ class InstallChecks(unittest.TestCase):
         self.assertIn("settings preserved", ci.check(VERSION, self.root, self.archive, old))
         self.assertFalse((self.root / "mods").exists())
 
+    def test_beta_resource_pack(self):
+        name = ci.PACK + "manifest.json"
+        pack = self.files[name].replace(b"0, 1, 75", b"0, 2, 1")
+        self.assertEqual(ci.pack_version({name: pack}, "0.2.0-beta.1"), [0, 2, 1])
+        with self.assertRaisesRegex(ValueError, "resource pack identity"):
+            ci.pack_version(self.files, "0.2.0-beta.1")
+        with self.assertRaisesRegex(ValueError, "invalid version"):
+            ci.check("0.2.0-beta.01", self.root)
+
     def test_display_poses(self):
         frames = {}
         for base in ("config/held","config/held_third_left"):
