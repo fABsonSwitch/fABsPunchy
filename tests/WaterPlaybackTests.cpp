@@ -304,8 +304,16 @@ void reactions(clips::Bank& bank) {
     r.tick(me,63,q);
     q.sleeping=false;
     auto wake=at(64);
-    check(wake.name=="wake_up" && close(wake.time,.1667f) && !wake.main.itemVisible &&
-          !wake.off.itemVisible && !at(99).active,"wake hides both items and obeys offhand end");
+    check(wake.name=="wake_up" && close(wake.time,.1667f) && wake.main.itemVisible &&
+          wake.off.itemVisible && !at(99).active,"wake keeps both items and obeys offhand end");
+    for (auto name:{"wake_up","throw_item"}) for (auto grip:{clips::LeftGrip,clips::RightGrip}) {
+        auto const& scale=bank.clips.at(name).tracks[grip].scale;
+        check(curve::sampleValidated(scale,.5f,glm::vec3{1})==glm::vec3{1},
+              "scalar zero does not collapse a legacy grip");
+    }
+    auto const& spear=bank.clips.at("hand_in_spear").tracks[clips::RightGrip].scale;
+    check(!spear.empty() && curve::sampleValidated(spear,0,glm::vec3{1})==glm::vec3{0},
+          "keyed zero still hides the spear");
     q.sleeping=true;
     r.tick(me,100,q);
     q.sleeping=false;

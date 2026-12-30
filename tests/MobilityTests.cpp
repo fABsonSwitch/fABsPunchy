@@ -431,10 +431,20 @@ void world(clips::Bank const& bank) {
     frame(110);
     check(!arms[0].weight && !arms[1].weight,"actions keep ownership");
     q={};
-    reaction.active=true;
+    ReactionPlayback wake;
+    ReactionPlayback::Input edge;
+    edge.sleeping=edge.offItem=true;
+    wake.tick(me,110,edge);
+    edge.sleeping=false;
+    wake.tick(me,111,edge);
+    reaction=wake.sample(&bank,111,.5f,edge);
+    p=frame(111);
+    check(reaction.active && !p.hideMain && !p.hideOff && arms[0].weight==1 && arms[1].weight==1,
+          "wake retains both held meshes on their moving arms");
     reaction.main.itemVisible=reaction.off.itemVisible=false;
     p=frame(111);
-    check(p.hideMain && p.hideOff && arms[0].weight==1 && arms[1].weight==1,"wake suppresses both held meshes");
+    check(p.hideMain && p.hideOff && arms[0].weight==1 && arms[1].weight==1,
+          "explicitly hidden reaction meshes still disappear");
     reaction={};
     q.flight={1.75f,true};
     q.dt=.016f;

@@ -22,7 +22,7 @@ def curve(channel, t, default):
     if channel is None:
         return default
     if not isinstance(channel, dict):
-        return channel if isinstance(channel, list) else [channel] * 3
+        return channel if isinstance(channel, list) else default
     pairs = sorted((float(k), v) for k, v in channel.items())
     stamps = [x for x, _ in pairs]
 

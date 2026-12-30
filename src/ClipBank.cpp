@@ -148,6 +148,10 @@ Bank Bank::read(std::filesystem::path const& root) {
                         clip.renderable = false;
                 }
                 result.keys += destination.size();
+                // PunchyAnimationLoader.readChannel accepts arrays and keyed objects only.
+                // Count and validate scalar scale records, then use the identity fallback.
+                // Explicit [0,0,0] vectors and animated zero scales still hide the item.
+                if (kind == "scale" && track.is_number()) destination.clear();
             }
             if (clip.potionSource && !clip.v2) {
                 // 3.2d reads one post vector per legacy key. Its keyframe builder
