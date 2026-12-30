@@ -5,8 +5,8 @@
     "description": "First-person hands",
     "version": [
       0,
-      1,
-      116
+      2,
+      1
     ],
     "min_engine_version": [
       1,
@@ -20,8 +20,8 @@
       "type": "resources",
       "version": [
         0,
-        1,
-        116
+        2,
+        1
       ],
       "uuid": "a6dedbf8-79f5-4907-bf29-3f16c8171088"
     }
