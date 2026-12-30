@@ -6,6 +6,23 @@ namespace punchy {
 // while the falling arms integrate once per simulation tick.
 struct AirMotion {
     float height{}, velocity{}, cooldown{}, peakFall{}, minVertical{};
+    // MovementStateMachine advances crouch at 20 Hz, independently from
+    // the render-rate legacy jump. Tick while hidden so re-enabling the
+    // option during a held crouch does not replay the initial impulse.
+    struct Sneak {
+        float previous{},value{},velocity{};
+        bool active{};
+        void step(bool down) {
+            previous=value;
+            if (active!=down) velocity+=down?-.4f:1.f;
+            active=down;
+            float target=down?-.12f:0.f;
+            velocity+=(22.f*(target-value)-14.f*velocity)*.05f;
+            value+=velocity*.05f;
+            if (!down && std::abs(value)<.0001f && std::abs(velocity)<.0001f) value=velocity=0.f;
+        }
+        float sample(float t) const {return previous+(value-previous)*t;}
+    } sneak;
     bool grounded{true}, jumped{};
     int frames{};
     struct Orbit { float blend{}, phase{}; };
@@ -65,7 +82,7 @@ struct AirMotion {
         } else omega = 0;
     }
 
-    glm::mat4 travel(glm::mat4 base, float alpha, bool left) const {
+    glm::mat4 travel(glm::mat4 base, float alpha, bool left, bool root=true) const {
         float blend = smooth(std::lerp(prev.blend,now.blend,alpha));
         if (blend > 0) {
             float p = std::lerp(prev.phase,now.phase,alpha)+(left ? 0.f : std::numbers::pi_v<float>);
@@ -73,10 +90,17 @@ struct AirMotion {
                        .14f*std::sin(p+.35f)*blend,0,.1f*std::cos(p+.12f)*(left ? 1.f : -1.f)*blend};
             base *= armTravel(orbit,0,0,left);
         }
-        if (height == 0) return base;
-        // Camera up is local +Y here. One source pixel is 1/16 of a block.
-        base[3].y += .85f*height/16.f;
-        return base * armTravel({0,0,0,1.65f*height,0,0},0,0,left);
+        // The Java arm-physics gate affects root impulses only. Arm-local
+        // walk, sprint and falling orbit have their own independent gates.
+        if (!root) return base;
+        auto spring=[&](float v) {
+            if (v==0.f) return;
+            base[3].y+=.85f*v/16.f;
+            base*=armTravel({0,0,0,1.65f*v,0,0},0,0,left);
+        };
+        spring(height);
+        spring(sneak.sample(alpha));
+        return base;
     }
 };
 } // namespace punchy

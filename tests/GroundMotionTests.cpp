@@ -10,6 +10,26 @@ void verify(bool test, char const* name) {
     if (!test) std::exit(1);
 }
 int main() {
+    AirMotion crouch;
+    crouch.sneak.step(true);
+    verify(std::abs(crouch.sneak.value+.0126f)<.000001f &&
+           std::abs(crouch.sneak.sample(.5f)+.0063f)<.000001f,"crouch advances once and interpolates");
+    auto gait=glm::translate(glm::mat4{1},{.125f,.2f,.05f});
+    for (bool left:{false,true}) {
+        verify(crouch.travel(gait,1.f,left,false)==gait && crouch.travel(gait,1.f,left)!=gait,
+               "arm physics off skips crouch while preserving walking");
+        crouch.height=.03f;
+        verify(crouch.travel(gait,1.f,left,false)==gait,"arm physics off also skips jump spring");
+        crouch.height=0.f;
+    }
+    for (int i=0;i<160;++i) crouch.sneak.step(true);
+    verify(std::abs(crouch.sneak.value+.12f)<.000001f,"holding sneak settles to the authored depth");
+    crouch.sneak.step(false);
+    verify(crouch.sneak.velocity>.4f,"releasing sneak gives one upward impulse");
+    for (int i=0;i<160;++i) crouch.sneak.step(false);
+    verify(crouch.sneak.value==0.f && crouch.sneak.velocity==0.f,"standing returns to exact neutral");
+    crouch.step(true,-.4f,1.f);
+    verify(crouch.travel(gait,1.f,false,false)!=gait,"arm physics off keeps the falling orbit");
     AirMotion jump;
     jump.frame(.1f,false,false,true,.42f,0.f);
     verify(!jump.retainStride() && std::abs(jump.velocity+1.30666667f)<1.e-6f &&

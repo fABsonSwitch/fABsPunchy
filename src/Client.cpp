@@ -1230,6 +1230,8 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
                 state.crawl = {};
                 count = 1;
             }
+            bool crouch=actor->isSneaking() || (movement &&
+                movement->mInputState->mFlagValues->test(unsigned(::MoveInputState::Flag::SneakInputCurrentlyDown)));
             bool allowed = !input.swimming && !input.crawling && !input.climbing && !riding &&
                            !actor->isSneaking() && !actor->isGliding() && !actor->isInWater() && !busy;
             bool wet = overlay && cfg->enableSwimAnimation && actor->isInWater();
@@ -1291,6 +1293,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
                 state.gait.step(side, forward, distance, sprint, grounded || (airAllowed && state.air.retainStride()),
                                 allowed, tune, lateral);
                 state.air.step(airAllowed && !grounded && cfg->enableFallArmAnimation, delta.y, fall);
+                state.air.sneak.step(airAllowed && crouch);
                 if (usePackMovement) {
                     state.packMovement.step(*bankForEquip,{side,forward,std::hypot(delta.x,delta.z),
                         position.y,delta.y,sprint,grounded,actor->isFlying()});
@@ -1314,11 +1317,10 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
                 auto p = state.look.sample(ctx.mFrameAlpha,cfg->enableSway,!cfg->disableArmPhysics,off);
                 if (airAllowed) {
                     auto gait = state.gait.sample(ctx.mFrameAlpha,off);
-                    auto motion=state.air.travel(gait,ctx.mFrameAlpha,off);
+                    auto motion=state.air.travel(gait,ctx.mFrameAlpha,off,!cfg->disableArmPhysics);
                     if (usePackMovement && state.packMovement.active()) {
                         auto authored=state.packMovement.sample(*bankForEquip,ctx.mFrameAlpha,off);
-                        motion=Traversal::blend(glm::mat4{1},motion,
-                            cfg->disableArmPhysics ? 0.f : authored.procedural)*authored.transform(off);
+                        motion=Traversal::blend(glm::mat4{1},motion,authored.procedural)*authored.transform(off);
                     }
                     (off ? offTravel : travel)=motion;
                 }
