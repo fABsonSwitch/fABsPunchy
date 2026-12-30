@@ -203,6 +203,8 @@ LL_TYPE_INSTANCE_HOOK(Prefix##Block,ll::memory::HookPriority::Normal,Mode,&Mode:
     ::InteractionResult, ::ItemStack& stack, ::BlockPos const& pos, uchar face, ::Vec3 const& hit, \
     ::HandSlot hand, ::Block const* block, bool first) { \
     Capture capture(mPlayer,hand,UseKind::Block,&stack,first); \
+    capture.event.hitX=pos.x; capture.event.hitY=pos.y; capture.event.hitZ=pos.z; \
+    capture.event.face=face; \
     auto result=origin(stack,pos,face,hit,hand,block,first); \
     capture.finish(result.mSuccess,result.mSwing,first && block && face<6); \
     return result; \

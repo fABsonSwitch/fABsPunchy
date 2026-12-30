@@ -191,3 +191,5 @@ bool drawOverlay(BaseActorRenderContext& ctx, Model const& model, int tick, floa
     return drawLayers(ctx,model,tick,0xffffff,nullptr,false,blend ? alpha : -1.f);
 }
 } // namespace punchy::models
+
+#include "ItemParticlesRender.inl"

@@ -8,7 +8,7 @@
 using uchar = unsigned char;
 struct Vec3 {};
 struct Block {};
-struct BlockPos {};
+struct BlockPos { int x{}, y{}, z{}; };
 enum class ItemUseMethod {Unknown,Throw,Shoot,FillBottle,FillBucket,PourBucket,Interact,UseTool,EquipArmor,Attack};
 enum class ActorType {Snowball,ThrownEgg,Enderpearl,EyeOfEnder,ExperiencePotion,ThrownPotion,
                       LingeringPotion,WindChargeProjectile,Arrow};
@@ -138,7 +138,7 @@ int main(int argc,char** argv){
     assert(client.perform(p.main,hand) && !poll()); // same tick after delivery
     next();
     blockCall=[] {return InteractionResult{false,true};};
-    auto on=[&](bool first=true){return base.perform(p.main,{},0,{},hand,nullptr,first);};
+    auto on=[&](bool first=true){return base.perform(p.main,{612,145,-3512},1,{},hand,nullptr,first);};
     assert(on().mSwing && !poll());
     blockCall=[] {return InteractionResult{true,false};};
     assert(on(false).mSuccess && !poll());
@@ -151,6 +151,7 @@ int main(int argc,char** argv){
     assert(on().mSuccess);
     auto event=poll();
     assert(event && event->input.kind==UseKind::Block && event->accepted && !event->swing);
+    assert(event->hitX==612 && event->hitY==145 && event->hitZ==-3512 && event->face==1);
     Actor target;
     entity=[] {return true;};
     assert(interact.perform(target,{},HandSlot::Offhand));

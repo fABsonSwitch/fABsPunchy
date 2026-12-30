@@ -126,6 +126,7 @@
 #include "FishingLine.h"
 #include "MapPose.h"
 #include "HandEditor.h"
+#include "ItemParticles.h"
 
 #ifndef LL_PLAT_C
 #error fABsPunchy requires the LeviLamina client SDK
@@ -626,6 +627,7 @@ bool supportedInWater(LocalPlayer& player) {
 #include "MountCamera.inl"
 #include "WorldMotion.inl"
 #include "HeldWorldClient.inl"
+#include "ItemParticlesClient.inl"
 
 bool potionModel(std::string_view id,bool left) {
     if (items::lookup(id)) return false;
@@ -652,6 +654,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         (unsigned(flags) & unsigned(ItemContextFlags::UIPass))) return draw();
     auto slot = unsigned(screen.subClientId);
     if (slot >= slots.size()) return draw();
+    auto& particlesView=particleViews[slot];
     if(paddlePass::previous[slot].last.vehicle)paddlePass::previous[slot]={};
     struct PropScope {
         InspectProp& cache;
@@ -692,6 +695,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         slots[slot] = {};
         uses::mailbox.discard(slot);
     };
+    if (!cfg->enableMod || !cfg->enableParticles) particlesView.clear();
     if (!cfg->enableMod) { clear(); return draw(); }
     if (cfg->showArms) {
         prepareLanterns(ctx,*actor);
@@ -921,6 +925,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     Mining::Pose mine;
     StrikePlayback::Pose hit;
     SpecialPlayback::Pose special;
+    particles::Input emission;
     uses::Dispatch::Frame useFrame;
     auto const& use=useFrame.pose;
     potions::Ready::Pose ready;
@@ -1090,6 +1095,13 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             !actor->mDestroyingBlock && !attackingNow,cfg->items3D ? potionModel : nullptr,
             activeHornLeft,useHeld,&state.ready[0]);
         if (use.active) {
+            auto const& event=state.use.source;
+            if (cfg->enableParticles && event.accepted && event.input.kind==UseKind::Block &&
+                event.input.triggerTick>=tick-2 && event.face<6) {
+                auto type=particles::resolve(event.id);
+                if (particles::placement(type))
+                    emission.use={type,{event.hitX,event.hitY,event.hitZ},event.face,event.order};
+            }
             if (hornShield && !useFrame.left && use.name=="use_horn") secondary=Grip::General;
             state.inspection.cancel();
             inspect={};
@@ -1115,6 +1127,11 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         auto movement = actor->getEntityContext().tryGetComponent<::MoveInputComponent>();
         bool jump = movement && movement->mInputState->mFlagValues->test(unsigned(::MoveInputState::Flag::JumpDown));
         float fall = actor->getFallDistance();
+        if (cfg->enableParticles) {
+            emission.sprint=sprint && (delta.x*delta.x+delta.z*delta.z>1.e-4f ||
+                (movement && (movement->mMove->x!=0 || movement->mMove->y!=0)));
+            emission.falling=!grounded && delta.y<-.03f && fall>0;
+        }
         bool immersed = actor->isImmersedInWater();
         bool overlay = animate && bankForEquip && cfg->showArms && !riding && !actor->isGliding() &&
                        !inspect.actor && grip != Grip::Reserved && secondary != Grip::Reserved;
@@ -1272,6 +1289,13 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         bool digging = focused && actor->mDestroyingBlock;
         bool miningEvent = swing.actor == key.actor && swing.action == Action::Mine;
         bool attacking = state.attackEvent && swing.actor == key.actor && swing.action == Action::Swing;
+        if (cfg->enableParticles && animate && !busy && !switching && !use.active && !inspect.actor) {
+            emission.mining=digging && ctx.mClientInstance.getLatestHitResult().mType==HitResultType::Tile;
+            if (swing.tick>=tick-1) {
+                if (miningEvent) emission.mine=swing.tick;
+                if (attacking) emission.attack=swing.tick;
+            }
+        }
         bool canMine = animate && !vanillaEmpty && !switching && !use.active && !special.active && focused && !blockMain && !busy && !inspect.actor &&
                        (item.isNull() || cfg->showArms) && grip != Grip::Reserved &&
                        secondary != Grip::Reserved && (miningEvent || digging || (attacking && grip == Grip::Blade) ||
@@ -2274,6 +2298,18 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         pass.consumeLeft?pass.hideOff:pass.hideMain))
         renderItem(ctx,*actor,*pass.consumeVisual,false,ItemContextFlags::FirstPersonPass,false,!pass.consumeLeft);
     if (pass.cast) restoreLine(screen,*this,*pass.cast);
+    if (cfg->enableParticles && cfg->showArms && third::first==1 && !third::ui &&
+        !screen.isDrawingUI && !screen.isDrawingPersistentUIElement && !ctx.mIsRenderingOnMap &&
+        !(unsigned(flags)&unsigned(ItemContextFlags::WorldPass)) && !pass.binding &&
+        (view.owner==Owner::Standalone || view.owner==Owner::Build || view.owner==Owner::Idle) &&
+        pass.useArmFrame && !pass.authored && pass.hasPalm && !actor->getStatusFlag(ActorFlags::Invisible)) {
+        auto heldKind=[](ItemStack const& stack,bool skip) {
+            return skip || stack.isNull() ? particles::Kind::None : particles::resolve(stack.getTypeName());
+        };
+        auto rightKind=heldKind(item,blockMain || pass.hideMain || pass.changingMain);
+        auto leftKind=heldKind(other,blockOff || pass.hideOff || pass.changingOff);
+        particlesView.submit(ctx,*actor,key,pass,rightKind,leftKind,emission,useFrame.left,cfg->enableModelPartsGlow);
+    } else if (third::first==1) particlesView.clear();
 }
 
 bool drawSupportProp(BaseActorRenderContext& ctx,int tick,std::string_view id,bool main);

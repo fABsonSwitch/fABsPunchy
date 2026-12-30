@@ -17,6 +17,8 @@ struct Event {
     Owner owner{};
     bool accepted{}, swing{}, lastStack{};
     std::uint64_t order{};
+    int hitX{}, hitY{}, hitZ{};
+    unsigned face{6};
 };
 
 inline bool sameHand(Selection const& a, Selection const& b) {

@@ -89,6 +89,10 @@ Toggle effects[]{
     {"enableMud", "Mud", "Show mud after digging in muddy blocks.", &Config::enableMud},
     {"enableBurn", "Heat", "Show a burn mark while holding a hot item.", &Config::enableBurn},
     {"renderArmorArmsFP", "Armour sleeves", "Show your chestplate on your arms in first person.", &Config::renderArmorArmsFP},
+    {"enableParticles", "Item particles", "Show leaves, petals and droplets from items in first person.",
+     &Config::enableParticles},
+    {"enableModelPartsGlow", "Particle lighting", "Let held-item particles stay bright in dim light.",
+     &Config::enableModelPartsGlow},
     {"disableEnhancedFireArmEffects", "Arm flames", "Show flames on your arms while you are on fire.",
      &Config::disableEnhancedFireArmEffects, true},
 };
