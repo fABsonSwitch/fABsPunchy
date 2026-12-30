@@ -43,6 +43,7 @@
 #include "Mobility.h"
 #include "ArmEffects.h"
 #include "ArmFlames.h"
+#include "ArmArmor.h"
 #include "FlameOverlay.h"
 #include "mc/client/gui/screens/InGamePlayScreen.h"
 #include "MountCamera.h"
@@ -502,6 +503,12 @@ struct Pass {
     bool offAttachmentDrawn{}, offAttachmentNative{}, flatOff{}, companion{};
     ArmVisibility* playerVisibility{};
     ArmEffects::Pose effects{};
+    struct Armor {
+        flames::Draw hands{};
+        armor::Material material{};
+        uint32_t tint{};
+        bool slim{},glint{};
+    } plate{};
     flames::Draw flame{};
     punchy::mount::Applied mountView{};
     glm::mat4 armCamera() const { return mountView.toWorld(*view->getTop()._m); }
@@ -1511,13 +1518,16 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         bool const layers=animate && mapArm && overlays.hands[0].visible();
         bool const fire=animate && mapArm && actor->isOnFire() && flames::enabled(*cfg,view.owner) &&
                         effects::skinType(*actor)!=ArmEffects::Skin::Unsupported;
-        if (!edit && !layers && !fire) return draw();
+        auto const plate=animate && mapArm && !blockMain
+            ? effects::armorLayer(*actor,ctx,*cfg,view.owner,true,false) : Pass::Armor{};
+        if (!edit && !layers && !fire && !plate.hands.context) return draw();
         Pass native{actor,*screen.camera.worldMatrixStack,{},item.isNull()?-1:int(item.getId()),false,{},0,{},false};
         auto clearPass=gsl::finally([&] {
             current=nullptr;
             if (mapGrip) mapGrip->layers=nullptr;
         });
-        if (layers || fire) {
+        if (layers || fire || plate.hands.context) {
+            native.plate=plate;
             native.tick=tick;
             native.effects=overlays;
             native.effects.hands[1]={};
@@ -2176,10 +2186,11 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     }
     if (third::first==1 && !third::ui && !screen.isDrawingUI && !screen.isDrawingPersistentUIElement &&
         !ctx.mIsRenderingOnMap && !(unsigned(flags)&unsigned(ItemContextFlags::WorldPass)) &&
-        (pass.useArmFrame || pass.authored) && !pass.binding && flames::enabled(*cfg,view.owner) &&
-        actor->isOnFire() && !actor->getStatusFlag(ActorFlags::Invisible) &&
-        effects::skinType(*actor)!=ArmEffects::Skin::Unsupported) {
-        pass.flame={&ctx,pass.show && !blockMain,!blockOff};
+        (pass.useArmFrame || pass.authored) && !pass.binding && !actor->getStatusFlag(ActorFlags::Invisible)) {
+        pass.plate=effects::armorLayer(*actor,ctx,*cfg,view.owner,pass.show && !blockMain,!blockOff);
+        if (flames::enabled(*cfg,view.owner) && actor->isOnFire() &&
+            effects::skinType(*actor)!=ArmEffects::Skin::Unsupported)
+            pass.flame={&ctx,pass.show && !blockMain,!blockOff};
     }
     pass.renderer=this;
     if(row)pass.rowing=&*row;
@@ -2303,7 +2314,7 @@ LL_TYPE_INSTANCE_HOOK(ArmModel, ll::memory::HookPriority::Normal, DataDrivenMode
         drawWithMatrix(current->stack, isItem ? current->matrices.item : current->matrices.arm,
                        current->applied, [&] {
                            draw();
-                           if (!isItem && current->flame.context) effects::drawFlames(*current,sleeve,current->brace);
+                           if (!isItem) effects::drawSleeves(*current,sleeve,current->brace);
                        });
         // Keep the first-person projection active and draw at most once.
         // No writes to the actor, either hand slot or the hotbar.
@@ -2340,7 +2351,7 @@ LL_TYPE_INSTANCE_HOOK(ArmModel, ll::memory::HookPriority::Normal, DataDrivenMode
         if(auto* row=std::exchange(current->rowing,nullptr))
             paddlePass::remember(*current,*row,motion);
         if (current->effectContext) effects::draw(*current,motion);
-        if (current->flame.context) effects::drawFlames(*current,sleeve,leftMap ? 1.f : current->brace);
+        effects::drawSleeves(*current,sleeve,leftMap ? 1.f : current->brace);
         if (current->transfer && current->transferBank) {
             auto const& bottle=*std::exchange(current->transfer,nullptr);
             auto const& left=current->transferBank->left;

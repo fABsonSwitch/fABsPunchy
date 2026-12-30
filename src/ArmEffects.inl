@@ -125,16 +125,44 @@ void draw(Pass& pass,glm::mat4 const& motion) {
     }
 }
 
-void drawFlames(Pass& pass,clips::ItemBonePose const& sleeve,float brace) {
+Pass::Armor armorLayer(LocalPlayer& actor,BaseActorRenderContext& ctx,settings::Config const& cfg,
+                       Owner owner,bool main,bool off) {
+    if (!cfg.renderArmorArmsFP || !cfg.enableMod || !cfg.showArms || (!main && !off) ||
+        (owner!=Owner::Standalone && owner!=Owner::Build && owner!=Owner::Idle)) return {};
+    auto const& chest=actor.getArmor(SharedTypes::Legacy::ArmorSlot::Torso);
+    if (chest.isNull()) return {};
+    auto material=armor::material(chest.getTypeName());
+    if (material==armor::Material::None) return {};
+    auto skin=skinType(actor);
+    if (skin==ArmEffects::Skin::Unsupported) return {};
+    std::optional<uint32_t> rgb;
+    if (material==armor::Material::Leather && chest.mUserData) {
+        auto const& tags=chest.mUserData->mTags;
+        auto dye=tags.find("customColor");
+        if (dye!=tags.end())
+            if (auto v=std::get_if<::IntTag>(&dye->second.mTagStorage)) rgb=uint32_t(v->data);
+    }
+    return {{&ctx,main,off},material,armor::tint(material,rgb),skin==ArmEffects::Skin::Slim,chest.isEnchanted()};
+}
+
+// The player submission sets the final pose, including authored inspections
+// and the native map parent. Consume both layers once on that same draw.
+void drawSleeves(Pass& pass,clips::ItemBonePose const& sleeve,float brace) {
+    auto& plate=pass.plate;
+    auto* armorCtx=std::exchange(plate.hands.context,nullptr);
     auto& fire=pass.flame;
     auto* ctx=std::exchange(fire.context,nullptr);
-    if (!ctx || pass.stack.stack->empty()) return;
+    if ((!ctx && !armorCtx) || pass.stack.stack->empty()) return;
     auto const player=*pass.stack.getTop()._m;
     for (bool left:{false,true}) {
-        if (!fire.visible(left,brace)) continue;
+        bool armorVisible=armorCtx && plate.hands.visible(left,brace);
+        bool burning=ctx && fire.visible(left,brace);
+        if (!armorVisible && !burning) continue;
         auto scope=pass.stack.push(false);
         *pass.stack.getTop()._m=flames::shoulder(player,left,sleeve.turn,sleeve.shift,sleeve.scale);
-        if (models::draw(*ctx,flames::model(),pass.tick,0xffffff,pass.player))
+        if (armorVisible)
+            models::draw(*armorCtx,armor::model(plate.material,left,plate.slim),pass.tick,plate.tint,pass.player,plate.glint);
+        if (burning && models::draw(*ctx,flames::model(),pass.tick,0xffffff,pass.player))
             flameOverlay::submitted(pass.player,ctx->mScreenContext);
     }
 }
@@ -146,10 +174,10 @@ void drawMap(Pass& pass,float height) {
     static auto const unbind=glm::inverse(armFrame());
     pass.cameraFrame=*pass.stack.getTop()._m*maps::mainArm(height)*unbind;
     if (pass.effectContext) draw(pass,glm::mat4{1});
-    if (pass.flame.context) {
+    if (pass.flame.context || pass.plate.hands.context) {
         auto scope=pass.stack.push(false);
         *pass.stack.getTop()._m=pass.cameraFrame*armModelFrame();
-        drawFlames(pass,{},0);
+        drawSleeves(pass,{},0);
     }
 }
 } // namespace effects

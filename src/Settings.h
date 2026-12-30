@@ -30,6 +30,7 @@ struct Config {
     bool enableFreezeArmOverlay{true};
     bool enableMud{true};
     bool enableBurn{true};
+    bool renderArmorArmsFP{true};
     bool disableEnhancedFireArmEffects{};
     float animationSpeed{5.5f};
     float inspectVolume{1.f};

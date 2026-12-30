@@ -79,6 +79,7 @@ Toggle effects[]{
     {"enableFreezeArmOverlay", "Frost", "Show frost on cold hands.", &Config::enableFreezeArmOverlay},
     {"enableMud", "Mud", "Show mud after digging in muddy blocks.", &Config::enableMud},
     {"enableBurn", "Heat", "Show a burn mark while holding a hot item.", &Config::enableBurn},
+    {"renderArmorArmsFP", "Armour sleeves", "Show your chestplate on your arms in first person.", &Config::renderArmorArmsFP},
     {"disableEnhancedFireArmEffects", "Arm flames", "Show flames on your arms while you are on fire.",
      &Config::disableEnhancedFireArmEffects, true},
 };

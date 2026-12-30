@@ -97,7 +97,7 @@ int check() {
     assert(defaults->enableSwimAnimation && defaults->enableCrawlAnimation);
     assert(defaults->enableElytraFlightAnimation && defaults->enableFreezeShake &&
            defaults->enableFreezeArmOverlay && defaults->enableMud && defaults->enableBurn);
-    assert(!defaults->disableEnhancedFireArmEffects && defaults->enableCameraAnimations);
+    assert(!defaults->disableEnhancedFireArmEffects && defaults->enableCameraAnimations && defaults->renderArmorArmsFP);
     assert(defaults->inspectVolume == 1.f);
     assert(defaults->animationSpeed == 5.5f && defaults->sprintArmSwingIntensity == 1.f);
     assert(defaults->sprintArmSwingSpeed == 0.f && defaults->inspectKey == 'I' && defaults->inspectOldKey == 'J');
@@ -112,6 +112,7 @@ int check() {
             if (id != "inspectKey" && reference.contains(id)) assert(reference.at(id) == value);
     }
     original.erase("disableEnhancedFireArmEffects");
+    original.erase("renderArmorArmsFP");
     original.erase("enableCameraAnimations");
     original.erase("inspectionBindingsVersion");
     original.erase("inspectReworkKey");
@@ -122,6 +123,7 @@ int check() {
     assert(upgraded.at("inspectionBindingsVersion") == 3 && upgraded.at("inspectKey") == int('I'));
     assert(upgraded.at("inspectReworkKey") == 0);
     assert(!upgraded.at("disableEnhancedFireArmEffects").get<bool>());
+    assert(upgraded.at("renderArmorArmsFP").get<bool>());
     assert(upgraded.at("enableCameraAnimations").get<bool>());
     for (auto id : {"editorKey", "inspectReworkKey"}) {
         auto custom = original;
@@ -167,7 +169,7 @@ int check() {
     assert(start(dir) && !registered && stop());
     fixture(*api);
     assert(start(dir) && registered);
-    assert(categories == 4 && flags == 20 && numbers == 5 && keyCount == 4 && saves == 1);
+    assert(categories == 4 && flags == 21 && numbers == 5 && keyCount == 4 && saves == 1);
     assert(getModels(nullptr) == 1.);
     setModels(nullptr, .2);
     setModels(nullptr, std::numeric_limits<double>::quiet_NaN());
@@ -272,7 +274,7 @@ int check() {
     assert(!loaded->showArms && !loaded->enableSway && !loaded->enableCustomWalk && !loaded->enableSprintArmSwing);
     assert(!loaded->enableFallArmAnimation && !loaded->enableClimbAnimation);
     assert(!loaded->enableSwimAnimation && !loaded->enableCrawlAnimation);
-    assert(loaded->disableEnhancedFireArmEffects && !loaded->enableCameraAnimations);
+    assert(loaded->disableEnhancedFireArmEffects && !loaded->enableCameraAnimations && !loaded->renderArmorArmsFP);
     assert(!loaded->enableElytraFlightAnimation && !loaded->enableFreezeShake &&
            !loaded->enableFreezeArmOverlay && !loaded->enableMud && !loaded->enableBurn);
     assert(loaded->inspectVolume == .3f);

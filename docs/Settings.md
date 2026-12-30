@@ -101,3 +101,5 @@ The visible overlays need compatible local arm artwork and a supported skin. Shi
 | Frost | `enableFreezeArmOverlay` | `true` | Frost builds up on cold hands. |
 | Mud | `enableMud` | `true` | Digging in muddy blocks leaves mud on the hand. Water clears it. |
 | Heat | `enableBurn` | `true` | Holding a hot item leaves a heat mark. |
+| Armour sleeves | `renderArmorArmsFP` | `true` | Show your equipped chestplate on visible first-person arms. This works independently of 3D Items. |
+| Arm flames | `disableEnhancedFireArmEffects` | `false` | Show flames on your arms while burning. Turning the switch off restores the screen overlay. |
