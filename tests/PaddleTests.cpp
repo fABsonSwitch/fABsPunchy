@@ -137,15 +137,17 @@ static void binding(){
     auto world=glm::perspective(glm::radians(66.f),2.47f,.025f,512.f);
     auto hand=glm::perspective(glm::radians(70.f),2.47f,.025f,512.f);
     int cases=0;
-    for(auto slot:{5,6}){
-        bool left=slot==5;
+    for(int count:{2,7,10})for(bool left:{true,false}){
+        int slot=count==2 ? (left?0:1) : (left?5:6);
         auto p=vec3{3,-5,left?9.f:-9.f};
-        assert(stockShape(left,p,slot,2));
-        assert(!stockShape(!left,p,slot,2));
-        assert(!stockShape(left,p,slot,1));
-        assert(!stockShape(left,p,slot+1,2));
-        assert(!stockShape(left,p+vec3(1,0,0),slot,2));
+        assert(stockShape(count,left,p,slot,2));
+        assert(!stockShape(count,!left,p,slot,2));
+        assert(!stockShape(count,left,p,slot,1));
+        assert(!stockShape(count,left,p,slot+1,2));
+        assert(!stockShape(count,left,p+vec3(1,0,0),slot,2));
     }
+    assert(stockBatch(true,2,96) && !stockBatch(false,2,96));
+    assert(!stockBatch(true,8,192) && !stockBatch(true,2,192));
     assert(stockBatch(false,7,216) && stockBatch(true,10,288));
     assert(!stockBatch(false,10,288) && !stockBatch(true,7,216) && !stockBatch(false,7,240));
     for(int yaw=-180;yaw<=180;yaw+=5){
@@ -162,17 +164,18 @@ static void binding(){
             close(raw*grip,clipped*grip);
             pose[left]=hull->eyeToWorld*clipped;
         }
-        for(int count:{7,10})for(int mask=0;mask<4;++mask){
+        for(int count:{2,7,10})for(int mask=0;mask<4;++mask){
+            const int first=count==2?0:5;
             std::vector<mat4> bones(count,mat4{1});
-            for(bool left:{false,true})bones[left?5:6]=glm::scale(glm::translate(mat4{1},vec3{3,-5,left?9.f:-9.f}/16.f),vec3{1.f/16});
+            for(bool left:{false,true})bones[first+!left]=glm::scale(glm::translate(mat4{1},vec3{3,-5,left?9.f:-9.f}/16.f),vec3{1.f/16});
             bool take[]{bool(mask&1),bool(mask&2)};
             auto old=bones;
             try{
                 BoneScope scope(bones);
                 assert(scope.bind(parent,pose,take)==(mask!=0));
-                for(int i=0;i<count;++i)if((i==5 && take[1]) || (i==6 && take[0])){
+                for(int i=0;i<count;++i)if((i==first && take[1]) || (i==first+1 && take[0])){
                     auto q=parent*bones[i];
-                    for(int j=0;j<4;++j)close(q[j],pose[i==5][j]);
+                    for(int j=0;j<4;++j)close(q[j],pose[i==first][j]);
                 }else assert(bones[i]==old[i]);
                 ++cases;
                 throw 1;
@@ -180,9 +183,9 @@ static void binding(){
             assert(bones==old);
             BoneScope denied(bones);
             assert(!denied.bind(mat4{0},pose,take));
-            bones[5]=mat4{1};
+            bones[first]=mat4{1};
             assert(!denied.bind(parent,pose,take));
-            assert(bones[6]==old[6]);
+            assert(bones[first+1]==old[first+1]);
         }
     }
     std::cout<<"PASS "<<cases<<" hull and handedness cases, matrix restoration and rejection\n";

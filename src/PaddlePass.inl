@@ -124,10 +124,10 @@ LL_TYPE_INSTANCE_HOOK(BoatPass,ll::memory::HookPriority::Low,::ActorRenderDispat
     if(pass.ready[0] || pass.ready[1])Draw::active=&pass;
     render();
 }
-static bool shape(::ModelPart const* p,bool left) {
+static bool shape(::ModelPart const* p,size_t parts,bool left) {
     if(!p || !p->mVisible || p->mNeverRender || p->mParent || p->mMirror)return false;
     auto const& pos=*p->mPos;
-    return stockShape(left,{pos.x,pos.y,pos.z},p->mPartIndex,p->mCubes->size());
+    return stockShape(parts,left,{pos.x,pos.y,pos.z},p->mPartIndex,p->mCubes->size());
 }
 using LastPose=std::optional<glm::mat4> const&;
 using UniformOpt=std::optional<::MERSUniformData> const&;
@@ -141,7 +141,8 @@ LL_TYPE_INSTANCE_HOOK(PaddleBones,ll::memory::HookPriority::Normal,::SkinnedMesh
        screen.camera.worldMatrixStack->stack->empty())return native();
     auto const& nodes=*mSkinnedParts;
     if(!stockBatch(pass->cargo,nodes.size(),mTotalVertices) || mBoneMatrices->size()!=nodes.size() ||
-       !shape(nodes[5],true) || !shape(nodes[6],false))return native();
+       !shape(nodes[paddleSlot(nodes.size(),true)],nodes.size(),true) ||
+       !shape(nodes[paddleSlot(nodes.size(),false)],nodes.size(),false))return native();
     auto const& frame=*screen.camera.worldMatrixStack->top()._m;
     BoneScope posed{*mBoneMatrices};
     if(!posed.bind(frame,pass->pose,pass->ready))return native();

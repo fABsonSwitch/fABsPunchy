@@ -9,10 +9,16 @@ inline bool nearPivot(glm::vec3 a,glm::vec3 b) {
 // Native boats keep the compiled mesh with empty CPU cube data. Match
 // the physical pivot pair and the complete stock batch before submission.
 inline bool stockBatch(bool cargo,size_t parts,int vertices) {
-    return cargo ? parts==10 && vertices==288 : parts==7 && vertices==216;
+    // Chest boats can submit the eight hull/chest bones first, followed
+    // by a separate skinned pair. Never bind the eight-bone hull itself.
+    return cargo ? ((parts==2 && vertices==96) || (parts==10 && vertices==288))
+                 : parts==7 && vertices==216;
 }
-inline bool stockShape(bool left,glm::vec3 pivot,int index,size_t boxes) {
-    return boxes==2 && index==(left?5:6) && nearPivot(pivot,{3,-5,left?9.f:-9.f});
+inline int paddleSlot(size_t parts,bool left) {
+    return (parts==2?0:5)+(left?0:1);
+}
+inline bool stockShape(size_t parts,bool left,glm::vec3 pivot,int index,size_t boxes) {
+    return boxes==2 && index==paddleSlot(parts,left) && nearPivot(pivot,{3,-5,left?9.f:-9.f});
 }
 inline bool stockMatrix(bool left,glm::mat4 const& m) {
     if(!finite(m) || !nearPivot(glm::vec3{m[3]},glm::vec3{3,-5,left?9.f:-9.f}/16.f))return false;
@@ -26,13 +32,14 @@ class BoneScope {
     std::vector<glm::mat4>& bones;
     glm::mat4 saved[2]{};
     bool changed[2]{};
-    static size_t slot(bool left) {return left?5:6;}
+    size_t slot(bool left) const {return paddleSlot(bones.size(),left);}
 public:
     explicit BoneScope(std::vector<glm::mat4>& target):bones(target){}
     BoneScope(BoneScope const&)=delete;
     BoneScope& operator=(BoneScope const&)=delete;
     bool bind(glm::mat4 const& frame,glm::mat4 const (&pose)[2],bool const (&ready)[2]){
-        if(bones.size()<7 || changed[0] || changed[1] || (!ready[0] && !ready[1]) || !finite(frame) ||
+        if((bones.size()!=2 && bones.size()!=7 && bones.size()!=10) ||
+           changed[0] || changed[1] || (!ready[0] && !ready[1]) || !finite(frame) ||
            std::abs(glm::determinant(frame)-1.f)>.005f)return false;
         auto local=glm::inverse(frame);
         glm::mat4 result[2];
