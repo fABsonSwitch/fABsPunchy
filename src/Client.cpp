@@ -336,6 +336,53 @@ LL_TYPE_INSTANCE_HOOK(ObserveSwing, ll::memory::HookPriority::Normal, LocalPlaye
     return accepted;
 }
 
+// Already on Playback's client tick. A rear camera may hide the entire
+// first-person pass until halfway through the spear's attack. Preserve
+// its start for seeking without touching the rendered hand or input.
+void recordSpear(PlaybackState const& stream) {
+    if(!enabled)return;
+    auto client=ll::service::getClientInstance();
+    auto* actor=client ? client->getLocalPlayer() : nullptr;
+    if(!actor || !actor->hasRuntimeID() || unsigned(actor->getClientSubId())!=0)return;
+    auto const& held=actor->getCarriedItem();
+    if(held.isNull())return;
+    auto main=held.getTypeName();
+    if(!main.starts_with("minecraft:") || !main.ends_with("_spear") ||
+       actor->getItemUseDuration()>0 || actor->isBlocking() || actor->mDestroyingBlock ||
+       actor->isSpectator() || actor->isSleeping())return;
+    auto key=selection(*actor,held);
+    int tick=actor->mTickCount;
+    auto const& other=actor->getOffhandSlot();
+    auto off=other.isNull() ? std::string{} : other.getTypeName();
+    auto cfg=settings::read();
+    if(!cfg->enableMod || !cfg->showArms || cfg->blockedHand(main,off) ||
+       gripFor(off)==Grip::Reserved || (cfg->items3D && items::lookup(main)))return;
+    auto view=viewFor(0,key.actor,tick);
+    StrikePlayback preview;
+    Swing accepted{};
+    bool critical{};
+    {
+        std::lock_guard lock(swingMutex);
+        auto const& slot=slots[0];
+        if(!slot.attackEvent || slot.selected!=key || slot.owner!=view.owner ||
+           slot.animationSpeed!=cfg->animationSpeed || slot.swing.actor!=key.actor)return;
+        preview=slot.strike;
+        accepted=slot.swing;
+        critical=slot.critical;
+    }
+    auto bank=library.load();
+    auto packs=firstPersonMix.load();
+    mix::Scope mixScope(packs.get(),cfg->animationMix,bank.get());
+    if(packs){
+        mixScope.use(main,false,false);
+        mixScope.use(off,true,!other.isNull() && other.mBlock && other.mBlock->mDirectData->mIsFullBlock);
+    }
+    auto p=motion_stream::Access::spear(preview,bank.get(),key,main,view.owner,tick,
+        accepted,critical,actor->isOnGround(),motion_detail::tuning(*cfg,false).rate);
+    if(p.kind==motion_stream::strike)
+        motion_stream::channel.capture(stream,std::int64_t(key.actor),tick,p,main,off,true);
+}
+
 // Scope each grip to its own equipped map. Both the raster and
 // player arm keep their native render passes and resource bindings.
 struct Pass;
@@ -3035,7 +3082,7 @@ public:
             (arm = arm || ArmModel::hook() >= 0) &&
             (held = held || HeldItem::hook() >= 0) &&
             (first = first || FirstPerson::hook() >= 0)) {
-            motion_stream::start();
+            motion_stream::start(recordSpear);
             keyboard = ll::event::EventBus::getInstance().emplaceListener<ll::event::KeyInputEvent>(onKey,ll::event::EventPriority::Low);
             enabled = true;
             return true;

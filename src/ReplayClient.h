@@ -39,7 +39,8 @@ inline std::atomic_bool running{};
 #ifdef PUNCHY_REPLAY_DIAGNOSTICS
 inline auto& diagnostic() {return ll::mod::NativeMod::current()->getLogger();}
 #endif
-inline void pump() {
+using OnRecord=void (*)(PlaybackState const&);
+inline void pump(OnRecord observe) {
     if(!running)return;
     Source host;
     if(owner && owner!=host.module) {
@@ -57,6 +58,7 @@ inline void pump() {
     }
     if(!channel.attached() || threadId!=GetCurrentThreadId())return;
     auto state=host.read();
+    if(recording(state))observe(state);
     bool wrote=channel.publish(*host.api,state);
 #ifdef PUNCHY_REPLAY_DIAGNOSTICS
     static std::uint64_t gen=~std::uint64_t{};
@@ -79,9 +81,9 @@ inline bool disconnect(){
     owner=nullptr;attempted=false;threadId=0;
     return true;
 }
-inline void start(){
+inline void start(OnRecord observe){
     auto& bus=ll::event::EventBus::getInstance();
-    if(!tick)tick=bus.emplaceListener<ll::event::ClientLevelTickEvent>([](auto&){pump();});
+    if(!tick)tick=bus.emplaceListener<ll::event::ClientLevelTickEvent>([observe](auto&){pump(observe);});
     if(!exitLevel)exitLevel=bus.emplaceListener<ll::event::ClientExitLevelEvent>([](auto&){disconnect();});
     running=tick && exitLevel;
 }

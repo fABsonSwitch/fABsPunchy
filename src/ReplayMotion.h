@@ -196,6 +196,22 @@ struct Access {
         }
         return p;
     }
+    // Third-person cameras can leave the hand pass unscheduled. Project
+    // only an accepted local spear attack using the real clip selector.
+    // Never advance, consume or cancel the player's live action here.
+    static Packet spear(StrikePlayback shadow,clips::Bank const* bank,Selection key,
+                        std::string_view item,Owner owner,int tick,Swing accepted,
+                        bool critical,bool grounded,float speed) {
+        if((owner!=Owner::Standalone && owner!=Owner::Build) || !key.actor ||
+           !item.starts_with("minecraft:") || !item.ends_with("_spear") ||
+           accepted.actor!=key.actor || accepted.action!=Action::Swing ||
+           accepted.tick<0 || accepted.tick>tick)return {};
+        if(shadow.last<accepted.tick && accepted.tick<tick)
+            shadow.update(bank,key,item,accepted.tick,0.f,speed,{accepted.tick,critical,false,false,grounded});
+        auto pose=shadow.update(bank,key,item,tick,0.f,speed,
+            {accepted.tick,critical,false,false,grounded});
+        return pose.active && pose.name=="attack_spear_v2" ? capture(shadow) : Packet{};
+    }
     static Packet capture(Inspection const& in,float rate) {
         if(!in.actor)return {};
         Packet p{};p.kind=inspection;p.start=in.start;p.rate=rate;
@@ -311,7 +327,8 @@ public:
     }
     // Render thread. An action already in progress retains its original
     // simulation age when the recording begins.
-    void capture(PlaybackState const& s,Id actor,int actorTick,Packet p,std::string_view main,std::string_view off) {
+    void capture(PlaybackState const& s,Id actor,int actorTick,Packet p,std::string_view main,std::string_view off,
+                 bool fallback=false) {
         if(!actor || !recording(s) || s.currentTick<0 || s.currentTick>2147483647)return;
         if(p.kind!=idle) {
             p.main=itemKey(main);p.off=itemKey(off);
@@ -319,6 +336,10 @@ public:
             if(!p.valid(s.currentTick))p={};
         }
         std::lock_guard lock(mutex);
+        // A hand frame always wins, including a deliberate clear. A tick
+        // can arrive just after Playback has advanced the recording clock.
+        if(fallback && (p.kind!=strike || (pending.actor &&
+           pending.tick<=s.currentTick && s.currentTick-pending.tick<=1)))return;
         pending={actor,s.currentTick,p};
     }
     // Client tick only. The SDK stamps the write with its current tick.
