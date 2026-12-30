@@ -40,9 +40,17 @@ void fixture(Api& api) {
         set(user, before);
         return 1;
     };
-    api.addFloat = [](Text, Text, Text, Text, double low, double high, double, Text,
+    api.addFloat = [](Text, Text id, Text, Text, double low, double high, double step, Text format,
                       Api::Getter<double> get, Api::Setter<double> set, void* user) {
         ++numbers;
+        std::string_view name(id);
+        auto range = [&](double minValue, double maxValue, double increment, Text digits) {
+            assert(low == minValue && high == maxValue && step == increment && std::string_view(format) == digits);
+        };
+        if (name == "animationSpeed") range(.5, 7., .1, "%.1f");
+        else if (name == "sprintArmSwingIntensity" || name == "sprintArmSwingSpeed") range(-1., 1., .01, "%.2f");
+        else if (name == "inspectVolume") range(0., 1., .05, "%.2f");
+        else { assert(name == "items3D"); range(0., 1., 1., "%.0f"); }
         auto initial = get(user);
         set(user, low - 1.);
         assert(std::abs(get(user) - low) < .00001);
@@ -106,6 +114,11 @@ int check() {
     assert(defaults->inspectVolume == 1.f);
     assert(defaults->interfaceSounds);
     assert(!decode({{"interfaceSounds",false}}).interfaceSounds);
+    // Wider preview values are clamped individually. Keep unrelated choices.
+    auto prior = decode({{"animationSpeed",.1},{"sprintArmSwingIntensity",4.},{"sprintArmSwingSpeed",2.},
+                         {"inspectVolume",.45},{"showArms",false}});
+    assert(prior.animationSpeed == .5f && prior.sprintArmSwingIntensity == 1.f && prior.sprintArmSwingSpeed == 1.f);
+    assert(prior.inspectVolume == .45f && !prior.showArms);
     assert(defaults->animationSpeed == 5.5f && defaults->sprintArmSwingIntensity == 1.f);
     assert(defaults->sprintArmSwingSpeed == 0.f && defaults->inspectKey == 'I' && defaults->inspectOldKey == 'J');
     assert(defaults->inspectReworkKey == 0 && defaults->editorKey == 'P');
@@ -277,8 +290,8 @@ int check() {
     for (auto& setting : effects) setToggle(&setting, 0);
     setNumber(&sliders[0], 7.2);
     setNumber(&sliders[1], -2.5);
-    setNumber(&sliders[2], -.4);
-    setNumber(&sliders[3], .3);
+    setNumber(&sliders[2], -.43);
+    setNumber(&sliders[3], .35);
     for (auto& slider : sliders) {
         auto before = getNumber(&slider);
         setNumber(&slider, std::numeric_limits<double>::quiet_NaN());
@@ -324,8 +337,8 @@ int check() {
     assert(loaded->disableEnhancedFireArmEffects && !loaded->enableCameraAnimations && !loaded->renderArmorArmsFP);
     assert(!loaded->enableElytraFlightAnimation && !loaded->enableFreezeShake &&
            !loaded->enableFreezeArmOverlay && !loaded->enableMud && !loaded->enableBurn);
-    assert(loaded->inspectVolume == .3f);
-    assert(loaded->animationSpeed == 7.2f && loaded->sprintArmSwingIntensity == -2.5f && loaded->sprintArmSwingSpeed == -.4f);
+    assert(loaded->inspectVolume == .35f);
+    assert(loaded->animationSpeed == 7.f && loaded->sprintArmSwingIntensity == -1.f && loaded->sprintArmSwingSpeed == -.43f);
     char ids[64]{};
     getExclusions(nullptr, ids, sizeof(ids));
     assert(std::string_view(ids) == "minecraft:stick, mod:token");

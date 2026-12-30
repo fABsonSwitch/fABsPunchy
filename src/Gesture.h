@@ -180,9 +180,11 @@ inline MotionTuning tuning(settings::Config const& c, bool off) {
     auto range = [](float value, float base, float low, float high) {
         return std::isfinite(value) ? std::clamp(value, low, high) : base;
     };
-    return {range(c.animationSpeed, 5.5f, .1f, 11.f) / 5.5f,
-            range(c.sprintArmSwingIntensity, 1.f, -4.f, 4.f),
-            1.f + range(c.sprintArmSwingSpeed, 0.f, -.9f, 2.f),
+    // MovementStateMachine disables sprint sway at nonpositive intensity.
+    // Keep the signed slider position in the config, never reverse the arm.
+    return {range(c.animationSpeed, 5.5f, .5f, 7.f) / 5.5f,
+            range(c.sprintArmSwingIntensity, 1.f, 0.f, 1.f),
+            1.f + range(c.sprintArmSwingSpeed, 0.f, -1.f, 1.f),
             c.enableSway, c.enableCustomWalk, c.enableSprintArmSwing, off};
 }
 

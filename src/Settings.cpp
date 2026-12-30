@@ -119,16 +119,17 @@ Toggle effects[]{
 struct Slider {
     Text id, label, tip;
     float Config::* field;
-    double low, high;
+    double low, high, step;
+    Text format;
 };
 Slider sliders[]{
-    {"animationSpeed", "Animation speed", "5.5 is normal. Changes visual speed only, leaving gameplay timing unchanged.", &Config::animationSpeed, .1, 11.},
+    {"animationSpeed", "Animation speed", "5.5 is normal. Changes visual speed only, leaving gameplay timing unchanged.", &Config::animationSpeed, .5, 7., .1, "%.1f"},
     {"sprintArmSwingIntensity", "Sprint swing intensity", "Zero or less disables the sprint swing.",
-     &Config::sprintArmSwingIntensity, -4., 4.},
-    {"sprintArmSwingSpeed", "Sprint swing speed", "Zero is the normal pace.",
-     &Config::sprintArmSwingSpeed, -.9, 2.},
+     &Config::sprintArmSwingIntensity, -1., 1., .01, "%.2f"},
+    {"sprintArmSwingSpeed", "Sprint swing speed", "-1 stops the sprint cycle. Zero is the normal pace.",
+     &Config::sprintArmSwingSpeed, -1., 1., .01, "%.2f"},
     {"inspectVolume", "Inspection volume", "Volume of sword and pickaxe inspection sounds. Set to zero to mute.",
-     &Config::inspectVolume, 0., 1.},
+     &Config::inspectVolume, 0., 1., .05, "%.2f"},
 };
 
 struct Keys {
@@ -517,7 +518,7 @@ bool configure(Api const& api) {
         return true;
     };
     auto slider = [&](Slider& s) {
-        return api.addFloat(mod, s.id, s.label, s.tip, s.low, s.high, .1, "%.1f", getNumber, setNumber, &s);
+        return api.addFloat(mod, s.id, s.label, s.tip, s.low, s.high, s.step, s.format, getNumber, setNumber, &s);
     };
     if (!api.addCategory(mod, "general", "General") || !switches(general) || !slider(sliders[0]) || !slider(sliders[3]) ||
         !api.addFloat(mod, "items3D", "3D Items", "0 = normal items, 1 = compatible 3D models. Hand motion stays on.",

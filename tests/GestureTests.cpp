@@ -200,10 +200,14 @@ int main() {
     auto opposite = pose({}, true, true);
     check(near(opposite.z, -sprint.z) && near(opposite.y, sprint.y), "alternating sprint and synchronized vertical bob");
     cfg.sprintArmSwingIntensity = -1.f;
-    check(near(pose().z, -sprint.z), "negative intensity reverses swing");
+    check(pose() == Pose{}, "negative intensity removes sprint motion");
     cfg.sprintArmSwingIntensity = 0.f;
     check(pose() == Pose{}, "zero intensity removes sprint motion");
     cfg.sprintArmSwingIntensity = 1.f;
+    cfg.sprintArmSwingSpeed = -1.f;
+    auto paused = pose();
+    frame.tick = 94;
+    check(pose() == paused, "minimum sprint speed stops the cycle");
     cfg.sprintArmSwingSpeed = 1.f;
     frame.tick = 2;
     check(pose() == sprint, "sprint pace offset");

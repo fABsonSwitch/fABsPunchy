@@ -65,7 +65,8 @@ Values below are the defaults stored in JSON. **Arm physics**, **Item physics** 
 | Held pistons | `disablePistonModels` | `false` | Let pistons extend during falls and on redstone components. |
 | Held enchanting tables | `disableEnchantingTableModels` | `false` | Show a floating book with moving pages. |
 | Show empty offhand | `showEmptyOffhand` | `false` | Show the free left hand when **Show arms** is on and the pose leaves it available. |
-| Animation speed | `animationSpeed` | `5.5` | Adjust visual speed from 0.1 to 11. Gameplay timing stays the same. |
+| Animation speed | `animationSpeed` | `5.5` | Adjust visual speed from 0.5 to 7 in steps of 0.1. Gameplay timing stays the same. |
+| Inspection volume | `inspectVolume` | `1` | Adjust inspection sounds from 0 to 1 in steps of 0.05. Zero mutes them. |
 | 3D Items | `items3D` | `true` | Choose **1** for compatible models or **0** for ordinary items. A separate Better Lanterns export works with both choices. |
 | Combat camera | `autoPerspective` | `false` | Choose **Keep current view** or **Third person in combat** with a compatible Epic Fight client. F5 overrides the automatic return. |
 
@@ -103,8 +104,8 @@ The menu expands a plain name such as `stick` to `minecraft:stick`. In JSON, use
 | Elytra flight | `enableElytraFlightAnimation` | `true` | Arms spread during gliding |
 | Camera animations | `enableCameraAnimations` | `true` | Follow your hand motion when mounting a horse. |
 | Rowing | `disableBoatFirstPersonAnimations` | `false` | First-person paddling in a boat or raft. Steering is unchanged. |
-| Sprint swing intensity | `sprintArmSwingIntensity` | `1` | Range âˆ’4 to 4. Zero or less turns off the swing. |
-| Sprint swing speed | `sprintArmSwingSpeed` | `0` | Range âˆ’0.9 to 2. Zero is normal speed. |
+| Sprint swing intensity | `sprintArmSwingIntensity` | `1` | Range -1 to 1 in steps of 0.01. Zero or less turns off the swing. |
+| Sprint swing speed | `sprintArmSwingSpeed` | `0` | Range -1 to 1 in steps of 0.01. Use -1 to stop the sprint cycle or 0 for normal speed. |
 
 ## Arm effects
 
