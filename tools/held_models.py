@@ -111,8 +111,30 @@ def offhand_profiles(base,patch,root,*,archery=None,crossbow=None):
     return len(rules.java_ids)
 
 
+def idle_model(model, java_id):
+    """Punchy 3.2d resolveHeldItemDisplayContextBase, first-person right arm."""
+    # Only the following audited 26.4 block, lantern and bucket families
+    # diverge in this pack. Food (including milk), ingredients and spears
+    # retain third-person display. Explicit model-part renderers bypass this.
+    if not java_id.startswith("minecraft:") or java_id == "minecraft:milk_bucket":
+        return model
+    item = java_id[10:]
+    if item not in {"bell", "bucket", "glow_lichen", "hanging_roots", "lantern",
+                    "pale_hanging_moss", "twisting_vines", "vine", "weeping_vines"} and not item.endswith(
+            ("_banner", "_bucket", "_chain", "_hanging_sign", "_lantern")):
+        return model
+    displays = model.get("display", {})
+    third = displays.get("thirdperson_righthand", {})
+    # An absent display slot in a cuboid model resolves to NO_TRANSFORM,
+    # not the other hand context. Empty and fluid buckets rely on this.
+    first = displays.get("firstperson_righthand", {})
+    a, b = (rotate((0,1,0), view.get("rotation", ZERO)) for view in (third, first))
+    if sum(u*v for u,v in zip(a,b,strict=True)) >= .6:
+        return model
+    return {**model, "display":{**displays, "thirdperson_righthand":first}}
+
+
 def transform(model, profile):
-    # Punchy 3.2d renders the third-person display variant on the first-person arm.
     display = model.get("display", {}).get("thirdperson_righthand", {})
     scale = display.get("scale", (1,1,1))
     angles = display.get("rotation", ZERO)
@@ -344,6 +366,8 @@ def build(base,patch,root,*,third_hand=None,potions=None,archery=None,crossbow=N
             continue
         model = json.loads(source.read(path))
         profile = transforms.get(java_id,{})
+        if third_hand is None:
+            model = idle_model(model,java_id)
         if third_hand is None and java_id == "minecraft:fishing_rod":
             model = rod_parts_display(model,patch,ref)
         chunks = mesh_batches(model,profile,third_hand=third_hand,potion_tint=tint)

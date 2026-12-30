@@ -53,10 +53,10 @@ def validate(data):
 
 def build(root, base, patch, potions=None):
     if __package__:
-        from .held_models import asset, profiles, potion_rules, transform, third_transform, POTION_ITEMS
+        from .held_models import asset, profiles, potion_rules, transform, third_transform, POTION_ITEMS, idle_model
         from .j3ds_rules import inspect_items
     else:
-        from held_models import asset, profiles, potion_rules, transform, third_transform, POTION_ITEMS
+        from held_models import asset, profiles, potion_rules, transform, third_transform, POTION_ITEMS, idle_model
         from j3ds_rules import inspect_items
     rules = collect(patch)
     if potions:
@@ -109,7 +109,10 @@ def build(root, base, patch, potions=None):
             model = json.loads(pack.read(asset(info.models[key],"models","json")))
             # The left arm's profile already lives in the offhand runtime.
             # The right display profile is baked into the exported vertices.
-            frame = transform(model,profiles_right.get(item,{})) if side=="right" else third_transform(model,side)
+            if side=="right":
+                frame = transform(idle_model(model,item),profiles_right.get(item,{}))
+            else:
+                frame = third_transform(model,side)
             rule[side] = frame(local)
         result[key] = rule
     if not result:

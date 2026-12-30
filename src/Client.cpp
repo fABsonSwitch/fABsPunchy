@@ -757,6 +757,17 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     };
     if (!cfg->enableMod || !cfg->enableParticles) particlesView.clear();
     if (!cfg->enableMod) { clear(); return draw(); }
+    if (replay && stream.cameraMode==PLAYBACK_CAMERA_FIRST_PERSON &&
+        stream.followedActorRuntimeId && stream.followedActorRuntimeId==stream.recordedPlayerRuntimeId) {
+        LoadedModule epic(L"fABsEpicFight.dll");
+        using Query=int (*)(char const*,char const*);
+        if (auto owns=epic.find<Query>("EpicFight_ReplayViewV1"); owns &&
+            owns(actor->getCarriedItem().getTypeName().c_str(),actor->getOffhandSlot().getTypeName().c_str())==1) {
+            clear();
+            particlesView.clear();
+            return draw();
+        }
+    }
     if (cfg->showArms) {
         prepareLanterns(ctx,*actor);
         prepareRanged(ctx,*actor,cfg->items3D);

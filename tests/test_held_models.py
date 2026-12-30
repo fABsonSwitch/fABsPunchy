@@ -49,6 +49,27 @@ class HeldGeometry(unittest.TestCase):
             model["elements"][0]["from"][0] += 1
             self.assertIs(rod_parts_display(model,z,ref),model)
 
+    def test_idle_bucket_context(self):
+        from held_models import idle_model, transform, third_transform
+        third = {"rotation":[90,0,0], "translation":[.75,2.5,1.75], "scale":[.65,.7,.65]}
+        first = {"rotation":[0,129,0], "translation":[.25,3.5,1], "scale":[.5]*3}
+        model = {"display":{"thirdperson_righthand":third,"firstperson_righthand":first}}
+        idle = idle_model(model,"minecraft:axolotl_bucket")
+        self.assertIs(idle["display"]["thirdperson_righthand"],first)
+        for a,b in zip(transform(idle,{})([8,10,8]),(-.39,4.02,.68)):
+            self.assertAlmostEqual(a,b)
+        self.assertIs(model["display"]["thirdperson_righthand"],third)
+        self.assertEqual(third_transform(model,"right")([8,8,8]),third["translation"])
+        for item in ("minecraft:milk_bucket","minecraft:bowl","minecraft:diamond_spear","other:bucket"):
+            self.assertIs(idle_model(model,item),model)
+        missing = {"display":{"thirdperson_righthand":third}}
+        for item in ("bucket","water_bucket","lava_bucket","powder_snow_bucket"):
+            self.assertEqual(idle_model(missing,"minecraft:"+item)["display"]["thirdperson_righthand"],{})
+        for angle, alternate in ((53,False),(54,True)):
+            m = {"display":{"thirdperson_righthand":{"rotation":[angle,90,0]},
+                            "firstperson_righthand":first}}
+            self.assertEqual(idle_model(m,"minecraft:cod_bucket") is not m,alternate)
+
     def test_third_hand_display(self):
         from held_models import third_transform
         r = {"rotation":[0,90,0], "translation":[3,4,5], "scale":[2,1,1]}
