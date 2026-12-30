@@ -1,4 +1,12 @@
 #include "Transform.h"
+#include "PaddleFrame.h"
+#include "PaddleBinding.h"
+#include "mc/client/model/geom/Cube.h"
+#include "mc/client/model/geom/ModelPart.h"
+#include "mc/client/model/models/SkinnedMesh.h"
+#include "mc/deps/minecraft_renderer/resources/MERSUniformData.h"
+#include "mc/client/renderer/actor/ActorRenderDispatcher.h"
+#include "mc/deps/core/math/Matrix.h"
 #include "ClipView.h"
 #include "ActionClips.h"
 #include <memory>
@@ -442,6 +450,7 @@ public:
 
 struct ThirdBanks;
 struct TransferModel;
+namespace paddlePass { struct Capture; }
 struct Pass {
     LocalPlayer* player;
     MatrixStack& stack;
@@ -495,6 +504,7 @@ struct Pass {
     punchy::mount::Applied mountView{};
     glm::mat4 armCamera() const { return mountView.toWorld(*view->getTop()._m); }
     BaseActorRenderContext* effectContext{};
+    paddlePass::Capture* rowing{};
     std::shared_ptr<models::Library const> drawBank{};
     int useTicks{-1};
     float elapsedUse{-1.f};
@@ -614,6 +624,7 @@ bool potionModel(std::string_view id,bool left) {
 #include "AttachablePass.inl"
 #include "ChangeRender.inl"
 #include "MapRender.inl"
+#include "PaddlePass.inl"
 
 LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandRenderer,
     &ItemInHandRenderer::renderFirstPerson, void, ::BaseActorRenderContext& ctx,
@@ -625,6 +636,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         (unsigned(flags) & unsigned(ItemContextFlags::UIPass))) return draw();
     auto slot = unsigned(screen.subClientId);
     if (slot >= slots.size()) return draw();
+    if(paddlePass::previous[slot].last.vehicle)paddlePass::previous[slot]={};
     struct PropScope {
         InspectProp& cache;
         bool visible{};
@@ -881,6 +893,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         (view.owner==Owner::Standalone || view.owner==Owner::Build || view.owner==Owner::Idle);
     float emptyWeight{},emptyLeftWeight{};
     Mobility::Pose world;
+    std::optional<paddlePass::Capture> row;
     ArmEffects::Pose overlays{};
     bool lanternMain=customModel && !item.isNull() && third::lantern(item.getTypeName());
     bool lanternOff=!blockOff && !other.isNull() && third::lantern(other.getTypeName());
@@ -1437,6 +1450,13 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         // The independent lantern pack keeps its hook motion in both item modes.
         world=state.mobility.update((available || mapLantern)?bankForEquip.get():nullptr,key,
             other.isNull()?-1:int(other.getId()),tick,ctx.mFrameAlpha,q,stroke,reaction);
+        if(paddlePass::installed && available && !reaction.active && !occupied && !change.transfer &&
+           !change.mainActive && !change.offActive && q.ride.kind==RidePlayback::Kind::Boat &&
+           !world.offDrop && bankForEquip && cfg->showArms &&
+           (stroke[0].weight>=1 || stroke[1].weight>=1)) {
+            row.emplace(paddlePass::Capture{state.mobility.ride,q.ride,key,
+                other.isNull()?-1:int(other.getId()),view.owner,&ctx,bankForEquip.get()});
+        }
         if (bare && !riding && !actor->isGliding() && !immersed &&
             !input.swimming && !input.crawling && !input.climbing && !low[0].active)
             emptyWeight=state.gait.emptyWeight(ctx.mFrameAlpha)*(1.f-stroke[0].weight);
@@ -2151,6 +2171,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         pass.flame={&ctx,pass.show && !blockMain,!blockOff};
     }
     pass.renderer=this;
+    if(row)pass.rowing=&*row;
     current = &pass;
     draw();
     pass.offCache.restore();
@@ -2305,6 +2326,8 @@ LL_TYPE_INSTANCE_HOOK(ArmModel, ll::memory::HookPriority::Normal, DataDrivenMode
             if (separate) visible.replaceAttachment(off,id);
         }
         draw();
+        if(auto* row=std::exchange(current->rowing,nullptr))
+            paddlePass::remember(*current,*row,motion);
         if (current->effectContext) effects::draw(*current,motion);
         if (current->flame.context) effects::drawFlames(*current,sleeve,leftMap ? 1.f : current->brace);
         if (current->transfer && current->transferBank) {
@@ -2601,6 +2624,7 @@ public:
             mod.getLogger().warn("Keeping native item models. {}",e.what());
         }
         if (library.load()) {
+            paddlePass::start();
             mountView=mountView || MountView::hook()>=0;
             if (!mountView) mod.getLogger().warn("Keeping native mount camera");
         }
@@ -2641,6 +2665,7 @@ public:
     bool disable() {
         enabled = false;
         bool usesStopped=useHooks.disable();
+        bool boatStopped=paddlePass::stop();
         if (mountView && MountView::unhook()) mountView=false;
         fishing::lineHookReady.store(false);
         MapGrip::ready.store(false);
@@ -2670,7 +2695,7 @@ public:
         effects::states = {};
         for (auto& prop : props) prop.clear();
         bool editorStopped = editor::stop();
-        return settings::stop() && usesStopped && editorStopped && !keyboard && !first && !held && !arm && !swing && !environment && !mountView && !worldBow && !worldItems && !rodLine && !mapPhoto && !mapMesh;
+        return settings::stop() && boatStopped && usesStopped && editorStopped && !keyboard && !first && !held && !arm && !swing && !environment && !mountView && !worldBow && !worldItems && !rodLine && !mapPhoto && !mapMesh;
     }
 };
 } // namespace client

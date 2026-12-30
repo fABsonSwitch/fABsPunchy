@@ -15,6 +15,9 @@ void prepareRanged(BaseActorRenderContext& ctx,Actor const& actor,bool items3D) 
         for (auto path:{"textures/items/fishing_rod_uncast","textures/items/fishing_rod_cast","textures/entity/spyglass"})
             native[path].emplace_back().texture=path;
         if (!models::requestTextures(ctx,native)) return;
+        // A map can be the first arm to freeze. Request the small overlay
+        // textures on world entry and when the resource stack changes.
+        if (auto overlays=effects::art.load(); overlays && !models::requestTextures(ctx,*overlays)) return;
         client=&ctx.mClientInstance;
         level=actor.mLevel;
         stack=active;
