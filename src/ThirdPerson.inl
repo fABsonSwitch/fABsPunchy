@@ -197,7 +197,8 @@ bool drawDisplay(BaseActorRenderContext& ctx,Actor& actor,ItemStack const& item,
     if (enchanted && !third::opaque(model->second)) return false;
     auto scope = stack.push(false);
     *stack.getTop()._m = pose;
-    if (!models::draw(ctx,model->second,tick,tint,&actor,enchanted,
+    if ((world || !modelParts::draw(ctx,actor,model->first,!main,pose,tint,enchanted)) &&
+        !models::draw(ctx,model->second,tick,tint,&actor,enchanted,
                       models::creature::handFor(id,main,world))) return false;
     if (!world) recordBreakPose(actor,item,main,model->second,pose);
     if (!world && !main) drawItemLight(ctx,actor,id,true,pose);

@@ -153,6 +153,17 @@ def package(root, local_clips=None, local_models=None, local_lanterns=None, loca
                 raise ValueError("Invalid first-person offhand profiles")
             files[profile] = data
         add_textures(files, folder)
+        parts = ("config/held_parts.bin", "config/held_parts.json")
+        if any((folder / k).is_file() for k in parts):
+            if __package__:
+                from .check_install import check_parts
+            else:
+                from check_install import check_parts
+            files.update({k: (folder / k).read_bytes() for k in parts})
+            images = set()
+            check_parts(files, images)
+            if not images <= files.keys():
+                raise ValueError("Missing articulated item textures")
         if __package__:
             from . import held_glow
         else:

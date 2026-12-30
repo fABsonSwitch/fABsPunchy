@@ -17,8 +17,16 @@ try {
     if ($LASTEXITCODE) { throw 'Could not compile the shared test sources' }
     foreach ($name in 'SpearMeshTests','RangedAttachmentTests','SteadyGripTests','HandProfilesTests','BarePunchTests','MiningTests','StrikeSelectionTests','StrikePlaybackTests','SpecialPlaybackTests','LoyaltyTests','InspectionAudioTests',
                       'ChangeTests','PassProfileTests','NativeTransferTests','OffhandInspectionTests','OffhandClipTests','OffhandSpriteTests','RangedLoadTests','UseHookTests','UsePlaybackTests','ConsumeDisplayTests','ConsumePlaybackTests',
-                      'HeldMaterialMotionTests','AnimationMixTests','AnimationMixSettingsTests','CreatureMotionTests','ReplayMotionTests','InspectionMixTests','ItemGlowTests','ItemParticlesTests','HeldWorldTests','PackMovementTests','RidePlaybackTests','PaddleTests','MountCameraTests','ArmArmorTests','ArmArmorTrimTests','ArmFlamesTests','FlameOverlayTests','ArmEffectsTests','WaterPlaybackTests','MobilityTests','CrawlTests','SwordInspectionTests','MapPoseTests','ClipBankTests') {
-        & cl.exe @common "/Fe:$out/$name.exe" "tests/$name.cpp" "$out/ClipBank.obj" "$out/HandProfiles.obj"
+                      'HeldMaterialMotionTests','AnimationMixTests','AnimationMixSettingsTests','CreatureMotionTests','ReplayMotionTests','InspectionMixTests','ModelPartsTests','ItemGlowTests','ItemParticlesTests','HeldWorldTests','PackMovementTests','RidePlaybackTests','PaddleTests','MountCameraTests','ArmArmorTests','ArmArmorTrimTests','ArmFlamesTests','FlameOverlayTests','ArmEffectsTests','WaterPlaybackTests','MobilityTests','CrawlTests','SwordInspectionTests','MapPoseTests','ClipBankTests') {
+        $extra = @()
+        if ($name -eq "ModelPartsTests") {
+            if (!$Models -or !(Test-Path -LiteralPath "$Models/held_parts.json")) {
+                Write-Output 'SKIP articulated models (no exported parts supplied)'
+                continue
+            }
+            $extra += 'src/ModelParts.cpp'
+        }
+        & cl.exe @common "/Fe:$out/$name.exe" "tests/$name.cpp" "$out/ClipBank.obj" "$out/HandProfiles.obj" @extra
         if ($LASTEXITCODE) { throw "Could not compile $name" }
         if ($name -eq "AnimationMixTests") {
             $fixture = Join-Path $out ("mix-" + [Guid]::NewGuid().ToString('N'))
@@ -26,7 +34,7 @@ try {
             if ($LASTEXITCODE) { throw 'Could not prepare alternate animation packs' }
             & "$out/$name.exe" $bankPath "$fixture/mix"
         } elseif ($name -in 'AnimationMixSettingsTests','HeldMaterialMotionTests') { & "$out/$name.exe" }
-        elseif ($name -eq "CreatureMotionTests") {
+        elseif ($name -in 'CreatureMotionTests','ModelPartsTests') {
             if ($Models) { & "$out/$name.exe" $Models } else { & "$out/$name.exe" }
         } elseif ($name -eq "ItemGlowTests") {
             if ($Models) { & "$out/$name.exe" "$Models/held_glow.json" } else { & "$out/$name.exe" }

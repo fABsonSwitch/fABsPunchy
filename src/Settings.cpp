@@ -69,6 +69,9 @@ Toggle general[]{
      &Config::disablePistonModels, true},
     {"disableEnchantingTableModels", "Held enchanting tables", "Show the floating book and its moving pages.",
      &Config::disableEnchantingTableModels, true},
+    {"disableResourcePackModelParts", "Resource pack model parts",
+     "Use articulated models for supported 3D items. Turn this off to keep their static models.",
+     &Config::disableResourcePackModelParts, true},
 };
 Toggle movement[]{
     {"disableNewKeyframeMoves", "Resource pack movement", "Use the pack's first-person sprint, jump and landing animations. Off uses built-in motion.",

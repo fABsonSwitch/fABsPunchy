@@ -31,6 +31,10 @@ if ($LocalClips) {
 }
 if ($LocalModels) {
     $files += "config/held.bin"
+    $parts = @('config/held_parts.bin', 'config/held_parts.json')
+    $selected = @($parts | Where-Object { Test-Path -LiteralPath "$LocalModels/$_" -PathType Leaf })
+    if ($selected.Count -eq 1) { throw 'Incomplete articulated item models' }
+    $files += $selected
     if (Test-Path -LiteralPath "$LocalModels/config/held_glow.json" -PathType Leaf) {
         $files += "config/held_glow.json"
     }

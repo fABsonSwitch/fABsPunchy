@@ -90,6 +90,30 @@ def fixture():
 
 
 class InstallChecks(unittest.TestCase):
+    def test_model_parts(self):
+        key = "minecraft:bow"
+        digest = sha256(ci.PNG + b"texture").hexdigest()[:24]
+        mesh = (pack("<4sI", b"PHM3", 1) + string(key+"/0") + pack("<H", 1) +
+                string(digest) + pack("<HBI", 0, 0, 1) + bytes(80))
+        matrix = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+        part = dict(name="pole", parent=-1, pivot=[0]*3, rotation=[0]*3, physics=None)
+        data = dict(version=1, models={key: [part]},
+                    display={key: dict(right=matrix, left=[-1]+matrix[1:])})
+        bind = {"config/held_parts.bin": mesh, "config/held_parts.json": encoded(data)}
+        ci.models(self.files | bind)
+        for entry in bind:
+            with self.assertRaisesRegex(ValueError, "missing articulated"):
+                ci.models(self.files | {entry: bind[entry]})
+        with self.assertRaisesRegex(ValueError, "unpaired"):
+            ci.models(self.files | bind | {"config/held_parts.bin": mesh.replace(b"bow/0", b"bow/1")})
+        for field, bad in (("parent", 0), ("rotation", [0,0,33]), ("physics", {"mode": "full"})):
+            invalid = {**data, "models": {key: [{**part, field: bad}]}}
+            with self.assertRaises(ValueError):
+                ci.models(self.files | bind | {"config/held_parts.json": encoded(invalid)})
+        data["display"][key]["left"] = matrix
+        with self.assertRaisesRegex(ValueError, "mirrored"):
+            ci.models(self.files | bind | {"config/held_parts.json": encoded(data)})
+
     def test_inspection_sounds(self):
         events = {"fabs_punchy.inspect." + k: {"category": "ui", "sounds": [ci.SOUND_ROOT+k]}
                   for k in ci.EFFECTS}

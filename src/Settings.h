@@ -18,6 +18,7 @@ struct Config {
     bool enableSway{true};
     bool disableArmPhysics{};
     bool disableNativeItemPhysics{};
+    bool disableResourcePackModelParts{};
     bool disableBoatFirstPersonAnimations{};
     bool disableBoatMinecartRaftModels{};
     bool disableChestModels{};

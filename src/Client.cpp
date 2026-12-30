@@ -132,6 +132,7 @@
 #include "ItemParticles.h"
 #include "ItemGlow.h"
 #include "ReplayClient.h"
+#include "ModelParts.h"
 
 #ifndef LL_PLAT_C
 #error fABsPunchy requires the LeviLamina client SDK
@@ -160,6 +161,7 @@ struct PlayerSlot : HandState {
     Mobility::Input environment{};
     RidePlayback::Boarding boarding{};
     float walkSpeed{},walkPhase{};
+    parts::Clock partsClock{};
     Crawl crawl{};
     BarePunch punch{};
     Mining mining{};
@@ -556,6 +558,8 @@ struct Pass {
     Cast* cast{};
     std::shared_ptr<glow::Library const> lights{};
     bool litGlow{}, darkGlow{}, lightDone[2]{};
+    parts::Input partInput{};
+    profiles::Values partLine{profiles::identity};
 };
 thread_local Pass* current{};
 
@@ -653,6 +657,7 @@ void recordBreakPose(Actor& actor,ItemStack const& item,bool main,models::Model 
     submit(uint64_t(actor.getRuntimeID().rawID),!main,item.getTypeName().c_str(),&frame[0][0]);
 }
 
+#include "ModelPartsClient.inl"
 #include "ThirdPerson.inl"
 #include "BowThird.inl"
 #include "FlameOverlay.inl"
@@ -1028,6 +1033,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     bool finalPull{};
     TransferModel handoff;
     bool playing{};
+    parts::Input partInput{};
     bool animate;
     bool mapSupport{};
     {
@@ -1612,6 +1618,21 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             q.motion.lateral=offset.x;
             q.motion.forward=offset.z;
         }
+        if (animate && cfg->showArms && cfg->items3D && !cfg->disableResourcePackModelParts && !binding &&
+            (view.owner==Owner::Standalone || view.owner==Owner::Build || view.owner==Owner::Idle)) {
+            parts::Input in{};
+            in.actor=key.actor; in.dimension=key.dimension; in.tick=tick;
+            in.active=!cfg->disableNativeItemPhysics;
+            auto const& rot=actor->getRotation();
+            auto offsets=state.gait.pendulumOffset();
+            in.dt=dt; in.partial=ctx.mFrameAlpha; in.pitch=rot.x;
+            in.lateral=offsets.x; in.forward=offsets.y; in.jump=state.air.height;
+            in.walkSpeed=q.motion.walkSpeed; in.walkPhase=q.motion.walkPhase;
+            in.vertical=q.motion.vertical; in.grounded=q.motion.grounded;
+            partInput=state.partsClock.frame(in,rot.y,
+                hit.active || mine.active || (special.active && !special.left) || (use.active && !useFrame.left),
+                (special.active && special.left) || (use.active && useFrame.left));
+        }
         ReactionPlayback::Input edge;
         edge.primaryBusy=occupied || !available || blockMain || blockOff;
         edge.offItem=!other.isNull();
@@ -1790,6 +1811,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             pass.elapsedUse=item.getTypeName()=="minecraft:honey_bottle" ? 40.f : 32.f;
         }
     }
+    pass.partInput=partInput;
     pass.mapSupport=mapSupport;
     pass.actor = key.actor;
     pass.subclient = slot;
@@ -2402,6 +2424,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
                 // reference client). The line material uses the world camera
                 // on the stack. Projecting twice pulls the tip towards centre.
                 cast.emplace(Pass::Cast{screen.camera.getProjectionMatrix(),offset,fishing::adjust(*point,tuned.line)});
+                pass.partLine=tuned.line;
                 pass.cast=&*cast;
             }
         }
@@ -2779,9 +2802,10 @@ LL_TYPE_INSTANCE_HOOK(HeldItem, ll::memory::HookPriority::Normal, ItemInHandRend
                         auto tint=potion ? models::potionRgb(state.aux) : 0xffffffu;
                         bool castModel=id==fishing::rod && state.cast;
                         if ((!castModel || (current->cast && it->first==fishing::castModel && lineMaterial(*this))) &&
-                            models::draw(ctx,it->second,current->tick,tint,current->player,
-                                         id==fishing::rod && item.isEnchanted(),
-                                         models::creature::handFor(id,true,false))) {
+                            (modelParts::draw(ctx,actor,it->first,false,frame,tint,id==fishing::rod && item.isEnchanted()) ||
+                             models::draw(ctx,it->second,current->tick,tint,current->player,
+                                          id==fishing::rod && item.isEnchanted(),
+                                          models::creature::handFor(id,true,false)))) {
                             recordBreakPose(actor,item,true,it->second,frame);
                             drawItemLight(ctx,actor,id,false,frame);
                             if (current->cast && state.cast && it->first==fishing::castModel &&
@@ -2913,6 +2937,7 @@ public:
         if (!MapGrip::ready.load()) mod.getLogger().warn("Keeping native map placement");
         loadThird(mod);
         loadLanterns(mod);
+        modelParts::load(mod);
         try {
             auto path=mod.getConfigDir()/"held_glow.json";
             if (meshes.load() && std::filesystem::exists(path)) {
@@ -2973,6 +2998,7 @@ public:
         meshes.store(nullptr);
         thirdMeshes.store(nullptr);
         lanternMeshes.store(nullptr);
+        modelParts::loaded.store(nullptr);
         effects::art.store(nullptr);
         shortcuts.frame({},0,0,false);
         if (keyboard && ll::event::EventBus::getInstance().removeListener(keyboard)) keyboard.reset();

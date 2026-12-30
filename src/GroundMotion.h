@@ -116,6 +116,7 @@ public:
         float target = 1.f - smooth(run.weight)*smooth(run.speed);
         now.emptyWeight += std::clamp(target-now.emptyWeight,-.05f/.12f,.05f/.35f);
     }
+    glm::vec2 pendulumOffset() const { return {now.lateral,now.forward}; }
     float emptyWeight(float partial) const {
         return std::lerp(last.emptyWeight,now.emptyWeight,std::clamp(partial,0.f,1.f));
     }

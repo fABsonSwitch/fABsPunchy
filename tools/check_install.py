@@ -178,6 +178,56 @@ def bank(data, name, images):
     return keys
 
 
+PARTS = {"config/held_parts.bin", "config/held_parts.json"}
+
+
+def check_parts(files, images, held=None):
+    require(PARTS <= files.keys(), "missing articulated item bank or index")
+    raw = files["config/held_parts.json"]
+    require(len(raw) <= MIB, "oversized articulated item index")
+    index = json.loads(raw)
+    require(isinstance(index, dict) and index.get("version") == 1, "unknown articulated item version")
+    profiles, display = index.get("models"), index.get("display")
+    require(isinstance(profiles, dict) and 0 < len(profiles) <= 512 and isinstance(display, dict)
+            and profiles.keys() == display.keys(), "inconsistent articulated item profiles")
+    if held is not None:
+        require(profiles.keys() <= held, "articulated item without a static model")
+
+    def vector(values, size, bound):
+        return isinstance(values, list) and len(values) == size and all(
+            type(v) in (int, float) and abs(v) <= bound for v in values)
+
+    expected = set()
+    for key, bones in profiles.items():
+        require(0 < len(key) <= 248 and isinstance(bones, list) and 0 < len(bones) <= 16,
+                "invalid articulated item")
+        require(isinstance(display[key], dict), "missing item transforms")
+        for side, sign in (("left", -1), ("right", 1)):
+            m = display[key].get(side)
+            require(vector(m, 16, 512) and m[3::4] == [0, 0, 0, 1], "invalid display transform")
+            det = (m[0]*(m[5]*m[10]-m[6]*m[9]) - m[1]*(m[4]*m[10]-m[6]*m[8])
+                   + m[2]*(m[4]*m[9]-m[5]*m[8]))
+            require(sign*det > 1e-6, "singular or mirrored display transform")
+        names = set()
+        for i, bone in enumerate(bones):
+            require(isinstance(bone, dict) and isinstance(bone.get("name"), str)
+                    and 0 < len(bone["name"]) <= 128 and bone["name"] not in names
+                    and type(bone.get("parent")) is int and -1 <= bone["parent"] < i
+                    and vector(bone.get("pivot"), 3, 512) and vector(bone.get("rotation"), 3, 32)
+                    and "physics" in bone, "invalid articulated item bone")
+            names.add(bone["name"])
+            physics = bone["physics"]
+            if physics is not None:
+                limits = dict(up=180, down=180, force=1024, speed=128, camera=128, gravity=2048, motion=128)
+                require(isinstance(physics, dict) and physics.get("mode") in ("forward", "full")
+                        and isinstance(physics.get("invert", False), bool)
+                        and all(type(physics.get(k)) in (int, float) and 0 <= physics[k] <= cap
+                                for k, cap in limits.items()) and physics["speed"] > 0, "invalid part physics")
+            expected.add(f"{key}/{i}")
+    binary = "config/held_parts.bin"
+    require(bank(files[binary], binary, images) == expected, "unpaired articulated item geometry")
+
+
 def models(files):
     images = set()
     meshes = {name: bank(files[name], name, images) for name in BANKS}
@@ -233,6 +283,9 @@ def models(files):
         images.update(held_glow.validate(data))
         require(json.loads(data).keys() <= held, "lights without corresponding models")
         optional.add(held_glow.NAME)
+    if PARTS.intersection(files):
+        check_parts(files, images, held)
+        optional.update(PARTS)
     require(images == files.keys() - FILES - SOUNDS - optional - {"Playback-MIT.txt"},
             "missing or unreferenced item texture")
     for name in images:
@@ -272,7 +325,7 @@ def read_zip(path, version, previous=False):
                 raw = entry.filename
                 require(raw == entry.orig_filename and raw.startswith(MOD + "/"), "invalid installation root")
                 name = raw[len(MOD)+1:]
-                require(name in FILES or name in SOUNDS or name in ("Playback-MIT.txt", "config/held_glow.json", "config/held.pose", "config/held_third_left.pose") or
+                require(name in FILES or name in SOUNDS or name in PARTS or name in ("Playback-MIT.txt", "config/held_glow.json", "config/held.pose", "config/held_third_left.pose") or
                         re.fullmatch(TEXTURES + r"[a-f0-9]{24}\.png", name),
                         "unexpected or unsafe path " + repr(raw))
                 require(name.casefold() not in seen, "duplicate Windows path")

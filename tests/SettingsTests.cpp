@@ -93,6 +93,7 @@ int check() {
     assert(!defaults->disableBoatMinecartRaftModels && !defaults->disableChestModels &&
            !defaults->disablePistonModels && !defaults->disableEnchantingTableModels);
     assert(defaults->enableMod && defaults->showArms && !defaults->disableArmPhysics);
+    assert(!defaults->disableResourcePackModelParts);
     assert(!defaults->showEmptyOffhand && !defaults->disableNativeItemPhysics &&
            !defaults->disableBoatFirstPersonAnimations);
     assert(defaults->enableSway && defaults->enableCustomWalk && defaults->enableSprintArmSwing);
@@ -173,7 +174,7 @@ int check() {
     assert(start(dir) && !registered && stop());
     fixture(*api);
     assert(start(dir) && registered);
-    assert(categories == 4 && flags == 29 && numbers == 5 && keyCount == 4 && saves == 1);
+    assert(categories == 4 && flags == 30 && numbers == 5 && keyCount == 4 && saves == 1);
     assert(getModels(nullptr) == 1.);
     setModels(nullptr, .2);
     setModels(nullptr, std::numeric_limits<double>::quiet_NaN());
@@ -189,6 +190,12 @@ int check() {
     setToggle(&general[4], 0);
     setToggle(&general[3], 1);
     assert(!read()->disableArmPhysics && read()->disableNativeItemPhysics);
+    auto& parts = general[std::size(general)-1];
+    assert(parts.field == &Config::disableResourcePackModelParts && getToggle(&parts));
+    setToggle(&parts, 0);
+    assert(read()->disableResourcePackModelParts && read()->disableNativeItemPhysics);
+    setToggle(&parts, 1);
+    assert(!read()->disableResourcePackModelParts && read()->disableNativeItemPhysics);
     setKey(&binds[3], keys.index('I'));
     assert(read()->editorKey == 'I' && read()->inspectKey == 'P');
     setKey(&binds[3], keys.index('P'));
@@ -280,6 +287,7 @@ int check() {
     assert(read()->inspectKey == 'J' && !read()->inspectOldKey && read()->inspectReworkKey == 'U');
     auto loaded = read();
     assert(loaded->showEmptyOffhand && loaded->disableNativeItemPhysics && loaded->disableBoatFirstPersonAnimations);
+    assert(loaded->disableResourcePackModelParts);
     assert(loaded->disableBoatMinecartRaftModels && loaded->disableChestModels &&
            loaded->disablePistonModels && loaded->disableEnchantingTableModels);
     assert(!loaded->showArms && !loaded->enableSway && !loaded->enableCustomWalk && !loaded->enableSprintArmSwing);
@@ -324,6 +332,7 @@ int check() {
     onReset(nullptr);
     assert(!read()->autoPerspective && read()->items3D);
     assert(!read()->showEmptyOffhand && !read()->disableNativeItemPhysics && !read()->disableBoatFirstPersonAnimations);
+    assert(!read()->disableResourcePackModelParts);
     assert(read()->enableMod && read()->itemBlacklist.empty() && read()->inspectKey == 'I');
     assert(read()->inspectOldKey == 'J' && !read()->inspectReworkKey);
     getExclusions(nullptr, ids, sizeof(ids));
