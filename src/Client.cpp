@@ -43,6 +43,8 @@
 #include "Mobility.h"
 #include "ArmEffects.h"
 #include "ArmFlames.h"
+#include "FlameOverlay.h"
+#include "mc/client/gui/screens/InGamePlayScreen.h"
 #include "MountCamera.h"
 #include "mc/entity/components/FreezingComponent.h"
 #include "mc/entity/components/SynchedActorDataComponent.h"
@@ -607,6 +609,7 @@ bool supportedInWater(LocalPlayer& player) {
 
 #include "ThirdPerson.inl"
 #include "BowThird.inl"
+#include "FlameOverlay.inl"
 #include "ArmEffects.inl"
 #include "MountCamera.inl"
 #include "WorldMotion.inl"
@@ -2635,6 +2638,7 @@ public:
         loadThird(mod);
         loadLanterns(mod);
         effects::load(mod);
+        if (!flameOverlay::start()) mod.getLogger().warn("Keeping the native fire overlay");
         if (thirdMeshes.load() && !worldItems) {
             worldItems=WorldItems::hook()>=0;
             if (!worldItems) mod.getLogger().warn("Third-person V2 item scope unavailable");
@@ -2666,6 +2670,7 @@ public:
         enabled = false;
         bool usesStopped=useHooks.disable();
         bool boatStopped=paddlePass::stop();
+        bool fireStopped=flameOverlay::stop();
         if (mountView && MountView::unhook()) mountView=false;
         fishing::lineHookReady.store(false);
         MapGrip::ready.store(false);
@@ -2695,7 +2700,7 @@ public:
         effects::states = {};
         for (auto& prop : props) prop.clear();
         bool editorStopped = editor::stop();
-        return settings::stop() && boatStopped && usesStopped && editorStopped && !keyboard && !first && !held && !arm && !swing && !environment && !mountView && !worldBow && !worldItems && !rodLine && !mapPhoto && !mapMesh;
+        return settings::stop() && fireStopped && boatStopped && usesStopped && editorStopped && !keyboard && !first && !held && !arm && !swing && !environment && !mountView && !worldBow && !worldItems && !rodLine && !mapPhoto && !mapMesh;
     }
 };
 } // namespace client

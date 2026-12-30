@@ -134,7 +134,8 @@ void drawFlames(Pass& pass,clips::ItemBonePose const& sleeve,float brace) {
         if (!fire.visible(left,brace)) continue;
         auto scope=pass.stack.push(false);
         *pass.stack.getTop()._m=flames::shoulder(player,left,sleeve.turn,sleeve.shift,sleeve.scale);
-        models::draw(*ctx,flames::model(),pass.tick,0xffffff,pass.player);
+        if (models::draw(*ctx,flames::model(),pass.tick,0xffffff,pass.player))
+            flameOverlay::submitted(pass.player,ctx->mScreenContext);
     }
 }
 
