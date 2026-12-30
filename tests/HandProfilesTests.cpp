@@ -74,7 +74,26 @@ void typedValues() {
     keys.key(VK_SHIFT,false);
     typed.key('1',keys);
     assert(typed.parse()==.2);
+    typed.open(1,.125f);
+    typed.key('9',keys);
+    typed.key('0',keys);
+    keys.key(VK_CONTROL,true);
+    typed.key('Z',keys);
+    assert(typed.text=="9" && typed.caret==1);
+    typed.key('Z',keys);
+    assert(typed.text=="0.125" && typed.caret==1 && typed.anchor==1);
+    typed.key(VK_LEFT,keys);
+    typed.key(VK_DELETE,keys);
+    assert(typed.text.empty());
+    typed.key('Z',keys);
+    typed.key(VK_RIGHT,keys);
+    typed.key(VK_BACK,keys);
+    assert(typed.text.empty());
+    keys.key(VK_CONTROL,false);
+    for(int i=0;i<32;++i){typed.key('5',keys);typed.key(VK_BACK,keys);}
+    assert(typed.history.size()==50);
     typed.open(1,0);
+    assert(typed.history.empty());
     for(int k=0;k<24;++k)typed.key('9',keys);
     assert(typed.text.size()==16);
     typed.close();

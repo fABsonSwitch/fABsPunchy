@@ -213,8 +213,9 @@ void onKey(ll::event::KeyInputEvent& event) {
     auto cfg=settings::read();
     int key=event.keyCode();
     bool down=event.isDown(),modal=editor::dialog.load()!=nullptr;
-    bool rejected=down && (event.isCancelled() || event.controller().mTextboxIsFocused ||
-                           !cfg->enableMod || shortcutModified(true));
+    bool foreign=down && (event.isCancelled() || event.controller().mTextboxIsFocused ||
+                          (modal && !editor::ownsInput()));
+    bool rejected=foreign || (down && (!cfg->enableMod || shortcutModified(true)));
     auto bindings=shortcutKeys(*cfg);
     // The last rendered owner can still be present behind a paused menu.
     // Keep releases and the editor's own controls independent of gameplay.
@@ -223,7 +224,9 @@ void onKey(ll::event::KeyInputEvent& event) {
         rejected=!client || !client->getMouseGrabbed() || !client->isInGameInputEnabled();
     }
     bool toggle=shortcuts.event(bindings,key,down,rejected,modal);
-    if (editor::key(key,down,toggle?cfg->editorKey:0)) { event.cancel(); return; }
+    // Always deliver releases so a modifier pressed before a screen
+    // change cannot stick when the editor receives focus again.
+    if (!foreign && editor::key(key,down,toggle?cfg->editorKey:0)) { event.cancel(); return; }
     if (toggle && !modal && editor::available) {
         editor::requested=true;
         event.cancel();

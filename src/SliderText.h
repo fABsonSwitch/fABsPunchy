@@ -2,6 +2,7 @@
 #include "HandHistory.h"
 #include <charconv>
 #include <optional>
+#include <deque>
 
 namespace punchy::editor {
 // Java Row opens the value editor only on a double click inside the
@@ -20,6 +21,19 @@ struct ValueClick {
 struct SliderText {
     static constexpr std::size_t limit=16;
     std::string text;
+    // Java TextField undo is separate from whole-pose history. It never
+    // restores a prior selection or changes the pose until Enter.
+    std::deque<std::string> history;
+    void replace(std::size_t lo,std::size_t hi,char c=0) {
+        if((c && (hi-lo!=1 || text[lo]!=c)) || (!c && hi>lo)) {
+            if(history.size()==50)history.pop_front();
+            history.emplace_back(text);
+            if(c)text.replace(lo,hi-lo,1,c);
+            else text.erase(lo,hi-lo);
+        }
+        caret=anchor=lo+std::size_t(c!=0);
+        invalid=false;
+    }
     std::size_t anchor{},caret{};
     int field{-1};
     bool invalid{};
@@ -27,6 +41,7 @@ struct SliderText {
 
     void close() noexcept { field=-1;invalid=false;closing=0; }
     void open(int index,float current) {
+        history.clear();
         char buf[32]{};
         auto result=std::to_chars(buf,buf+sizeof(buf),current,std::chars_format::fixed,3);
         text.assign(buf,result.ptr);
@@ -59,8 +74,19 @@ struct SliderText {
     void key(int code,EditorKeys const& held) {
         if(closing)return;
         if(held.ctrl()) {
-            if(code=='A'){anchor=0;caret=text.size();}
-            return;
+            if(code=='A'){anchor=0;caret=text.size();return;}
+            if(code=='Z' && !held.shift() && !history.empty()){
+                text=std::move(history.back());
+                history.pop_back();
+                anchor=caret=std::min(caret,text.size());
+                invalid=false;
+                return;
+            }
+            // Accepted numeric strings have no whitespace, so a Ctrl
+            // word boundary is the beginning or end of the field.
+            if(code==0x25)code=0x24;
+            if(code==0x27)code=0x23;
+            if(code!=0x24 && code!=0x23 && code!=0x08 && code!=0x2e)return;
         }
         auto lo=std::min(anchor,caret),hi=std::max(anchor,caret);
         if(code==0x24||code==0x23||code==0x25||code==0x27) {
@@ -74,11 +100,10 @@ struct SliderText {
         }
         if(code==0x08 || code==0x2e) {
             if(lo==hi) {
-                if(code==0x08 && lo)--lo;
-                if(code==0x2e && hi<text.size())++hi;
+                if(code==0x08 && lo)lo=held.ctrl()?0:lo-1;
+                if(code==0x2e && hi<text.size())hi=held.ctrl()?text.size():hi+1;
             }
-            text.erase(lo,hi-lo);
-            caret=anchor=lo;invalid=false;
+            replace(lo,hi);
             return;
         }
         char c{};
@@ -90,7 +115,7 @@ struct SliderText {
         else if(code==0xbc)c=',';
         else if(code=='E')c='e';
         if(!c || (lo==hi && text.size()>=limit))return;
-        text.replace(lo,hi-lo,1,c);caret=anchor=lo+1;invalid=false;
+        replace(lo,hi,c);
     }
 };
 } // namespace punchy::editor

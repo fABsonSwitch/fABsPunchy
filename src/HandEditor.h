@@ -253,6 +253,26 @@ inline bool available{},tickHook{},behindHook{},exitHook{};
 inline auto stack(IClientInstance& c){
     return c.getSceneFactory().mUseClientInstanceStack?c.getClientSceneStack():c.getMainSceneStack();
 }
+// A paused editor may remain in the scene stack below Playback, another
+// mod's settings, or a system dialog. Only the top scene owns input.
+inline bool ownsInput(){
+    auto scene=dialog.load();
+    if(!scene || closing.load())return false;
+    auto client=ll::service::getClientInstance();
+    if(!client)return false;
+    return stack(*client)->getTopScene()==scene;
+}
+inline void suspendInput(){
+    std::lock_guard guard(lock);
+    panel.keys={};
+    panel.lastValue={};
+    panel.pressed=click=right=false;
+    panel.releaseX=-1;
+    if(panel.drag>=0){
+        panel.drag=-1;
+        panel.history.commit();
+    }
+}
 LL_TYPE_INSTANCE_HOOK(Behind,ll::memory::HookPriority::Normal,UIScene,&UIScene::$renderGameBehind,bool){
     return static_cast<AbstractScene*>(this)==dialog.load()||origin();
 }
@@ -319,7 +339,7 @@ inline bool key(int code,bool down,int shortcut){
 inline void mouse(ll::event::MouseInputEvent& e){
     if(!dialog.load())return;
     auto action=e.actionButtonId();
-    if(action==0||action==7)return;
+    if(action==0||action==7 || e.isCancelled() || !ownsInput())return;
     std::lock_guard guard(lock);
     auto data=e.buttonData();
     if(action==4&&data)panel.scroll(data>0?-1:1);
@@ -343,7 +363,7 @@ inline void render(ll::event::BeforeUIRenderEvent& e){
     auto scene=dialog.load();
     if(!scene)return;
     auto& ui=e.uiRenderContext();
-    if(stack(ui.mClient)->getTopScene()!=scene)return;
+    if(stack(ui.mClient)->getTopScene()!=scene){suspendInput();return;}
     e.cancel();
     UIScene const& current=ui.mCurrentScene;
     if(static_cast<AbstractScene const*>(&current)!=scene)return;
