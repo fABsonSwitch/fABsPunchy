@@ -21,6 +21,15 @@ public:
     }
 };
 
+// Actor zero asks Epic Fight which editor or selection wheel owns
+// keyboard input. A visible wheel can leave native gameplay focused.
+inline bool epicModal() {
+    LoadedModule epic(L"fABsEpicFight.dll");
+    using Query=std::uint32_t (*)(std::uint32_t,std::uint64_t);
+    auto active=epic.find<Query>("EpicFight_CameraV1");
+    return active && (active(0,0)&2u);
+}
+
 inline Owner epicOwner() {
     LoadedModule epic(L"fABsEpicFight.dll");
     return resolve(bool(epic), epic.find<QueryCombat>("EpicFight_InCombatV1"));

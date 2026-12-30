@@ -289,6 +289,7 @@ LL_TYPE_INSTANCE_HOOK(Tick,ll::memory::HookPriority::Normal,LocalPlayer,&LocalPl
     origin();
     if(!requested.exchange(false)||dialog.load()||!isAlive()||!mClient.getMouseGrabbed()||
         !mClient.isInGameInputEnabled()||unsigned(getClientSubId())!=0||!hasRuntimeID())return;
+    if(epicModal())return;
     auto view=viewFor(0,getRuntimeID().rawID,mTickCount);
     if(view.owner==Owner::Combat||view.owner==Owner::Legacy||view.owner==Owner::Moves)return;
     auto page=mClient.getSceneFactory().createCommonDialogInfoScreen("Hand Editor","");

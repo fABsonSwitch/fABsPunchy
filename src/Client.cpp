@@ -221,7 +221,7 @@ void onKey(ll::event::KeyInputEvent& event) {
     // Keep releases and the editor's own controls independent of gameplay.
     if (down && !modal && !rejected && ShortcutInput::bit(bindings,key)) {
         auto client=ll::service::getClientInstance();
-        rejected=!client || !client->getMouseGrabbed() || !client->isInGameInputEnabled();
+        rejected=!client || !client->getMouseGrabbed() || !client->isInGameInputEnabled() || epicModal();
     }
     bool toggle=shortcuts.event(bindings,key,down,rejected,modal);
     // Always deliver releases so a modifier pressed before a screen
@@ -819,6 +819,11 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             keyboardLook=layout && layout->mKeyboardType==::KeyboardType::FullKeyboard;
         }
         pressed=shortcuts.frame(keys,owner,physical,physical && shortcutModified(false),keyboardLook);
+        // A selector can open after a key-down but before its first frame.
+        if (pressed && epicModal()) {
+            shortcuts.frame({},0,0,false);
+            pressed=0;
+        }
     }
     auto clear = [&] {
         std::lock_guard lock(swingMutex);
