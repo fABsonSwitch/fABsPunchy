@@ -363,6 +363,40 @@ public:
         submitted=next.value.kind==idle ? Sample{} : next;
         return true;
     }
+    // Optional Playback observation for the recorded avatar. A free camera
+    // has no followed actor. It must still draw this actor, never the viewer.
+    // The SDK snapshot is read by the caller before taking our channel lock.
+    std::uint32_t action(PlaybackState const& s,std::uint64_t actor,std::uint64_t gen,
+                         Id tick,std::string_view main,Id& start,clips::Bank const* bank) const {
+        if (!actor || !active(s) || (s.flags&PLAYBACK_STATE_CATCHING_UP) || tick<0 || tick>2147483647 ||
+            tick!=s.currentTick || gen!=s.seekGeneration || actor!=std::uint64_t(s.recordedPlayerRuntimeId)) return 0;
+        Packet p{};
+        {
+            std::lock_guard guard(mutex);
+            if (latest.actor!=s.recordedPlayerRuntimeId || latest.tick>tick) return 0;
+            p=latest.value;
+        }
+        if (p.kind==idle || p.left || p.main!=itemKey(main)) return 0;
+        auto age=double(tick-p.start)+alpha(s,0.f);
+        if (p.kind==miningStroke) {
+            if (age>=4. || p.index==Mining::End || main=="minecraft:shears" || MiningInput::disabled(main)) return 0;
+            start=p.start-Id(p.bones[14]);
+            return 2;
+        }
+        if (p.kind==bowDraw) {
+            if (age>=4. || p.index>=29) return 0;
+            start=p.start-Id(std::lround(double(p.entrance)*20.));
+            return 3;
+        }
+        if (p.kind==strike) {
+            auto name=clipsById[p.index];
+            if (name=="interact" || name=="throw_item" || name.starts_with("shears_") ||
+                !Access::sample(p,bank,age).active) return 0;
+        } else if (p.kind!=bareStrike || !Access::punch(p,bank,age).active) return 0;
+        start=p.start;
+        return 1;
+    }
+
     Playback resolve(PlaybackState const& s,float partial,std::string_view main,std::string_view off) const {
         if(!active(s) || (s.flags&PLAYBACK_STATE_CATCHING_UP) ||
            s.cameraMode!=PLAYBACK_CAMERA_FIRST_PERSON || !s.followedActorRuntimeId ||

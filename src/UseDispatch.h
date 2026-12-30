@@ -1,5 +1,6 @@
 #pragma once
 #include "AcceptedUse.h"
+#include "AnimationMix.h"
 
 namespace punchy::client::uses {
 // Only one accepted action can own both arms. A new action on the
@@ -34,7 +35,7 @@ struct Dispatch {
                  float rate, Hand const& main, Hand off, bool allowed,
                  bool (*potionModel)(std::string_view,bool)=nullptr,
                  std::optional<bool> activeHornLeft=std::nullopt,bool useHeld=false,
-                 potions::Ready const* ready=nullptr) {
+                 potions::Ready const* ready=nullptr,mix::Scope const* mixFrame=nullptr) {
         if (!useHeld) hornLatched=false;
         off.held.slot=off.drawn.slot=0;
         auto event=take(slot,main.held,tick);
@@ -82,6 +83,17 @@ struct Dispatch {
             return {};
         }
         last=tick;
+        // The last projectile may leave the hand before its first frame.
+        // Java resolves the throw from the used or dropped stack snapshot.
+        // Restore that hand's pack only for this use, never for a new slot.
+        std::optional<mix::Scope> lastThrow;
+        if (mixFrame && mixFrame->catalogue && mixFrame->bank==bank && source.before.item!=-1 &&
+            (left?off:main).drawn.item==-1 &&
+            UsePlayback::select(source.id,source.input.kind,left)=="throw_item") {
+            auto& original=lastThrow.emplace(mixFrame->catalogue,mixFrame->prefs,bank);
+            original.hands[!left]=mixFrame->hands[!left];
+            original.use(source.id,left,false);
+        }
         bool potion=potionModel && !potions::throwing(source.id,left).empty() && potionModel(source.id,left);
         // The right-hand bottle raise holds its final grip. Blend from and
         // back to that item-specific pose only while the bottle remains.

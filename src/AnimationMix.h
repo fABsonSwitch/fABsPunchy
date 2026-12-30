@@ -120,6 +120,7 @@ inline Text kind(Text id,bool block) {
     if (id=="minecraft:goat_horn") return "kind:horns";
     if (id=="minecraft:flint_and_steel") return "kind:flint";
     if (id=="minecraft:snowball" || id=="minecraft:egg" || id=="minecraft:ender_pearl" ||
+        id=="minecraft:ender_eye" || id=="minecraft:wind_charge" ||
         id=="minecraft:splash_potion" || id=="minecraft:lingering_potion" || id=="minecraft:experience_bottle")
         return "kind:throw_group";
     return block?"kind:full_block":"kind:ingredient";

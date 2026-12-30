@@ -337,6 +337,51 @@ void switchTests(clips::Bank const& bank) {
     std::cout<<"PASS "<<samples<<" hand contacts through jump, free fall, landing and repeated changes\n";
 }
 
+static void finalThrowMix(clips::Bank const& bank) {
+    mix::Catalog catalog;
+    auto& slot=catalog.slots["kind:throw_group"];
+    slot.id="kind:throw_group";
+    slot.order={"pack:fixture"};
+    auto& action=slot.actions["useitem"];
+    action.key="kind:throw_group|useitem";
+    auto replacement=bank.clips.at("throw_item");
+    replacement.length=.025f; // distinguish its finished pose from the longer stock throw
+    action.providers["pack:fixture"]["throw_item"]=&replacement;
+    mix::Preferences prefs;
+    for (auto id:{"minecraft:egg","minecraft:snowball","minecraft:ender_pearl","minecraft:ender_eye",
+                  "minecraft:experience_bottle","minecraft:splash_potion","minecraft:lingering_potion",
+                  "minecraft:wind_charge"}) {
+        assert(mix::kind(id,false)==slot.id);
+        for (bool left:{false,true}) for (auto kind:{UseKind::Air,UseKind::Block,UseKind::Drop}) {
+            if (left && kind==UseKind::Drop) continue;
+            for (bool early:{false,true}) {
+                mailbox.clear();
+                Dispatch dispatch;
+                Selection old{1,0,0,72},empty{1,0,0,-1};
+                Event event{old,old,id,{20,kind,left,false},0,3,3,Owner::Standalone,true,false,true};
+                assert(mailbox.record(event,false));
+                auto draw=[&](bool full,int tick) {
+                    mix::Scope scope(&catalog,prefs,&bank);
+                    scope.use(full?id:"minecraft:air",left,false);
+                    scope.use("minecraft:egg",!left,false);
+                    auto prior=scope.hands[left];
+                    auto shown=full?old:empty;
+                    Dispatch::Hand held{shown,shown,full?3:-1},idle{empty,empty,-1};
+                    auto frame=dispatch.update(&bank,0,Owner::Standalone,tick,.5f,1.f,
+                        left?idle:held,left?held:idle,true,nullptr,std::nullopt,false,nullptr,&scope);
+                    assert(scope.hands[left]==prior && scope.hands[!left]==&slot && clips::MixLookup::active==&scope);
+                    assert(frame.pose.active && frame.pose.name=="throw_item" && frame.left==left);
+                    assert(frame.pose.time==replacement.length);
+                };
+                if (!early) draw(true,20);
+                draw(false,early?20:21);
+            }
+        }
+    }
+    mailbox.clear();
+    std::cout<<"PASS 80 last-stack throws with a replacement pack, both hands and delayed consumption\n";
+}
+
 int main(int argc,char** argv) {
     assert(argc==2);
     {
@@ -354,6 +399,7 @@ int main(int argc,char** argv) {
         std::cout<<"PASS 32 Epic Fight weapon defaults with paired glove exclusion\n";
     }
     auto bank=clips::Bank::read(argv[1]);
+    finalThrowMix(bank);
     switchTests(bank);
     {
         SwitchDisplay display;

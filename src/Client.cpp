@@ -233,6 +233,16 @@ void onKey(ll::event::KeyInputEvent& event) {
     }
 }
 
+// Read-only. 1 attack, 2 active mining, 3 bow draw. The returned start
+// is a signed Playback timeline tick, possibly before recording began.
+extern "C" __declspec(dllexport) std::uint32_t Punchy_ReplayActionV1(
+    std::uint64_t actor,std::uint64_t gen,std::int64_t tick,char const* main,std::int64_t* start
+) noexcept try {
+    if (!enabled || !main || !start || !motion_stream::running || !settings::read()->enableMod) return 0;
+    auto s=motion_stream::state();
+    return motion_stream::channel.action(s,actor,gen,tick,main,*start,library.load().get());
+} catch (...) { return 0; }
+
 extern "C" __declspec(dllexport) int32_t Punchy_EpicModeV1() noexcept {
     auto owner = epicOwner();
     if (owner == Owner::Legacy) return PunchyEpicUnknown;
@@ -1217,7 +1227,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             !special.active && !special.hideHands && !blockMain && !blockOff && !binding &&
             grip!=Grip::Reserved && (secondary!=Grip::Reserved || hornShield) && ctx.mClientInstance.isInGameInputEnabled() &&
             !actor->mDestroyingBlock && !attackingNow,cfg->items3D ? potionModel : nullptr,
-            activeHornLeft,useHeld,&state.ready[0]);
+            activeHornLeft,useHeld,&state.ready[0],&animationMix);
         if (use.active) {
             auto const& event=state.use.source;
             if (cfg->enableParticles && event.accepted && event.input.kind==UseKind::Block &&
