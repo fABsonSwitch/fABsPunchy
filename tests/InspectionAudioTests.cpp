@@ -39,6 +39,47 @@ void play(clips::Bank const& bank,InspectStyle style,bool left,float rate,int fr
     expect(audio.sample(action,&clip,1.f,1.f),events,.25f);
     assert(events==(style==InspectStyle::General?sword:pick));
 }
+void cancellation() {
+    ClipVoices voices,other;
+    int engine{},world{},changed{};
+    Inspection pickCue{12,10,InspectStyle::Pickaxe,false};
+    auto current=ClipVoices::inspection(pickCue,1);
+    auto next=current;
+    next.left=true;
+    std::vector<std::uint64_t> stopped;
+    auto stop=[&](void const* previous,std::uint64_t id) {
+        if(previous==&engine)stopped.push_back(id);
+    };
+    for(auto h:{0u,42u,43u,43u})voices.retain(&engine,&world,current,h);
+    other.retain(&engine,&world,current,44);
+    voices.reconcile(&world,143.,current,stop);
+    assert(stopped.empty());
+    voices.reconcile(&world,145.,next,stop);
+    voices.reconcile(&world,145.,next,stop);
+    assert((stopped==std::vector<std::uint64_t>{42,43}));
+    other.reconcile(&world,146.,{},stop);
+    assert(stopped.back()==44);
+    stopped.clear();
+    voices.retain(&engine,&world,current,45);
+    voices.reconcile(&world,current.end,{},stop);
+    voices.retain(&engine,&world,current,46);
+    voices.reconcile(&changed,147.,{},stop);
+    voices.retain(&changed,&world,current,47);
+    voices.reconcile(&world,147.,{},stop);
+    voices.retain(&engine,&world,current,48);
+    voices.reconcile(&world,0.,{},stop);
+    assert(stopped.empty());
+    ClipVoices::Playback bow{12,50,InspectStyle::None,false,0,114.44};
+    voices.retain(&engine,&world,bow,51);
+    voices.reconcile(&world,73.,bow,stop);
+    assert(stopped.empty());
+    voices.reconcile(&world,74.,{},stop);
+    assert(stopped.size()==1&&stopped.front()==51);
+    pickCue.replayProgress=.5f;
+    assert(!ClipVoices::inspection(pickCue,1).actor);
+    std::puts("PASS interrupted inspection and bow handles, hand change, natural finish, replay, slots and backend isolation");
+}
+
 void edges(clips::Bank const& bank) {
     auto const& clip=bank.clips.at("new_inspect_pickaxe_right");
     auto const& other=bank.clips.at("new_inspect_right");
@@ -88,5 +129,6 @@ int main(int argc,char** argv) {
         for(auto style:{InspectStyle::General,InspectStyle::Pickaxe}) for(int fps:{1,3,7})
             play(bank,style,left,rate,fps);
     edges(bank);
+    cancellation();
     std::puts("PASS 36 inspection timelines, zero and duplicate frames, restart, rewind, cancellation, mute, volume and channel filters");
 }

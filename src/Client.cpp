@@ -763,9 +763,12 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     bool const writing=motion_stream::recording(stream);
     // Recording is live. Playing or seeking a recording must not dispatch
     // local effects from the same pose a second time.
-    bool const liveAudio=!replay && third::first==1 && !third::ui && !screen.isDrawingUI &&
+    bool const audioPass=third::first==1 && !third::ui && !screen.isDrawingUI &&
         !screen.isDrawingPersistentUIElement && !ctx.mIsRenderingOnMap &&
         !(unsigned(flags)&unsigned(ItemContextFlags::WorldPass));
+    bool const liveAudio=audioPass && !replay;
+    static thread_local std::array<ClipVoices,4> playingCues;
+    auto& voices=playingCues[slot];
     motion_stream::Packet observed{};
     if(paddlePass::previous[slot].last.vehicle)paddlePass::previous[slot]={};
     struct PropScope {
@@ -792,8 +795,20 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         }
     }
 #endif
+    auto reconcile=[&](ClipVoices::Playback next={}) {
+        if (!audioPass) return;
+        if (!actor) { voices={}; return; }
+        double now=double(actor->mTickCount)+ctx.mFrameAlpha;
+        voices.reconcile(actor->mLevel,now,next,[&](void const* previous,std::uint64_t handle) {
+            try {
+                auto engine=ctx.mClientInstance.getSoundEngine();
+                if (engine.operator->()==previous) engine->stop(handle);
+            } catch (...) {} // An unloaded optional sound must not abort the draw.
+        });
+    };
     if (!actor || !actor->hasRuntimeID() || !actor->isAlive() || actor->isSleeping() ||
         actor->isSpectator()) {
+        reconcile();
         std::lock_guard lock(swingMutex);
         slots[slot] = {};
         uses::mailbox.discard(slot);
@@ -826,6 +841,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         }
     }
     auto clear = [&] {
+        reconcile();
         std::lock_guard lock(swingMutex);
         slots[slot] = {};
         uses::mailbox.discard(slot);
@@ -1769,12 +1785,17 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         if (freeLeft) emptyLeftWeight=state.gait.emptyWeight(ctx.mFrameAlpha);
         // Consume cues once per local playback under the same lock as Gesture.
         // The sound engine is called outside the lock, after pose selection.
-        if (inspect.actor && hasInspectionAudio.load()) {
+        if (liveAudio && inspect.actor && hasInspectionAudio.load()) {
             auto progress=inspect.progress(Frame{tick,ctx.mFrameAlpha},motion_detail::tuning(*cfg,false).rate);
             inspectionSounds=state.audio.sample(inspect,inspect.offhand ? offhandClip : inspectClip,
                                                 progress,inspect.replayProgress>=0.f?0.f:cfg->inspectVolume);
-        } else state.audio={};
+        } else if (audioPass) state.audio={};
     }
+    auto audible=liveAudio ? ClipVoices::inspection(inspect,motion_detail::tuning(*cfg,false).rate)
+                          : ClipVoices::Playback{};
+    if (liveAudio && special.bowStart>=0)
+        audible={key.actor,special.bowStart,InspectStyle::None,special.left,0,special.bowEnd};
+    reconcile(audible);
     if (!animate || special.hideHands || (blocking && !special.active) ||
         (!blocking && *actor->mSwingingHand==HandSlot::Offhand &&
          !(use.active && useFrame.left) && !(consume.active && consume.left))) return draw();
@@ -2039,17 +2060,16 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     }
     // McClipSounds applies 0.25 to file effects. Inspect volume is
     // specific to inspections and does not mute the draw of a bow.
-    if (liveAudio && special.loadBow && hasInspectionAudio.load()) {
+    auto playCue=[&](char const* sound,float volume,float pitch) {
         try {
-            ctx.mClientInstance.getSoundEngine()->playUI("fabs_punchy.bow.load",.25f,1.f);
+            auto engine=ctx.mClientInstance.getSoundEngine();
+            auto handle=engine->playUI(sound,volume,pitch);
+            voices.retain(engine.operator->(),actor->mLevel,audible,handle);
         } catch (...) {} // A missing optional sound must not affect use.
-    }
-    if (liveAudio && inspectionSounds.count && (pass.inspectMesh || pass.authored)) {
-        inspectionSounds.dispatch([&](char const* sound,float volume,float pitch) {
-            try { ctx.mClientInstance.getSoundEngine()->playUI(sound,volume,pitch); }
-            catch (...) {} // An absent local resource must leave the hand renderer intact.
-        });
-    }
+    };
+    if (liveAudio && special.loadBow && hasInspectionAudio.load()) playCue("fabs_punchy.bow.load",.25f,1.f);
+    if (liveAudio && inspectionSounds.count && (pass.inspectMesh || pass.authored))
+        inspectionSounds.dispatch(playCue);
     pass.view = &*screen.camera.viewMatrixStack;
     pass.travel = travel;
     if (!pass.inspectMesh) pass.itemTravel = travel;

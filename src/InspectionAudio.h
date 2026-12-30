@@ -7,6 +7,46 @@
 #include <string_view>
 
 namespace punchy {
+// The Java animation manager stops only sounds started by the interrupted
+// playback. Keep handles on the render thread, apart from keyboard state.
+// A missing or replaced engine must never receive the previous one's IDs.
+class ClipVoices {
+public:
+    struct Playback {
+        std::uint64_t actor{};
+        int start{};
+        InspectStyle style{};
+        bool left{};
+        std::uint32_t trigger{};
+        double end{};
+        bool operator==(Playback const&) const = default;
+    };
+    static Playback inspection(Inspection const& i,float rate) {
+        if (!i.actor || !(rate>0) || i.replayProgress>=0) return {};
+        return {i.actor,i.start,i.style,i.offhand,i.trigger,i.start+20.*i.seconds()/rate};
+    }
+private:
+    std::array<std::uint64_t,13> handles{};
+    std::size_t count{};
+    Playback owner{};
+    void const* engine{};
+    void const* level{};
+public:
+    template<class Stop> void reconcile(void const* world,double now,Playback next,Stop stop) {
+        if (!count || (world==level && owner==next && now>=owner.start && now<owner.end)) return;
+        if (level==world && now>=owner.start && now<owner.end)
+            for (std::size_t i=0;i<count;++i) stop(engine,handles[i]);
+        count=0;
+    }
+    void retain(void const* backend,void const* world,Playback current,std::uint64_t handle) {
+        if (!backend || !world || !current.actor || !handle || handle==~std::uint64_t{}) return;
+        if (backend!=engine || world!=level || current!=owner) count=0;
+        engine=backend; level=world; owner=current;
+        if (count<handles.size() && std::find(handles.begin(),handles.begin()+count,handle)==handles.begin()+count)
+            handles[count++]=handle;
+    }
+};
+
 // First-person inspection effects only. Never dispatch an arbitrary sound
 // name from a clip. The two shipped pickaxe tracks each have 13 cues.
 class InspectionAudio {
@@ -39,7 +79,7 @@ public:
         }
         if (!(progress>=0 && progress<=1)) return {};
         if (owner.actor!=action.actor || owner.start!=action.start ||
-            owner.style!=action.style || owner.offhand!=action.offhand) {
+            owner.style!=action.style || owner.offhand!=action.offhand || owner.trigger!=action.trigger) {
             owner=action;
             next=0;
         }

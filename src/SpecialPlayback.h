@@ -28,6 +28,8 @@ public:
         int stage{};
         float rootImpulse{};
         bool loadBow{};
+        int bowStart{-1};
+        double bowEnd{};
     };
     struct Profile { float scale; glm::vec3 offset,rotation; };
     static constexpr Profile mapProfile(bool left) {
@@ -258,10 +260,13 @@ public:
         auto p=sample(*bank,double(tick)+partial);
         // Only the current draw can cross its cue. Sampling old poses for
         // a blend, or rendering the same tick twice, must stay silent.
-        if (p.active && p.action==A::Bow && usingNow && fading<0 &&
-            track.loadCue>=0 && p.time>=track.loadCue) {
-            p.loadBow=true;
-            track.loadCue=-1;
+        if (p.active && p.action==A::Bow && usingNow && fading<0) {
+            p.bowStart=int(track.start);
+            p.bowEnd=track.start+20.*find(*bank,track.name)->length;
+            if (track.loadCue>=0 && p.time>=track.loadCue) {
+                p.loadBow=true;
+                track.loadCue=-1;
+            }
         }
         if (!p.active && !sample(*bank,tick).active) {
             track={};
