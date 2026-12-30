@@ -11,6 +11,8 @@
 #include "mc/deps/input/RectangleArea.h"
 #include "mc/world/item/ItemTag.h"
 #include "HandAdjustment.h"
+#include "HandHistory.h"
+#include "SliderText.h"
 #include <cstdio>
 
 namespace punchy::editor {
@@ -49,6 +51,10 @@ struct Panel {
     bool off{},close{},error{},pressed{};
     int first{},drag{-1},selected{},rows{};
     float dragStart{},clickPitch{};
+    History history;
+    EditorKeys keys;
+    ValueClick lastValue;
+    SliderText typed;
     size_t tag{};
     float x{},y{},scale{1},pixel{1},width{},originX{},releaseX{-1.f};
     std::string_view key() const {
@@ -59,12 +65,14 @@ struct Panel {
         return h.id;
     }
     int count() const {return target==Target::Item?10:7;}
-    void resetScroll(){first=selected=0;tag=0;drag=-1;}
-    void scroll(int by){first=std::clamp(first+by,0,std::max(0,count()-rows));}
+    void resetScroll(){history.commit();typed.close();lastValue={};first=selected=0;tag=0;drag=-1;}
+    void scroll(int by){
+        if(by){typed.close();lastValue={};}
+        first=std::clamp(first+by,0,std::max(0,count()-rows));
+    }
     void set(int i,float value) {
         auto r=profiles::range(target,i);
-        auto v=std::clamp(std::round(value/r.step)*r.step,r.min,r.max);
-        profiles::set(target,scope,key(),off,i,v);
+        profiles::set(target,scope,key(),off,i,sliderValue(value,r));
     }
     void slide() {
         if(drag<0 || width<=22)return;
@@ -77,16 +85,54 @@ struct Panel {
             clickPitch=1.6f;
         drag=-1;
     }
-    void adjust(int step) {
-        if(!profiles::editable(target,scope,selected))return;
-        set(selected,profiles::get(target,scope,key(),off)[selected]+step*profiles::range(target,selected).step);
+    void adjust(int code) {
+        if(drag>=0 || !profiles::editable(target,scope,selected))return;
+        auto value=profiles::get(target,scope,key(),off)[selected];
+        history.begin(target,scope,key(),off,selected);
+        set(selected,sliderKey(value,profiles::range(target,selected),code,keys.shift()));
+        history.commit();
     }
-    void save(){error=!profiles::save();}
+    void finish(){finishDrag();history.commit();}
+    void reset(int field=-1) {
+        if(drag>=0)return;
+        history.begin(target,scope,key(),off);
+        profiles::reset(target,scope,key(),off,field);
+        history.commit();
+    }
+    void openValue(){
+        if(drag<0 && profiles::editable(target,scope,selected))
+            typed.open(selected,profiles::get(target,scope,key(),off)[selected]);
+    }
+    void commitValue(){
+        if(typed.closing)return;
+        auto requested=typed.parse();
+        if(!requested){typed.invalid=true;return;}
+        int field=typed.field;
+        auto bounds=profiles::range(target,field);
+        float value=sliderValue(*requested,bounds);
+        history.begin(target,scope,key(),off,field);
+        bool ok=profiles::set(target,scope,key(),off,field,value);
+        history.commit();
+        if(!ok){typed.invalid=true;return;}
+        double scalePerUnit=std::round(1./bounds.step);
+        if(*requested<std::round(bounds.min*scalePerUnit)/scalePerUnit ||
+           *requested>std::round(bounds.max*scalePerUnit)/scalePerUnit){
+            typed.open(field,value);
+            typed.closing=History::now()+300;
+        }else typed.close();
+    }
+    void save(){
+        if(drag>=0)finish();
+        error=!profiles::save();
+        if(!error)history.clear();
+    }
     void draw(UIRenderContext& ui,IClientInstance& client,float w,float h,bool click,bool right) {
         static constexpr char const* labels[]{"Offset X","Offset Y","Offset Z","Rotation X","Rotation Y","Rotation Z","Scale","Pivot X","Pivot Y","Pivot Z"};
         mce::Color border(.055f,.055f,.06f,1.f),bg(.245f,.245f,.255f,1.f),light(.84f,.84f,.86f,1.f),white(1.f,1.f,1.f,1.f),gold(1.f,.73f,.08f,1.f);
         // Leave the hand being edited visible. Pointer events are in screen
         // coordinates, including drag releases between UI frames.
+        if(click || right || (typed.closing && History::now()>=typed.closing))typed.close();
+        if(right)lastValue={};
         width=std::min(236.f,w*.48f);
         originX=off ? w-width-4 : 0;
         auto a=width;
@@ -155,7 +201,12 @@ struct Panel {
             float t=76+j*24.f;
             bool ok=profiles::editable(target,scope,i);
             bool hot=ok&&hover(9,t,a-18,23);
-            if(hot&&click){
+            if(hot && click && hover(a-61,t,52,11)){
+                selected=i;
+                if(lastValue.press(i,x,y))openValue();
+            }else if(hot&&click){
+                lastValue={};
+                history.begin(target,scope,key(),off,i);
                 dragStart=values[i];
                 selected=drag=i;
                 // A short drag can start and end between two UI frames.
@@ -163,13 +214,16 @@ struct Panel {
                 if(!pressed&&releaseX>=0)x=releaseX;
                 slide();
                 x=downX;
-                if(!pressed)finishDrag();
+                if(!pressed)finish();
             }
-            if(hot&&right)profiles::reset(target,scope,key(),off,i);
+            if(hot&&right)reset(i);
             auto r=profiles::range(target,i);
             char buf[32]; std::snprintf(buf,sizeof(buf),"%.3f",double(values[i]));
             text(11,t,a-73,labels[i],!ok?light:hot||i==selected?gold:white);
-            text(a-61,t,52,buf,white,true);
+            if(typed.field==i){
+                box(a-125,t-1,116,12,border);
+                text(a-125,t,116,typed.visible(),typed.invalid||typed.closing?gold:white,true);
+            }else text(a-61,t,52,buf,white,true);
             box(11,t+13,a-22,5,border);
             float pos=std::clamp((values[i]-r.min)/(r.max-r.min),0.f,1.f)*(a-22);
             if(ok)box(11+pos-2,t+11,4,9,hot?gold:light);
@@ -177,8 +231,12 @@ struct Panel {
         if(button(9,h-55,19,"<"))scroll(-rows);
         if(button(a-25,h-55,19,">"))scroll(rows);
         text(31,h-52,a-59,error?"Save failed":std::to_string(first+1)+" - "+std::to_string(std::min(first+rows,count()))+" / "+std::to_string(count()),error?gold:white,true);
-        if(button(9,h-38,50,"Reset"))profiles::reset(target,scope,key(),off);
-        if(button(60,h-38,a-66,"Mirror to other hand"))profiles::mirror(target,scope,key(),off);
+        if(button(9,h-38,50,"Reset"))reset();
+        if(button(60,h-38,a-66,"Mirror to other hand")){
+            history.begin(target,scope,key(),!off);
+            profiles::mirror(target,scope,key(),off);
+            history.commit();
+        }
         if(button(9,h-21,(a-16)/2,"Save",false,profiles::dirty()))save();
         if(button(10+(a-16)/2,h-21,(a-16)/2,profiles::dirty()?"Discard":"Done"))close=true;
         ui.flushText(0.f,std::nullopt);
@@ -229,14 +287,28 @@ LL_TYPE_INSTANCE_HOOK(Tick,ll::memory::HookPriority::Normal,LocalPlayer,&LocalPl
 }
 inline bool key(int code,bool down,int shortcut){
     if(!dialog.load())return false;
-    if(!down)return false;
     std::lock_guard guard(lock);
-    if(code==VK_ESCAPE||code==shortcut)panel.close=true;
+    auto edit=panel.keys.key(code,down);
+    if(!down)return false;
+    if(panel.typed.field>=0){
+        if(code==VK_ESCAPE)panel.typed.close();
+        else if(code==VK_RETURN)panel.commitValue();
+        else panel.typed.key(code,panel.keys);
+        return true;
+    }
+    if(edit!=EditorKeys::None){
+        if(panel.drag>=0)panel.finish();
+        panel.history.step(edit==EditorKeys::Redo);
+        return true;
+    }
+    if(code==VK_ESCAPE||(shortcut&&code==shortcut))panel.close=true;
+    if(code==VK_SPACE && code!=shortcut)panel.openValue();
     if(code==VK_RETURN){
         if(profiles::dirty())panel.clickPitch=1.f;
         panel.save();
     }
-    if(code==VK_LEFT||code==VK_RIGHT)panel.adjust(code==VK_LEFT?-1:1);
+    if(code==VK_LEFT||code==VK_RIGHT||code==VK_HOME||code==VK_END||code==VK_PRIOR||code==VK_NEXT)
+        panel.adjust(code);
     if(code==VK_UP||code==VK_DOWN){
         panel.selected=std::clamp(panel.selected+(code==VK_UP?-1:1),0,panel.count()-1);
         if(panel.selected<panel.first)panel.first=panel.selected;
@@ -257,7 +329,7 @@ inline void mouse(ll::event::MouseInputEvent& e){
         if(!panel.pressed && panel.drag>=0){
             panel.x=panel.releaseX;
             panel.slide();
-            panel.finishDrag();
+            panel.finish();
         }
     }
     if((action==1||action==2)&&data){

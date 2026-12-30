@@ -265,6 +265,19 @@ bool mirror(Target target, Scope scope, View key, bool off) noexcept {
     });
 }
 
+bool restoreRow(Target target, Scope scope, View key, bool off,
+                Values const& expected, Values const& replacement) noexcept {
+    for (int i = 0; i < int(replacement.size()); ++i) {
+        auto value = replacement[i];
+        if (!std::isfinite(value) || (!editable(target, scope, i) && value != identity[i]) ||
+            snapped(value, range(target, i)) != value) return false;
+    }
+    return change(target, scope, key, off, false, [&](Values& v) {
+        if (v != expected) throw std::invalid_argument("Changed hand adjustment");
+        v = replacement;
+    });
+}
+
 bool start(std::filesystem::path const& configDir) noexcept {
     std::lock_guard lock(writer);
     current.store(blank);

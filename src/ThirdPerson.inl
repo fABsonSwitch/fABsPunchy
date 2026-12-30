@@ -323,21 +323,45 @@ std::optional<glm::mat4> replicatedGrip(glm::mat4 const& root,unsigned slot,Acto
         reinterpret_cast<std::uintptr_t>(&actor),actor.mTickCount,int(actor.getDimensionId()),
         component->mLastUpdateFrame,int(held.getId()),unsigned(left),partial,&hierarchy,delta);
     if (!result || (result&~511u) || hierarchy<0) return {};
-    for (auto const& [key,bones]:*component->mBoneOrientations) {
-        if (int(key)!=hierarchy || bones.size()!=(result&255u)) continue;
-        BoneOrientation const *arm{},*body{};
+    auto const& rigs=*component->mBoneOrientations;
+    auto socket=[&](auto const& bones, int key, bool stock) -> std::optional<glm::mat4> {
+        BoneOrientation const *arm{},*body{},*item{};
         for (auto const& bone:bones) {
             auto const& name=bone.mName->getString();
             bool wanted=left ? name=="leftArm" || name=="leftarm" : name=="rightArm" || name=="rightarm";
-            if (!wanted && name!="body") continue;
-            auto& part=wanted?arm:body;
+            bool node=stock && (left ? name=="leftItem" || name=="leftitem" : name=="rightItem" || name=="rightitem");
+            if (!wanted && !node && name!="body") continue;
+            auto& part=wanted?arm:node?item:body;
             if (part) return {};
             part=&bone;
         }
         if (!arm || !body) return {};
+        if (stock) {
+            if (!item) return {};
+            int parent=item->mParentBoneIndex;
+            int source=static_cast<int>(item->mParentSkeletalHierarchyIndex);
+            if ((parent!=-2 && parent!=arm-bones.data()) || (source!=-1 && source!=key)) return {};
+        }
         auto const& rest=arm->mDefaultTransform->mData[0].get();
-        auto pose=third::remoteSocket(root,*arm->mMatrix->_m,*body->mMatrix->_m,left,
-                                      {rest.x,rest.y,rest.z},result&255u);
+        return third::remoteSocket(root,*arm->mMatrix->_m,*body->mMatrix->_m,left,
+                                   {rest.x,rest.y,rest.z},unsigned(bones.size()));
+    };
+    for (auto const& [key,bones]:rigs) {
+        if (int(key)!=hierarchy || bones.size()!=(result&255u)) continue;
+        std::optional<glm::mat4> pose;
+        // Epic's player controller is local-only. Older Moves builds can
+        // return its cached rig after the visible remote avatar was posed.
+        // Use a unique validated stock arm, preserving the held-item delta.
+        if (bones.size()==75) {
+            for (auto const& [index,other]:rigs) {
+                if (other.size()!=17 && other.size()!=22 && other.size()!=26) continue;
+                if (auto visible=socket(other,int(index),true)) {
+                    if (pose) return {};
+                    pose=visible;
+                }
+            }
+        }
+        if (!pose) pose=socket(bones,hierarchy,false);
         if (pose && (result&256u) &&
             !third::applyDelta(*pose,delta,left,held.getTypeName()=="minecraft:fishing_rod")) return {};
         return pose;

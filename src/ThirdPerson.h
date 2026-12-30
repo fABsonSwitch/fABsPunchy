@@ -116,7 +116,10 @@ inline bool applyDelta(glm::mat4& pose,float const* data,bool left,bool rod) {
 // vanilla item node, which can include the very item animation we apply.
 inline std::optional<glm::mat4> remoteSocket(glm::mat4 const& root,glm::mat4 arm,glm::mat4 const& body,
                                               bool left,glm::vec3 rest,unsigned count) {
-    if (!finite(root) || !finite(arm) || !finite(body) ||
+    // Moves may evaluate the cached Epic rig after the visible stock
+    // player. Its identity arm has no shoulder translation and places
+    // the item at the waist. Let the verified native socket take over.
+    if (arm==glm::mat4{1.f} || !finite(root) || !finite(arm) || !finite(body) ||
         std::abs(glm::determinant(glm::mat3(root)))<1.e-7f ||
         std::abs(glm::determinant(glm::mat3(arm)))<1.e-7f) return {};
     auto close=[&](glm::vec3 expected) {

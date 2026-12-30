@@ -2,6 +2,8 @@
 #undef NDEBUG
 #endif
 #include "../src/HandProfiles.h"
+#include "../src/HandHistory.h"
+#include "../src/SliderText.h"
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -30,6 +32,124 @@ constexpr auto wand = "custom:wand";
 constexpr std::array<std::string_view, 3> tags{"#minecraft:tool", "minecraft:tool", "custom:magic"};
 
 bool close(float a, float b) { return std::abs(a - b) < .00001f; }
+
+void typedValues() {
+    using namespace punchy::editor;
+    ValueClick click;
+    assert(!click.press(1,0,0,2000));
+    assert(click.press(1,3,-3,2300));
+    assert(!click.press(1,0,0,2301));
+    assert(!click.press(1,4,0,2302));
+    assert(!click.press(2,4,0,2303));
+    assert(!click.press(2,4,0,2604));
+
+    SliderText typed;
+    EditorKeys keys;
+    typed.open(0,.125f);
+    assert(typed.visible()=="[0.125]");
+    typed.key(VK_OEM_MINUS,keys);
+    typed.key(VK_OEM_COMMA,keys);
+    assert(!typed.parse());
+    typed.key('5',keys);
+    assert(typed.parse()==-.5);
+    typed.key(VK_HOME,keys);
+    typed.key(VK_DELETE,keys);
+    assert(typed.parse()==.5);
+    typed.key(VK_END,keys);
+    typed.key(VK_BACK,keys);
+    assert(!typed.parse());
+    keys.key(VK_LCONTROL,true);
+    typed.key('A',keys);
+    keys.key(VK_LCONTROL,false);
+    typed.key(VK_NUMPAD2,keys);
+    typed.key(VK_DECIMAL,keys);
+    typed.key('0',keys);
+    typed.key('E',keys);
+    typed.key(VK_SUBTRACT,keys);
+    typed.key('2',keys);
+    assert(typed.parse()==.02);
+    typed.key(VK_LEFT,keys);
+    keys.key(VK_SHIFT,true);
+    typed.key(VK_END,keys);
+    keys.key(VK_SHIFT,false);
+    typed.key('1',keys);
+    assert(typed.parse()==.2);
+    typed.open(1,0);
+    for(int k=0;k<24;++k)typed.key('9',keys);
+    assert(typed.text.size()==16);
+    typed.close();
+    assert(typed.field==-1);
+}
+
+void editorHistory() {
+    using namespace punchy::editor;
+    EditorKeys keys;
+    assert(keys.key('Y',true)==EditorKeys::None);
+    keys.key(VK_LCONTROL,true);
+    assert(keys.key('Z',true)==EditorKeys::Undo);
+    assert(keys.key('Z',false)==EditorKeys::None);
+    assert(keys.key('Y',true)==EditorKeys::Redo);
+    keys.key(VK_RSHIFT,true);
+    assert(keys.key('Z',true)==EditorKeys::Redo);
+    keys.key(VK_SHIFT,false);
+    assert(keys.key('Z',true)==EditorKeys::Undo);
+    keys.key(VK_RMENU,true);
+    assert(keys.key('Z',true)==EditorKeys::None);
+    keys.key(VK_MENU,false);
+    keys.key(VK_CONTROL,false);
+    assert(!keys.ctrl()&&!keys.shift());
+    auto angles=range(item,3);
+    assert(sliderValue(-.25,angles)==0 && sliderValue(.25,angles)==.5f);
+    assert(sliderKey(0,angles,VK_RIGHT,true)==5 && sliderKey(0,angles,VK_LEFT,false)==-.5f);
+    assert(sliderKey(0,angles,VK_PRIOR,false)==36 && sliderKey(0,angles,VK_NEXT,true)==-36);
+    assert(sliderKey(0,angles,VK_HOME,false)==-180 && sliderKey(0,angles,VK_END,false)==180);
+
+    History journal;
+    auto edit=[&](int value, std::uint64_t stamp) {
+        journal.begin(item,id,wand,false,3);
+        assert(set(item,id,wand,false,3,float(value)));
+        journal.commit(stamp);
+    };
+    edit(1,1); edit(2,1000); edit(3,2000);
+    assert(journal.count==2 && journal.step(false));
+    assert(get(item,id,wand,false)[3]==2);
+    assert(journal.step(false) && !dirty());
+    assert(!journal.step(false) && journal.step(true) && journal.step(true));
+    assert(get(item,id,wand,false)[3]==3 && !journal.step(true));
+    journal.begin(item,id,wand,true);
+    assert(mirror(item,id,wand,false));
+    journal.commit(2001);
+    assert(journal.step(false) && get(item,id,wand,true)==identity);
+    assert(get(item,id,wand,false)[3]==3);
+    assert(journal.step(true) && get(item,id,wand,true)[3]==3);
+    journal.begin(item,id,wand,false);
+    assert(reset(item,id,wand,false));
+    journal.commit(2002);
+    assert(journal.step(false) && get(item,id,wand,false)[3]==3);
+    journal.begin(arm,group,"my_group",false,1);
+    assert(set(arm,group,"my_group",false,1,.1f));
+    assert(set(arm,group,"my_group",false,1,.4f));
+    assert(!journal.step(false));
+    journal.commit(2003);
+    assert(!journal.step(true) && journal.step(false));
+    assert(get(arm,group,"my_group",false)==identity && get(item,id,wand,false)[3]==3);
+    cancel();
+    assert(!journal.step(false) && !dirty()); // stale history cannot replace a reverted profile
+    assert(!restoreRow(item,id,wand,false,identity,Values{})); // zero scale
+    Values invalid=identity;
+    invalid[3]=1;
+    assert(!restoreRow(arm,all,"",false,identity,invalid)); // global arm rotation
+    invalid[3]=std::numeric_limits<float>::quiet_NaN();
+    assert(!restoreRow(item,id,wand,false,identity,invalid));
+
+    for(int i=1;i<=60;++i)edit(i,1000ull*i);
+    assert(journal.count==50);
+    for(int i=0;i<50;++i)assert(journal.step(false));
+    assert(!journal.step(false) && get(item,id,wand,false)[3]==10);
+    journal.clear();
+    assert(!journal.step(true));
+    cancel();
+}
 
 void limitsAndScope() {
     assert(read()->empty() && !dirty());
@@ -177,6 +297,8 @@ int main() {
     auto dir = fs::current_path() / ("profiles-test-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     assert(fs::create_directory(dir));
     assert(punchy::profiles::start(dir));
+    typedValues();
+    editorHistory();
     limitsAndScope();
     mirrorAndReset();
     layers();

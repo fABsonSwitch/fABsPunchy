@@ -53,5 +53,8 @@ bool set(Target, Scope, std::string_view key, bool off, int index, float value) 
 bool reset(Target, Scope, std::string_view key, bool off, int index = -1) noexcept;
 // The selected hand is the source. The opposite hand receives the reflected pose.
 bool mirror(Target, Scope, std::string_view key, bool off) noexcept;
+// Restore a single editor transaction without overwriting later changes.
+bool restoreRow(Target, Scope, std::string_view key, bool off,
+                Values const& expected, Values const& replacement) noexcept;
 
 } // namespace punchy::profiles
