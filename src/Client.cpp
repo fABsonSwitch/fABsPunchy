@@ -43,7 +43,7 @@
 #include "Mobility.h"
 #include "ArmEffects.h"
 #include "ArmFlames.h"
-#include "ArmArmor.h"
+#include "ArmArmorTrimLoader.h"
 #include "FlameOverlay.h"
 #include "mc/client/gui/screens/InGamePlayScreen.h"
 #include "MountCamera.h"
@@ -508,6 +508,7 @@ struct Pass {
         armor::Material material{};
         uint32_t tint{};
         bool slim{},glint{};
+        armor::Trim trim{};
     } plate{};
     flames::Draw flame{};
     punchy::mount::Applied mountView{};

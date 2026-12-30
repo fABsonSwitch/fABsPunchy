@@ -142,7 +142,8 @@ Pass::Armor armorLayer(LocalPlayer& actor,BaseActorRenderContext& ctx,settings::
         if (dye!=tags.end())
             if (auto v=std::get_if<::IntTag>(&dye->second.mTagStorage)) rgb=uint32_t(v->data);
     }
-    return {{&ctx,main,off},material,armor::tint(material,rgb),skin==ArmEffects::Skin::Slim,chest.isEnchanted()};
+    return {{&ctx,main,off},material,armor::tint(material,rgb),skin==ArmEffects::Skin::Slim,
+            chest.isEnchanted(),armor::readTrim(material,chest.mUserData.get())};
 }
 
 // The player submission sets the final pose, including authored inspections
@@ -160,8 +161,12 @@ void drawSleeves(Pass& pass,clips::ItemBonePose const& sleeve,float brace) {
         if (!armorVisible && !burning) continue;
         auto scope=pass.stack.push(false);
         *pass.stack.getTop()._m=flames::shoulder(player,left,sleeve.turn,sleeve.shift,sleeve.scale);
-        if (armorVisible)
-            models::draw(*armorCtx,armor::model(plate.material,left,plate.slim),pass.tick,plate.tint,pass.player,plate.glint);
+        if (armorVisible && models::draw(*armorCtx,armor::model(plate.material,left,plate.slim),
+                                         pass.tick,plate.tint,pass.player,plate.glint) && plate.trim) {
+            auto const& inlay=armor::sleeveTrim(armorCtx->mClientInstance,plate.material,left,plate.slim,
+                                               plate.trim,pass.tick);
+            if (!inlay.empty()) models::draw(*armorCtx,inlay,pass.tick,0xffffffu,pass.player);
+        }
         if (burning && models::draw(*ctx,flames::model(),pass.tick,0xffffff,pass.player))
             flameOverlay::submitted(pass.player,ctx->mScreenContext);
     }
