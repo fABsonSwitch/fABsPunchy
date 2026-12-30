@@ -34,6 +34,9 @@ if ($LocalModels) {
     if (Test-Path -LiteralPath "$LocalModels/config/held_glow.json" -PathType Leaf) {
         $files += "config/held_glow.json"
     }
+    foreach ($binding in "config/held.pose", "config/held_third_left.pose") {
+        if (Test-Path -LiteralPath "$LocalModels/$binding" -PathType Leaf) { $files += $binding }
+    }
     $pair = @("config/held_third_right.bin", "config/held_third_left.bin")
     $hands = @($pair | Where-Object { Test-Path -LiteralPath "$LocalModels/$_" -PathType Leaf })
     if ($hands.Count -eq 1) { throw 'Expected both third-person held item files' }

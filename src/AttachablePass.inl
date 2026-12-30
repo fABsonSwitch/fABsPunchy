@@ -136,6 +136,7 @@ bool drawAttachment(Pass& pass,bool left) {
                     third::spear(id) || id=="minecraft:trident" ||
                     (left && pass.flatOff) || editor::nativeWeapon(id,left)) && item->isEnchanted();
     drawn=models::draw(*pass.context,*model,pass.tick,0x385dc6,pass.player,enchanted);
+    if (drawn) recordBreakPose(*pass.player,*item,!left,*model,*pass.stack.getTop()._m);
     if (drawn) drawItemLight(*pass.context,*pass.player,id,left,*pass.stack.getTop()._m);
     if (drawn && id=="minecraft:enchanting_table")
         heldBookGlyphs(*pass.context,*pass.player,model,left);

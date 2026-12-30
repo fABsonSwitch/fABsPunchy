@@ -306,6 +306,19 @@ def build(base,patch,root,*,third_hand=None,potions=None,archery=None,crossbow=N
     cache = root/"config"/("held.bin" if third_hand is None else f"held_third_{third_hand}.bin")
     cache.parent.mkdir(parents=True,exist_ok=True)
     entries, used, missing = [], {}, {}
+    poses = {}
+    # A physics renderer needs the pre-bake display transform on the same
+    # variants used for drawing. Reconstruct all four columns in model pixels.
+    def display(item, model, profile):
+        if third_hand == "right":
+            return
+        place = transform(model,profile) if third_hand is None else third_transform(model,third_hand)
+        centre = place((8,8,8))
+        axes = [place(v) for v in ((24,8,8),(8,24,8),(8,8,24))]
+        cols = [u-v for axis in axes for u,v in zip(axis,centre)] + list(centre)
+        if not all(abs(x)<4096 for x in cols):
+            raise ValueError("Invalid item display pose: "+item)
+        poses[item] = struct.pack("<12f", *cols)
     count = 0
     jobs = {}
     for item in rules.models:
@@ -339,6 +352,7 @@ def build(base,patch,root,*,third_hand=None,potions=None,archery=None,crossbow=N
                 raise ValueError("Empty potion mesh: "+ref)
             missing[item] = "no cuboids: "+ref
             continue
+        display(item,model,profile)
         buf = bytearray(string(item))
         batches = []
         for (name, tinted), data in sorted(chunks.items()):
@@ -372,10 +386,17 @@ def build(base,patch,root,*,third_hand=None,potions=None,archery=None,crossbow=N
         from archery import compile_bow
         if "minecraft:bow" in jobs:
             raise ValueError("Duplicate bow entry")
-        bows, bow_quads = compile_bow(*archery, third_hand, mesh_batches, string)
+        bows, bow_quads = compile_bow(*archery, third_hand, mesh_batches, string, display)
         entries.extend(bows)
         count += bow_quads
-    cache.write_bytes(b"PHM3"+struct.pack("<I",len(entries))+b"".join(entries))
+    payload = b"PHM3"+struct.pack("<I",len(entries))+b"".join(entries)
+    cache.write_bytes(payload)
+    if poses:
+        if len(poses)!=len(entries):
+            raise ValueError("Missing display pose")
+        encoded = b"PHF1"+hashlib.sha256(payload).digest()+struct.pack("<I",len(poses))
+        encoded += b"".join(string(k)+poses[k] for k in sorted(poses))
+        cache.with_suffix(".pose").write_bytes(encoded)
     return dict(defaults=len(rules.models)+int(archery is not None)+int(crossbow is not None),models=len(entries),quads=count,textures=len(texture_keys),
                 missing=missing,unhandled=rules.unhandled,profiles=len(transforms))
 

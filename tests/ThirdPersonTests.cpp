@@ -26,6 +26,35 @@ int main() {
         assert(grip==base && applyItem(grip,query,1,42,8,3,82,true,1.f));
         assert(grip==glm::translate(base,{-2.f,0,0}));
     }
+    // The 3D fishing rod has an asymmetric grip in the two exported
+    // display variants. Keep the handle in the fist throughout the cast.
+    for (bool left:{false,true}) {
+        auto side=left?1.f:-1.f;
+        auto socket=glm::translate(glm::mat4{1.f},glm::vec3{side,10,-2});
+        socket=glm::rotate(socket,glm::radians(-90.f),{1,0,0});
+        socket=glm::rotate(socket,glm::radians(180.f),{0,1,0});
+        auto query=[](std::uint32_t,std::uint64_t,int,int,int,std::uint32_t hand,
+                      float partial,float* values)->std::uint32_t {
+            if (partial==0.f) return 0;
+            auto pose=glm::translate(glm::mat4{1.f},{hand?2.5f:-2.5f,-2.f,0.f});
+            pose=glm::rotate(pose,partial*-.4f,{0,1,0});
+            pose=glm::scale(pose,{1,.95f,.95f});
+            for (int c=0;c<4;++c) for (int r=0;r<4;++r) values[c*4+r]=pose[c][r];
+            return 1;
+        };
+        auto rod=socket;
+        assert(!applyItem(rod,query,1,42,8,3,82,left,0.f,true) && rod==socket);
+        auto handle=left ? glm::vec4{1.88013f,-.19220f,1.28986f,1.f}
+                         : glm::vec4{-1.92820f,-.19209f,1.28776f,1.f};
+        for (float alpha:{.1f,.5f,1.f}) {
+            rod=socket;
+            auto ordinary=socket;
+            assert(applyItem(rod,query,1,42,8,3,82,left,alpha,true));
+            assert(applyItem(ordinary,query,1,42,8,3,82,left,alpha));
+            assert(glm::mat3(rod)==glm::mat3(ordinary));
+            assert(glm::length(rod*handle-glm::vec4{side,8,0,1})<1.e-5f);
+        }
+    }
     struct Stack {
         int id{},aux{},block{},tag{};
         bool isNull() const {return id==0;}

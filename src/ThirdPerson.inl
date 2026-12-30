@@ -198,6 +198,7 @@ bool drawDisplay(BaseActorRenderContext& ctx,Actor& actor,ItemStack const& item,
     auto scope = stack.push(false);
     *stack.getTop()._m = pose;
     if (!models::draw(ctx,model->second,tick,tint,&actor,enchanted)) return false;
+    if (!world) recordBreakPose(actor,item,main,model->second,pose);
     if (!world && !main) drawItemLight(ctx,actor,id,true,pose);
     if (enchanted) third::bow::GlintScope::claim(&actor,&ctx,!main,item.getId(),item.getAuxValue());
     if (id=="minecraft:mace" && item.isEnchanted()) {
@@ -295,7 +296,8 @@ void applyMovesItem(glm::mat4& pose,unsigned slot,Actor& actor,ItemStack const& 
     if (!moves)return;
     auto query=moves.find<PunchyMovesItemFn>("PunchyMoves_ItemV1");
     third::applyItem(pose,query,slot,std::uint64_t(actor.getRuntimeID().rawID),actor.mTickCount,
-                     int(actor.getDimensionId()),int(held.getId()),left,partial);
+                     int(actor.getDimensionId()),int(held.getId()),left,partial,
+                     held.getTypeName()=="minecraft:fishing_rod");
 }
 
 bool drawThird(BaseActorRenderContext& ctx, Actor& actor, ItemStack const& item,

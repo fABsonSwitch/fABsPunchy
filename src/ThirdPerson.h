@@ -93,7 +93,7 @@ inline bool finite(glm::mat4 const& m) {
 // Apply the held item's local animation once, after validating the stock
 // hand. The caller keeps the exporting module loaded for this call.
 inline bool applyItem(glm::mat4& pose,PunchyMovesItemFn query,unsigned slot,std::uint64_t actor,
-                      int tick,int dimension,int itemToken,bool left,float partial) {
+                      int tick,int dimension,int itemToken,bool left,float partial,bool rod=false) {
     if (!query || slot>=4 || !actor || itemToken<0 || !(partial>=0.f && partial<=1.f))return false;
     float data[16]{};
     if (query(slot,actor,tick,dimension,itemToken,unsigned(left),partial,data)!=1)return false;
@@ -103,6 +103,15 @@ inline bool applyItem(glm::mat4& pose,PunchyMovesItemFn query,unsigned slot,std:
     if (!finite(delta) || delta[3].w!=1.f || !(glm::determinant(glm::mat3(delta))>0.f))return false;
     for (int i=0;i<3;++i) if (delta[i].w!=0.f || std::abs(delta[3][i])>128.f ||
                                 glm::length(glm::vec3(delta[i]))>16.001f)return false;
+    if (rod) {
+        // Both J3DS rod variants use the same 2.7 x 4.5 x 2.7 grip.
+        // Its centre already includes the pack's per-hand display transform.
+        // Fluid & Foolish offsets the flat sprite instead. Turn the 3D
+        // rod about that grip and keep it at the centre of the fist.
+        auto centre=left ? glm::vec3{1.88013f,-.19220f,1.28986f}
+                         : glm::vec3{-1.92820f,-.19209f,1.28776f};
+        delta[3]=glm::vec4(glm::vec3{0,-2,2}-glm::mat3(delta)*centre,1.f);
+    }
     auto result=pose*delta;
     if (!finite(result))return false;
     pose=result;

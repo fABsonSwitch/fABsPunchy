@@ -624,6 +624,28 @@ bool supportedInWater(LocalPlayer& player) {
 }
 
 #include "ItemGlowClient.inl"
+// The optional physics provider samples native draws itself. A custom
+// first-person mesh bypasses renderItem. Send only a successful draw of
+// the equipped, damageable item while the provider remains loaded.
+void recordBreakPose(Actor& actor,ItemStack const& item,bool main,models::Model const& model,glm::mat4 const& root) {
+    if (model.empty() || !actor.isLocalPlayer() || !actor.hasRuntimeID() ||
+        item.isNull() || !item.isDamageableItem()) return;
+    auto const& equipped=main?actor.getCarriedItem():actor.getOffhandSlot();
+    if (equipped.isNull() || equipped.getId()!=item.getId()) return;
+    auto const& f=model.front().display;
+    if (!(f[0] || f[1] || f[2])) return;
+    HMODULE owner{};
+    if (!GetModuleHandleExW(0,L"fABsPhysicsPro.dll",&owner)) return;
+    auto release=gsl::finally([&]{FreeLibrary(owner);});
+    using Observe=int(*)(uint64_t,unsigned,char const*,float const*) noexcept;
+    auto submit=reinterpret_cast<Observe>(GetProcAddress(owner,"fABsPhysicsPro_ObserveHeldV1"));
+    if (!submit) return;
+    glm::mat4 display{1.f};
+    for (int i=0;i<4;++i) for (int j=0;j<3;++j) display[i][j]=f[i*3+j];
+    auto frame=root*display;
+    submit(uint64_t(actor.getRuntimeID().rawID),!main,item.getTypeName().c_str(),&frame[0][0]);
+}
+
 #include "ThirdPerson.inl"
 #include "BowThird.inl"
 #include "FlameOverlay.inl"
@@ -2646,6 +2668,7 @@ LL_TYPE_INSTANCE_HOOK(HeldItem, ll::memory::HookPriority::Normal, ItemInHandRend
                         if ((!castModel || (current->cast && it->first==fishing::castModel && lineMaterial(*this))) &&
                             models::draw(ctx,it->second,current->tick,tint,current->player,
                                          id==fishing::rod && item.isEnchanted())) {
+                            recordBreakPose(actor,item,true,it->second,frame);
                             drawItemLight(ctx,actor,id,false,frame);
                             if (current->cast && state.cast && it->first==fishing::castModel &&
                                 !ctx.mScreenContext.camera.projectionMatrixStack->stack->empty()) {

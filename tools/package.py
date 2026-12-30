@@ -132,6 +132,13 @@ def package(root, local_clips=None, local_models=None, local_lanterns=None, loca
                 if len(bank) < 8 or bank[:4] != b"PHM3" or not 0 < unpack_from("<I",bank,4)[0] <= 8192:
                     raise ValueError("Invalid third-person held item cache")
                 files[name] = bank
+        for name in ("config/held","config/held_third_left"):
+            meta = name+".pose"
+            if (folder/meta).is_file():
+                raw = (folder/meta).read_bytes()
+                if len(raw)>3*1024*1024 or raw[:36] != b"PHF1"+sha256(files[name+".bin"]).digest():
+                    raise ValueError("Mismatched held display poses")
+                files[meta] = raw
         profile = "config/held_offhand.bin"
         if (folder / profile).exists():
             data = (folder / profile).read_bytes()

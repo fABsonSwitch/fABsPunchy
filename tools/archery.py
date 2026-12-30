@@ -34,7 +34,7 @@ def crossbow_models(pack):
         yield "minecraft:crossbow" + ("#" + state if state else ""), "minecraft:item/" + name
 
 
-def compile_bow(pack, punchy, hand, bake, string):
+def compile_bow(pack, punchy, hand, bake, string, display=None):
     def load(name):
         path = "assets/minecraft/models/item/"+name+".json"
         if pack.getinfo(path).file_size > 2**20:
@@ -55,6 +55,8 @@ def compile_bow(pack, punchy, hand, bake, string):
         # draw. F5 uses each stage's own left or right display transform.
         if hand is None:
             model = dict(model, display=idle["display"])
+        if display is not None:
+            display(key, model, profile)
         layers = bake(model, profile, third_hand=hand)
         if not 1 <= len(layers) <= len(TEXTURES):
             raise ValueError("Unexpected number of bow layers")

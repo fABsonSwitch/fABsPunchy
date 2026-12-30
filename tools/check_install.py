@@ -205,6 +205,23 @@ def models(files):
     # Minimum from the complete held-item export, including the variant keys.
     require(len(held) >= 851 and required <= held, "incomplete held models")
     optional = set()
+    for base in ("config/held","config/held_third_left"):
+        path = base+".pose"
+        if path not in files:
+            continue
+        data = files[path]
+        keys = meshes[base+".bin"]
+        prefix = b"PHF1"+sha256(files[base+".bin"]).digest()+struct.pack("<I",len(keys))
+        require(data.startswith(prefix), "unmatched display poses")
+        at = len(prefix)
+        for key in sorted(keys):
+            header = struct.pack("<H",len(key))+key.encode("ascii")
+            require(data.startswith(header,at) and len(data)>=at+len(header)+48, "invalid display pose")
+            at += len(header)
+            require(all(abs(v)<4096 for v in struct.unpack_from("<12f",data,at)), "invalid display matrix")
+            at += 48
+        require(at==len(data), "unexpected display pose data")
+        optional.add(path)
     if "config/held_glow.json" in files:
         if __package__:
             from . import held_glow
@@ -252,7 +269,7 @@ def read_zip(path, version, previous=False):
                 raw = entry.filename
                 require(raw == entry.orig_filename and raw.startswith(MOD + "/"), "invalid installation root")
                 name = raw[len(MOD)+1:]
-                require(name in FILES or name in SOUNDS or name == "config/held_glow.json" or
+                require(name in FILES or name in SOUNDS or name in ("config/held_glow.json", "config/held.pose", "config/held_third_left.pose") or
                         re.fullmatch(TEXTURES + r"[a-f0-9]{24}\.png", name),
                         "unexpected or unsafe path " + repr(raw))
                 require(name.casefold() not in seen, "duplicate Windows path")

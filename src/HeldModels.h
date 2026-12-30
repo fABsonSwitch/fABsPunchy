@@ -7,6 +7,7 @@
 #include <map>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 class BaseActorRenderContext;
@@ -24,6 +25,8 @@ struct Batch {
     enum : uint8_t { Blend=1, Emissive=2, PotionTint=4 };
     uint8_t flags{};
     std::vector<Quad> quads;
+    // Column-major affine transform for optional first-person item fragments.
+    std::array<float,12> display{};
 };
 using Model = std::vector<Batch>;
 using Library = std::map<std::string,Model,std::less<>>;
@@ -78,6 +81,29 @@ inline Library read(std::filesystem::path const& source) {
         }
     }
     if (f.peek()!=std::char_traits<char>::eof()) throw std::runtime_error("Unexpected mesh data");
+    // Older exports have no display metadata and stay fully renderable.
+    // Reject a mismatched file as a unit without invalidating the models.
+    auto meta=source;
+    meta.replace_extension(".pose");
+    std::ifstream info(meta,std::ios::binary);
+    if (info) {
+        auto poses=[&]() {
+            uint32_t magic{},n{};
+            if (!info.read(reinterpret_cast<char*>(&magic),4) || magic!=0x31464850u ||
+                !info.seekg(32,std::ios::cur) || !info.read(reinterpret_cast<char*>(&n),4) || n!=count) return false;
+            for (auto& [id,model]:out) {
+                uint16_t size{};
+                char key[256];
+                auto& matrix=model.front().display;
+                if (!info.read(reinterpret_cast<char*>(&size),2) || size!=id.size() ||
+                    !info.read(key,size) || std::string_view(key,size)!=id ||
+                    !info.read(reinterpret_cast<char*>(matrix.data()),sizeof(matrix))) return false;
+                for (auto v:matrix) if (!(std::abs(v)<4096.f)) return false;
+            }
+            return info.peek()==std::char_traits<char>::eof();
+        };
+        if (!poses()) for (auto& [_,model]:out) model.front().display={};
+    }
     return out;
 }
 bool requestTextures(BaseActorRenderContext& ctx, Library const& library);
