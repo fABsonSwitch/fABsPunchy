@@ -1,13 +1,13 @@
 # Punchy! settings and Hand Editor
 
-Open **F8 â†’ fABs Punchy!** in ModMenuBE. Without ModMenuBE, close the game and edit the generated JSON files under `mods/fABsPunchy/config/`.
+Open **F8 → fABs Punchy!** in ModMenuBE. Without ModMenuBE, close the game and edit the generated JSON files under `mods/fABsPunchy/config/`.
 
 | File | What to keep when updating |
 | --- | --- |
 | `punchy_config.json` | Motion, effects, item exclusions, camera preference and shortcuts |
 | `hand_profiles.json` | Saved adjustments for each hand, item, group and tag |
 
-Back up both files before editing. Leave `inspectionBindingsVersion` in place. **General â†’ Restore defaults** resets the options and shortcuts in the first file. Saved hand placements remain available.
+Back up both files before editing. Leave `inspectionBindingsVersion` in place. **General → Restore defaults** resets the options and shortcuts in the first file. Saved hand placements remain available.
 
 ## Shortcuts
 
@@ -22,7 +22,7 @@ Use a single key during gameplay. Release Ctrl, Shift, Alt and the Windows key b
 
 With compatible animations, **I** supports swords, pickaxes, goat horns and golden dandelions. Try an idle sword in the main hand with the other hand free. If you open the Hand Editor at the same moment, the editor takes priority.
 
-Assign keys in **Shortcuts**. Reusing another Punchy! key swaps the assignments. For manual edits use `0` for Unbound, `65â€“90` for Aâ€“Z, `96â€“105` for Numpad 0â€“9 or `120â€“123` for F9â€“F12. With duplicate values in JSON, the first action in the table keeps the key. Full Keyboard Gameplay reserves Numpad 1â€“9 for looking around. A saved binding for one of those keys resumes when you change keyboard modes.
+Assign keys in **Shortcuts**. Reusing another Punchy! key swaps the assignments. For manual edits use `0` for Unbound, `65–90` for A–Z, `96–105` for Numpad 0–9 or `120–123` for F9–F12. With duplicate values in JSON, the first action in the table keeps the key. Full Keyboard Gameplay reserves Numpad 1–9 for looking around. A saved binding for one of those keys resumes when you change keyboard modes.
 
 Imported [animation packs](ANIMATION_PACKS.md) can add shortcuts for compatible held items. Assign them under **Shortcuts**. They start **Unbound** even when a Java pack suggests a key. The optional `triggerKeys` object saves each key by action ID so reordering packs keeps your bindings.
 
@@ -32,7 +32,7 @@ Each client saves its own shortcuts. When remapping, check both Minecraft and th
 
 | Client | Controls and settings |
 | --- | --- |
-| Punchy! Moves | **Home** toggles the shoulder camera, **Insert** opens its editor, top-row **0** toggles free camera and **U** opens the emote wheel. The four direct emote shortcuts start unbound. Use **F8 â†’ fABs Punchy! Moves â†’ Controls**. Third-person player motion, camera and emote preferences live in `mods/fABsPunchyMoves/config/moves.json`. |
+| Punchy! Moves | **Home** toggles the shoulder camera, **Insert** opens its editor, top-row **0** toggles free camera and **U** opens the emote wheel. The four direct emote shortcuts start unbound. Use **F8 → fABs Punchy! Moves → Controls**. Third-person player motion, camera and emote preferences live in `mods/fABsPunchyMoves/config/moves.json`. |
 | Epic Fight | **K** opens Skills, **Y** opens Emotes, **F7** opens TPS Setup and **Mouse 4** switches combat mode. Combat bindings live in `mods/fABsEpicFight/config/combat.cfg`. |
 | Physics Pro | **F9** opens the physics menu and **F6** controls GUI physics. Check `mods/fABsPhysicsPro/config/controls.json` before assigning F9 here. |
 | ParCool | Configure traversal and movement actions in ParCool. Punchy! only controls the appearance of your arms during movement. |
@@ -67,7 +67,7 @@ Values below are the defaults stored in JSON. **Arm physics**, **Item physics** 
 | Show empty offhand | `showEmptyOffhand` | `false` | Show the free left hand when **Show arms** is on and the pose leaves it available. |
 | Animation speed | `animationSpeed` | `5.5` | Adjust visual speed from 0.5 to 7 in steps of 0.1. Gameplay timing stays the same. |
 | Inspection volume | `inspectVolume` | `1` | Adjust inspection sounds from 0 to 1 in steps of 0.05. Zero mutes them. |
-| 3D Items | `items3D` | `true` | Choose **1** for compatible models or **0** for ordinary items. A separate Better Lanterns export works with both choices. |
+| 3D Items | `items3D` | `true` | Choose **1** for compatible models or **0** for ordinary items. The included Better Lanterns models work with both choices. |
 | Combat camera | `autoPerspective` | `false` | Choose **Keep current view** or **Third person in combat** with a compatible Epic Fight client. F5 overrides the automatic return. |
 
 ### Compatibility

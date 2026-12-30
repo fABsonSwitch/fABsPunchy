@@ -4,7 +4,7 @@ Punchy! uses its built-in first-person motions when no alternate pack is install
 
 ## Installing an alternate pack
 
-Use Python 3.11 or newer and the matching Punchy! `config/first` cache. Keep the input ZIPs outside the mod folder. Run the importer from the source checkout. The first pack has the highest priority.
+Use Python 3.11 or newer and the `config/first` folder included in the client ZIP. Back up any existing `config/first/mix` folder before updating. Keep the input ZIPs outside the mod folder. Run the importer from the source checkout. The first pack has the highest priority.
 
 ```powershell
 python tools/import_animation_mix.py "C:/path/to/fABsPunchy/config/first" mix --pack light "light.zip" --pack heavy "heavy.zip"

@@ -2,27 +2,55 @@
 
 # fABs’ Punchy!
 
-First-person hand and item animations for Minecraft Bedrock on Windows, built for LeviLamina.
+Watch your hands and tools move as you walk, sprint, climb, swim, mine, eat or draw a bow. Punchy! changes the first-person animation while Minecraft controls attack timing, damage and block breaking.
 
-**Development preview** · Source only. No playable release is available yet.
+## Install the preview
 
-Punchy! animates your hands and held items as you walk, sprint, climb, swim, mine, eat and drink. It leaves attack timing, damage and block breaking to the game. Bows, shields, maps and other specialised items keep their own poses.
+Use the **Windows x64 client** with **Minecraft Bedrock 1.26.60.5** and **LeviLamina 26.60.14**. Punchy! runs on its own. ModMenuBE is optional.
+
+1. Close Minecraft. Download the `fABsPunchy-…-client.zip` asset from [Releases](https://github.com/fABsonSwitch/fABsPunchy/releases).
+2. Extract the ZIP into your instance’s `mods/` directory. Check that `mods/fABsPunchy/fABsPunchy.dll` sits beside `manifest.json`. Keep the resource pack inside the mod folder. It loads automatically.
+3. Enter a world in first person, hold a sword and press **I**. No Java files or server mod are needed.
+
+Before a manual update, back up `config/punchy_config.json`, `config/hand_profiles.json` and custom packs from the mod folder. Replace the old folder, then restore the two settings files. The launcher preserves these two files. Keep a separate backup of custom packs for either installation method.
+
+Further multiplayer testing required.
 
 ## Controls
 
-Press **P** on its own during first-person play to open the Hand Editor. Choose **Main** or **Off**, then **Item** or **Arm**. Leave the second row on **Item** to change only the current item. Drag a slider to preview the placement. Right-click to reset that slider. Choose **Save** to keep your changes, then **Done** to close.
+| Key | Action |
+| --- | --- |
+| **I** | Inspect a supported item, such as a sword or pickaxe |
+| **J** | Play the classic sword inspection |
+| **P** | Open the Hand Editor in first person |
+| **F8** | Open ModMenuBE, if installed |
 
-Press **I** to inspect a supported item or **J** for the classic sword inspection. The reworked sword inspection starts unbound. Some inspections need compatible local animations.
+To change one grip, equip the item and press **P**. Pick **Main** or **Off**, select **Item** and keep the second row on **Item**. Drag a slider to preview the change. Right-click the slider to reset it. **Save** keeps the placement and **Done** closes the editor. **Discard** drops unsaved changes.
 
-With ModMenuBE installed, open **F8 → fABs Punchy! → Shortcuts** to change the keys. **General** controls 3D items, arm visibility, physics, speed and item exclusions. **Movement** includes rowing and sprint controls. **Arm effects** covers shivering, frost, mud and heat.
+Use **Shortcuts** in ModMenuBE to remap these controls. Under **General**, turn **3D Items** off for ordinary item models while keeping your saved grips. Better Lanterns works in either mode. The [settings guide](docs/Settings.md) covers movement, arm effects, item exclusions and shortcuts. You can also [mix first-person animation packs](docs/ANIMATION_PACKS.md).
 
-See the [settings and Hand Editor guide](docs/Settings.md) for defaults, exclusion examples, profile files and shortcut conflicts. Punchy! Moves has its own settings for third-person player motion, the shoulder camera and emotes. ParCool traversal controls belong to ParCool.
+## Playing with other mods
 
-## Playing with Epic Fight
+[Punchy! Moves](https://github.com/fABsonSwitch/fABsPunchyMoves) adds third-person motion, emotes and a shoulder camera separately.
 
-The two clients are separate. In a locally hosted world with a compatible Epic Fight build, Punchy! handles supported items at rest. Epic Fight takes over for attacks, weapon trails, guards and special stances. With Epic Fight 1.0.1 installed, Punchy! pauses to prevent overlapping animations.
+With a compatible Epic Fight client in a locally hosted world, Punchy! handles supported items at rest. Epic Fight takes over for combat actions. Choose **Keep current view** to stay in first person or **Third person in combat** to switch automatically. Pressing **F5** overrides the automatic return. With Epic Fight 1.0.1, Punchy! pauses to avoid overlapping animations.
 
-Under **Combat camera**, choose **Keep current view** to stay in first person when attacking from first person, or **Third person in combat** to switch to a rear view automatically. The second option restores the previous view when you leave combat. Pressing F5 overrides that automatic return.
+Epic Fight 1.0.2 keeps control of the camera when Punchy! Moves is installed. The camera handoff tested with a private Epic Fight 1.0.3 build is unavailable in 1.0.2.
+
+## Included content
+
+The client ZIP includes adapted content from the following creators.
+
+| Creator | Original work |
+| --- | --- |
+| Dev Punchy Man | Punchy! 3.2d, including animations and sounds |
+| WinterS | Just 3D Stuffs 2.0 |
+| Mattelo01 | Punched J3DS 2.3 |
+| Nagi | Just 3D Potions 1.2 |
+| Nico4play | Better Lanterns 1.4.1 |
+| keyschain | Universal 3D Archery LEGACY 1.0 and Alternate 3D Crossbow 1.0.1 |
+
+Original works remain the property of their creators. The original Java archives and converted asset libraries are outside this source repository. The Playback SDK notice ships in `Playback-MIT.txt`.
 
 ## Building the client
 
@@ -33,7 +61,7 @@ xmake f -p windows -a x64 -m release --target_type=client
 xmake -j 2
 ```
 
-Run `python tools/package.py` to package the compiled client and bundled resource pack. The ZIP in `build/dist` contains one `fABsPunchy/` folder with `manifest.json` and `fABsPunchy.dll`. For a local test, extract that folder into the instance's `mods/` directory. Back up [both settings files](docs/Settings.md) before replacing the folder. There is no dedicated-server component.
+Run `python tools/package.py` for a minimal development build under `build/dist`. The downloadable client adds converted animations, item models, effects and sounds. Use only files you have permission to convert and distribute.
 
 ## Local animation comparison
 
@@ -43,16 +71,12 @@ Imported tracks cover actions such as equipping a tool, drinking, drawing a bow 
 
 ## Custom 3D items
 
-Under **General**, set **3D Items** to **1** for compatible models (default) or **0** for normal items. Switching preserves hand motion and saved placements. Supported local model exports can provide first-person and third-person items. A separate Better Lanterns export works in either mode.
-
 The optional [item model API](docs/ItemModels.md) lets another client mod supply and draw a model on Punchy's animated first-person main hand. Items without a compatible model keep their usual appearance.
 
 ## Development checks
 
 Run `tests/Run.ps1 -GlmInclude <include-directory>` in a Visual Studio x64 developer shell. The include directory must contain `glm/glm.hpp`. The tests cover motion sampling, nested draws and matrix restoration. Visual checks require the Bedrock client.
 
-For a private test with exported animations, run `python tools/package.py --local-clips build/animation-cache/local/first`. The ZIP goes to `build/local`. The optional `--local-models`, `--local-lanterns` and `--local-effects` arguments each take their respective export directory. A package with `--local-models` goes to `build/local-models`.
+To assemble the full client from authorised inputs, supply `--local-clips`, `--local-models`, `--local-lanterns` and `--local-effects` with the corresponding exports and `--local-inspection-sounds` with the original Punchy! 3.2d JAR. The ZIP and SHA-256 file go to `build/local-models`.
 
-For a complete package with all four exports, run `python tools/check_install.py <version> --archive <zip>`. Add `--previous <previous-zip>` to compare an upgrade. This simulates manual and launcher installation without changing the game.
-
-This is an independent implementation. The original Java mod and its animation assets are not included.
+Run `python tools/check_install.py <version> --archive <zip> --previous <previous-zip>` to simulate manual installation, launcher placement and an upgrade. Omit `--previous` to check against a simulated older installation.
