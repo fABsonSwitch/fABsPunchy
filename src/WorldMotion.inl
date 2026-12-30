@@ -31,11 +31,29 @@ LL_TYPE_INSTANCE_HOOK(ObserveEnvironment, ll::memory::HookPriority::Normal, Loca
     ReactionPlayback::Input q;
     q.animationSpeed=cfg->animationSpeed;
     q.sleeping=isSleeping();
+    // Estimate the full drop once on the simulation thread. Fluid
+    // surfaces must not cut off a projected fall above an underwater block.
+    bool heldMace=!cfg->disableNativeItemPhysics &&
+        ((!item.isNull() && item.getTypeName()=="minecraft:mace") ||
+         (!off.isNull() && off.getTypeName()=="minecraft:mace"));
+    float vertical=getPosDelta().y;
+    bool grounded=isOnGround();
+    bool flying=isFlying();
+    auto feet=getFeetPos();
+    float remainingDrop=20.f;
+    if (heldMace && !grounded && !flying && vertical<-.15f) {
+        auto end=feet;
+        end.y-=20.f;
+        auto hit=getDimensionBlockSource().clip(feet,end,false,ShapeType::Collision,20,false,false,this,
+            [](BlockSource const&,Block const&,bool){return true;},false);
+        if (hit.mType==HitResultType::Tile) remainingDrop=std::clamp(feet.y-hit.mPos.y,0.f,20.f);
+    }
     q.onFire=isOnFire();
     q.offItem=!off.isNull();
     q.primaryBusy=getItemUseDuration()>0 || isBlocking() || mAttackAnim || mOAttackAnim;
     std::lock_guard lock(swingMutex);
     mountClocks[slot].observe(key,horse,mTickCount);
+    slots[slot].mace.step(key,mTickCount,heldMace,grounded,flying,vertical,feet.y,[&]{return remainingDrop;});
     q.equip=slots[slot].equip.playing();
     reactions[slot].tick(key,mTickCount,q);
     if (bank) effects::states[slot].tick(key,mTickCount,condition,cfg->enableMud);

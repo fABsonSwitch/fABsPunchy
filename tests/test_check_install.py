@@ -158,6 +158,27 @@ class InstallChecks(unittest.TestCase):
         self.assertIn("settings preserved", ci.check(VERSION, self.root, self.archive, old))
         self.assertFalse((self.root / "mods").exists())
 
+    def test_display_poses(self):
+        frames = {}
+        for base in ("config/held","config/held_third_left"):
+            name = base+".bin"
+            keys = sorted(ci.bank(self.files[name], name, set()))
+            body = b"".join(string(k)+pack("<12f",16,0,0,0,16,0,0,0,16,0,0,0) for k in keys)
+            header = b"PHF1"+sha256(self.files[name]).digest()+pack("<I",len(keys))
+            frames[base+".pose"] = header+body
+        self.write(frames)
+        self.assertIn("settings preserved", ci.check(VERSION, self.root))
+        for name, data in frames.items():
+            for damaged in (None, data[:-1], data+b"!", data[:4]+bytes(32)+data[36:],
+                            data[:36]+bytes(4)+data[40:], data[:42]+b"x"+data[43:],
+                            data[:-4]+pack("<f",float("nan"))):
+                with self.subTest(name=name):
+                    self.write({**frames, name:damaged})
+                    with self.assertRaises(ValueError):
+                        ci.check(VERSION, self.root)
+        place, preserve = ci.launcher(self.root, VERSION)
+        ci.simulate(self.files, place, preserve, {**self.files, **frames})
+
     def test_lip(self):
         for old, new in (("format = 4", "format = 3"), ("26.60.14", "26.60.15"), ('"client"', '"server"'),
                          ("v{{version}}/icon", "main/icon"), ("-client.zip", "-server.zip"),

@@ -33,7 +33,8 @@ using Library = std::map<std::string,Model,std::less<>>;
 
 // Only parse baked local data on enable. Don't permit external texture paths,
 // truncated or unbounded geometry, or invalid floating-point coordinates.
-inline Library read(std::filesystem::path const& source) {
+using VerifyBank=bool(*)(std::ifstream&,std::array<unsigned char,32> const&);
+inline Library read(std::filesystem::path const& source,VerifyBank verify=nullptr) {
     if (std::filesystem::file_size(source) > 64*1024*1024) throw std::runtime_error("Oversized mesh cache");
     std::ifstream f(source,std::ios::binary);
     f.exceptions(std::ios::badbit | std::ios::failbit);
@@ -83,14 +84,17 @@ inline Library read(std::filesystem::path const& source) {
     if (f.peek()!=std::char_traits<char>::eof()) throw std::runtime_error("Unexpected mesh data");
     // Older exports have no display metadata and stay fully renderable.
     // Reject a mismatched file as a unit without invalidating the models.
+    if (!verify) return out;
     auto meta=source;
     meta.replace_extension(".pose");
     std::ifstream info(meta,std::ios::binary);
     if (info) {
         auto poses=[&]() {
             uint32_t magic{},n{};
+            std::array<unsigned char,32> expected{};
             if (!info.read(reinterpret_cast<char*>(&magic),4) || magic!=0x31464850u ||
-                !info.seekg(32,std::ios::cur) || !info.read(reinterpret_cast<char*>(&n),4) || n!=count) return false;
+                !info.read(reinterpret_cast<char*>(expected.data()),expected.size()) ||
+                !info.read(reinterpret_cast<char*>(&n),4) || n!=count || !verify(f,expected)) return false;
             for (auto& [id,model]:out) {
                 uint16_t size{};
                 char key[256];

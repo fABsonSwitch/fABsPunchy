@@ -87,7 +87,7 @@ void loadThird(ll::mod::NativeMod& mod) {
         if (!std::filesystem::exists(right) && !std::filesystem::exists(left)) return;
         auto data = std::make_shared<ThirdBanks>();
         data->right = models::read(right);
-        data->left = models::read(left);
+        data->left = models::read(left,models::matchesBank);
         if (data->right.empty() || data->right.size()!=data->left.size())
             throw std::runtime_error("Unpaired third-person item banks");
         for (auto const& [key, model] : data->right)

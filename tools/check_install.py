@@ -205,6 +205,8 @@ def models(files):
     # Minimum from the complete held-item export, including the variant keys.
     require(len(held) >= 851 and required <= held, "incomplete held models")
     optional = set()
+    require(("config/held.pose" in files)==("config/held_third_left.pose" in files),
+            "incomplete display poses")
     for base in ("config/held","config/held_third_left"):
         path = base+".pose"
         if path not in files:

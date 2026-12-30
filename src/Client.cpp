@@ -31,6 +31,7 @@
 #include "GroundMotion.h"
 #include "PackMovement.h"
 #include "AirMotion.h"
+#include "HeldMaterialMotion.h"
 #include <chrono>
 #include "mc/world/level/BlockSource.h"
 #include "mc/world/level/block/Block.h"
@@ -59,6 +60,7 @@
 #include "Mining.h"
 #include "ItemBridge.h"
 #include "HeldModels.h"
+#include "HeldPoseIntegrity.h"
 #include "HeldWorldModels.h"
 #include "HeldGlyphs.h"
 #include "AttachableLoader.h"
@@ -148,6 +150,8 @@ struct PlayerSlot : HandState {
     PackMovement packMovement{};
     StrideDistance stride{};
     AirMotion air{};
+    heldMaterial::Mace mace{};
+    heldMaterial::Hand materialHands[2]{};
     Traversal traversal{};
     Mobility mobility{};
     Mobility::Input environment{};
@@ -952,6 +956,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     StrikePlayback::Pose hit;
     SpecialPlayback::Pose special;
     particles::Input emission;
+    heldMaterial::Pose materialPose[2]{};
     uses::Dispatch::Frame useFrame;
     auto const& use=useFrame.pose;
     potions::Ready::Pose ready;
@@ -1153,6 +1158,21 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         auto movement = actor->getEntityContext().tryGetComponent<::MoveInputComponent>();
         bool jump = movement && movement->mInputState->mFlagValues->test(unsigned(::MoveInputState::Flag::JumpDown));
         float fall = actor->getFallDistance();
+        bool const materials=animate && cfg->showArms && !cfg->disableNativeItemPhysics &&
+            !binding && (view.owner==Owner::Standalone || view.owner==Owner::Build || view.owner==Owner::Idle);
+        for (int side=0;side<2;++side) {
+            auto const& stack=side ? other : item;
+            auto kind=materials && !(side ? blockOff : blockMain) && !stack.isNull()
+                ? heldMaterial::identify(stack.getTypeName()) : heldMaterial::Kind::None;
+            if (kind==heldMaterial::Kind::Mace && !(side ? third::equipped(secondaryStack,other) : carried==key))
+                kind=heldMaterial::Kind::None;
+            if (kind==heldMaterial::Kind::None) {
+                state.materialHands[side]={};
+                continue;
+            }
+            materialPose[side]=state.materialHands[side].pose(key,kind,state.mace,ctx.mFrameAlpha,
+                dt,grounded,actor->isFlying(),delta.y,fall,jump);
+        }
         if (cfg->enableParticles) {
             emission.sprint=sprint && (delta.x*delta.x+delta.z*delta.z>1.e-4f ||
                 (movement && (movement->mMove->x!=0 || movement->mMove->y!=0)));
@@ -2101,6 +2121,14 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         !(use.active && (useFrame.left || use.dual)) &&
         !(consume.active && (consume.left || consume.dual)) && !ready.active;
     if (idleSleeve) offArm=emptyArmTravel(offArm,emptyLeftWeight,true);
+    if (pass.useArmFrame && !pass.authored && !pass.handoff && !pass.transfer &&
+        (materialPose[0].active() || materialPose[1].active())) {
+        materialPose[0].apply(pass.travel,pass.itemTravel,false);
+        materialPose[1].apply(offArm,pass.offTravel,true);
+        if (pass.brace && (materialPose[0].kind==heldMaterial::Kind::Mace ||
+                           materialPose[1].kind==heldMaterial::Kind::Mace))
+            pass.sleeve=travelSleeve(wristMatrix(pass.motion)*pass.travel,wristMatrix(pass.other,true)*offArm);
+    }
     if (tuned != profiles::Pose{}) {
         auto arm = editor::delta(tuned.arm,glm::vec3{armFrame()[3]});
         auto itemAdjust = editor::itemDelta(tuned.item,false);
@@ -2765,7 +2793,7 @@ public:
         try {
             auto path = mod.getConfigDir() / "held.bin";
             if (std::filesystem::exists(path)) {
-                auto data = std::make_shared<models::Library>(models::read(path));
+                auto data = std::make_shared<models::Library>(models::read(path,models::matchesBank));
                 mod.getLogger().info("Loaded {} held item models", data->size());
                 if (auto rod=data->find(fishing::castModel); rod!=data->end() && data->contains(fishing::rod)) {
                     if (auto point=fishing::modelTip(rod->second)) {
