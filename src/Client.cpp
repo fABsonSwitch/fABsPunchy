@@ -1143,6 +1143,14 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             if (animate && bankForEquip && cfg->showArms) {
                 sampleWorld(state,*actor,side,forward,wet,support,immersed,grounded,delta.y,fall,
                             input.swimming,cfg->enableSwimAnimation && overlay);
+                // The four Java foot probes can still touch deep water at the
+                // crest of a swim stroke after the native wet flag clears.
+                // Preserve the original wet state for wading and drying.
+                auto const& water=state.environment.water;
+                if (water.needsStrokeSupport(state.environment.swimEnabled)) {
+                    support=supportedInWater(*actor);
+                    wet=true;
+                }
                 auto& ride=state.environment.ride;
                 if (ride.kind==RidePlayback::Kind::Horse)
                     ride.mountedAt=mountClocks[slot].begin(key,ride.vehicle,tick);

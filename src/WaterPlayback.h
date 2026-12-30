@@ -19,6 +19,9 @@ public:
         std::string_view mainId{}, offId{};
         float vertical{}, fallDistance{}, waterBelow{-1};
         bool jump{};
+        bool needsStrokeSupport(bool enabled) const {
+            return enabled && !wet && !immersed && touching && !shallow;
+        }
     };
     // The unsupported idle pose is procedural. Java approaches full
     // strength even at zero vertical speed, unlike the fall animation.

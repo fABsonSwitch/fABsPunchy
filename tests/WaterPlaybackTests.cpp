@@ -86,6 +86,38 @@ void walk(clips::Bank& bank) {
           !W::shallowFeet(-.3f,.3f,-.3f,.3f,2.9f,[](int,int,int){return true;},solid),
           "negative edges and upper sample with column rejection");
 }
+void crest(clips::Bank& bank) {
+    W::Input w;
+    w.touching=true;
+    Traversal overlay;
+    Traversal::Input q;
+    q.forward=1;
+    bool steady=true;
+    for (int i=0; i<11; ++i) {
+        w.wet=i<6 || i==10;
+        q.wet=w.wet || w.needsStrokeSupport(true);
+        overlay.step(bank,q,1);
+        if (i>=5) steady=steady && overlay.current.mode==Traversal::Surface &&
+            close(overlay.current.weight[0],1) && close(overlay.current.weight[1],1);
+    }
+    check(steady,"deep contact maintains both strokes through a four-tick crest");
+    check(!w.needsStrokeSupport(true),"native wet already checked");
+    w.wet=false;
+    q.support=true;
+    check(w.needsStrokeSupport(true) && Traversal::select(q)==Traversal::None,
+          "floor support still vetoes surface swimming");
+    check(!w.needsStrokeSupport(false),"disabled swim skips contact fallback");
+    w.shallow=true;
+    check(!w.needsStrokeSupport(true),"shallow contact stays with wading");
+    w.shallow=false;
+    w.immersed=true;
+    check(!w.needsStrokeSupport(true),"immersed state retains the dive route");
+    w.immersed=w.touching=false;
+    q.support=false;
+    q.wet=w.needsStrokeSupport(true);
+    for (int i=0;i<6;++i) overlay.step(bank,q,1);
+    check(overlay.current.mode==Traversal::None,"leaving water releases both arms");
+}
 void edges(clips::Bank& bank) {
     auto floor=[](int,int y,int){return y==2;};
     auto dry=[](int,int,int){return false;};
@@ -288,6 +320,7 @@ int main(int argc,char** argv) {
     auto bank=punchy::clips::Bank::read(argv[1]);
     walk(bank);
     edges(bank);
+    crest(bank);
     falling(bank);
     sinking();
     flight();
