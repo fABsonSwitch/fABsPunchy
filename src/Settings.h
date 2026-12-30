@@ -18,6 +18,7 @@ struct Config {
     bool disableArmPhysics{};
     bool disableNativeItemPhysics{};
     bool disableBoatFirstPersonAnimations{};
+    bool disableNewKeyframeMoves{true};
     bool enableCustomWalk{true};
     bool enableSprintArmSwing{true};
     bool enableFallArmAnimation{true};

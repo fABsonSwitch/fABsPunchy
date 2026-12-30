@@ -64,6 +64,8 @@ Toggle general[]{
     {"showEmptyOffhand", "Show empty offhand", "Show your free left hand alongside the main hand.", &Config::showEmptyOffhand},
 };
 Toggle movement[]{
+    {"disableNewKeyframeMoves", "Resource pack movement", "Use the pack's first-person sprint, jump and landing animations. Off uses built-in motion.",
+     &Config::disableNewKeyframeMoves, true},
     {"enableCustomWalk", "Walking motion", "Use Punchy's walking animation.", &Config::enableCustomWalk},
     {"enableSprintArmSwing", "Sprint arm swing", "Swing the arms while sprinting.", &Config::enableSprintArmSwing},
     {"enableFallArmAnimation", "Falling", "Animate the arms while falling.", &Config::enableFallArmAnimation},

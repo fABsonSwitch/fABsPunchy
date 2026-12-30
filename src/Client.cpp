@@ -29,6 +29,7 @@
 #include "InspectionAudio.h"
 #include "mc/client/sound/SoundEngine.h"
 #include "GroundMotion.h"
+#include "PackMovement.h"
 #include "AirMotion.h"
 #include <chrono>
 #include "mc/world/level/BlockSource.h"
@@ -140,6 +141,7 @@ struct PlayerSlot : HandState {
     InspectionAudio audio{};
     LookMotion look{};
     GroundMotion gait{};
+    PackMovement packMovement{};
     StrideDistance stride{};
     AirMotion air{};
     Traversal traversal{};
@@ -1117,6 +1119,9 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         }
         bool airAllowed = view.sway && animate && !riding && !actor->isGliding() &&
                           !input.climbing && !input.crawling && !input.swimming && !immersed;
+        bool usePackMovement=!cfg->disableNewKeyframeMoves && airAllowed && bankForEquip &&
+                             cfg->showArms && !actor->isInWater();
+        if (!usePackMovement) state.packMovement.reset();
         if (!airAllowed || state.motionTick < 0 || tick - state.motionTick > 4) state.air = {};
         if (airAllowed) {
             if (state.motionTick != tick && (!grounded || !state.air.grounded)) {
@@ -1139,6 +1144,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             if (state.motionTick < 0 || count > 4 || count <= 0) {
                 state.look = {};
                 state.gait = {};
+                state.packMovement.reset();
                 state.traversal = {};
                 state.crawl = {};
                 count = 1;
@@ -1204,6 +1210,10 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
                 state.gait.step(side, forward, distance, sprint, grounded || (airAllowed && state.air.retainStride()),
                                 allowed, tune, lateral);
                 state.air.step(airAllowed && !grounded && cfg->enableFallArmAnimation, delta.y, fall);
+                if (usePackMovement) {
+                    state.packMovement.step(*bankForEquip,{side,forward,std::hypot(delta.x,delta.z),
+                        position.y,delta.y,sprint,grounded,actor->isFlying()});
+                }
             }
             state.motionTick = tick;
         }
@@ -1223,7 +1233,13 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
                 auto p = state.look.sample(ctx.mFrameAlpha,cfg->enableSway,!cfg->disableArmPhysics,off);
                 if (airAllowed) {
                     auto gait = state.gait.sample(ctx.mFrameAlpha,off);
-                    (off ? offTravel : travel) = state.air.travel(gait,ctx.mFrameAlpha,off);
+                    auto motion=state.air.travel(gait,ctx.mFrameAlpha,off);
+                    if (usePackMovement && state.packMovement.active()) {
+                        auto authored=state.packMovement.sample(*bankForEquip,ctx.mFrameAlpha,off);
+                        motion=Traversal::blend(glm::mat4{1},motion,
+                            cfg->disableArmPhysics ? 0.f : authored.procedural)*authored.transform(off);
+                    }
+                    (off ? offTravel : travel)=motion;
                 }
                 return p;
             };

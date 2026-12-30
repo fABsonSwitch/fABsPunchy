@@ -89,6 +89,7 @@ int check() {
     assert(start(dir));
     assert(fs::is_regular_file(file) && !registered);
     auto defaults = read();
+    assert(defaults->disableNewKeyframeMoves);
     assert(defaults->enableMod && defaults->showArms && !defaults->disableArmPhysics);
     assert(!defaults->showEmptyOffhand && !defaults->disableNativeItemPhysics &&
            !defaults->disableBoatFirstPersonAnimations);
@@ -169,7 +170,7 @@ int check() {
     assert(start(dir) && !registered && stop());
     fixture(*api);
     assert(start(dir) && registered);
-    assert(categories == 4 && flags == 21 && numbers == 5 && keyCount == 4 && saves == 1);
+    assert(categories == 4 && flags == 22 && numbers == 5 && keyCount == 4 && saves == 1);
     assert(getModels(nullptr) == 1.);
     setModels(nullptr, .2);
     setModels(nullptr, std::numeric_limits<double>::quiet_NaN());
@@ -224,7 +225,12 @@ int check() {
     for (auto& setting : general) {
         if (setting.field != &Config::enableMod) setToggle(&setting, setting.field==&Config::showEmptyOffhand);
     }
+    auto& packed=movement[0];
+    assert(packed.field==&Config::disableNewKeyframeMoves && !getToggle(&packed));
+    setToggle(&packed,1);
+    assert(getToggle(&packed) && !read()->disableNewKeyframeMoves);
     for (auto& setting : movement) setToggle(&setting, 0);
+    assert(read()->disableNewKeyframeMoves);
     auto& flame=effects[std::size(effects)-1];
     assert(flame.field==&Config::disableEnhancedFireArmEffects && getToggle(&flame));
     setToggle(&flame,0);

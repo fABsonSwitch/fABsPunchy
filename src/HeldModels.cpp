@@ -94,10 +94,14 @@ static bool drawLayers(BaseActorRenderContext& ctx, Model const& model, int tick
     auto const& foil=renderer.mGlintTexture.get();
     std::optional<mce::MaterialPtr> glint;
     std::vector<mce::Mesh> prepared;
+    // The stock leather glint material applies the dye through the colour
+    // mask instead of the vertex stream. Leave every other dyed item alone.
+    bool const leather=model.size()==1 && model.front().flags==Batch::PotionTint &&
+                       model.front().texture=="textures/models/armor/leather_1";
     if (enchanted && holder && loaded(foil) && foil.mClientTexture->mClientTexture.get() &&
-        std::ranges::all_of(model,[](Batch const& b){return !b.flags;}) &&
+        (leather || std::ranges::all_of(model,[](Batch const& b){return !b.flags;})) &&
         std::ranges::all_of(textures,[](auto const& t){return bool(t.mClientTexture->mClientTexture.get());})) {
-        constexpr auto name="entity_alphatest_glint";
+        auto const name=leather ? "entity_alphatest_change_color_glint" : "entity_alphatest_glint";
         glint.emplace(mce::RenderMaterialGroup::switchable(),HashedString(name));
         auto const& info=glint->mRenderMaterialInfoPtr.get();
         if (!info || !info->mPtr || info->mHashedName->getString()!=name) glint.reset();
@@ -119,7 +123,7 @@ static bool drawLayers(BaseActorRenderContext& ctx, Model const& model, int tick
                     local.mNextUV[0]->emplace(uv.u(v.u),uv.v(v.v));
                     local.mNextNormal->emplace(normal,0.f);
                     if (overlay) local.color(1.f,1.f,1.f,opacity);
-                    else if (model[i].flags & Batch::PotionTint)
+                    else if (!glint && (model[i].flags & Batch::PotionTint))
                         local.color(((tint>>16)&255)/255.f,((tint>>8)&255)/255.f,(tint&255)/255.f,1.f);
                     local.vertex(v.x,v.y,v.z);
                 }
@@ -161,11 +165,12 @@ static bool drawLayers(BaseActorRenderContext& ctx, Model const& model, int tick
             return draw(ctx,model,tick,tint,holder,false);
         auto restore=gsl::finally([&] {renderer.setupShaderParameters(screen,ctx,*holder,ctx.mFrameAlpha);});
         constexpr mce::Color white{1.f,1.f,1.f,1.f};
+        mce::Color const dye{((tint>>16)&255)/255.f,((tint>>8)&255)/255.f,(tint&255)/255.f,1.f};
         Vec4 uvAnim{};
         uvAnim.z=1.f;
         uvAnim.w=1.f;
         ActorShaderManager::setupShaderParameters(screen,ctx,*holder,
-            renderer._getOverlayColor(*holder,ctx.mFrameAlpha),white,white,uvAnim,1.f,ctx.mFrameAlpha,true);
+            renderer._getOverlayColor(*holder,ctx.mFrameAlpha),leather?dye:white,white,uvAnim,1.f,ctx.mFrameAlpha,true);
         for (size_t i=0;i<prepared.size();++i) {
             mce::ClientTexture const* pair[]{&textures[i].mClientTexture->mClientTexture.get(),
                                             &foil.mClientTexture->mClientTexture.get()};
