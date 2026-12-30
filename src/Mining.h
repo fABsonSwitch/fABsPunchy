@@ -2,6 +2,7 @@
 #include "ActionClips.h"
 #include <array>
 #include "MiningInput.h"
+#include "SpecialPlayback.h"
 #include "Ownership.h"
 #include "Traversal.h"
 
@@ -26,6 +27,11 @@ public:
         clips::Hand support{};
         float brace{};
     };
+    // 3.2d item.SPEAR supplies a single named mining clip rather than
+    // mining_v2 phases. Only admit the stock kinetic weapon identifiers.
+    static constexpr bool spear(std::string_view id) {
+        return SpecialPlayback::spearStage(id,0)!=0;
+    }
     static constexpr clips::Stroke stroke(std::string_view id, bool fullBlock) {
         // Supplied tuning_template.json, mining_v2 entries and default_animations.
         if (MiningInput::disabled(id)) return {};
@@ -48,7 +54,7 @@ private:
     Selection selected{};
     Phase phase{None};
     int last{-1}, trigger{-1}, began{-1}, grace{};
-    bool mining{}, held{};
+    bool mining{}, held{}, spearLoop{};
     double time{};
     float speed{1}, boost{1};
     Local source{};
@@ -61,7 +67,7 @@ private:
     }
     // A custom mining clip plays as a single loop in 3.2d. Release
     // requests the end of the current cycle rather than a mining_v2 outro.
-    Pose shears(clips::Clip const& clip, int tick, float partial, float rate, Input input, bool pressed) {
+    Pose single(clips::Clip const& clip, int tick, float partial, float rate, Input input, bool pressed) {
         if (pressed) trigger = input.triggerTick;
         if (phase == None || (phase == End && (pressed || input.destroyingBlock))) {
             phase = Loop;
@@ -82,9 +88,9 @@ private:
             }
         }
         last = tick;
-        return shearsPose(clip,tick,partial);
+        return singlePose(clip,tick,partial);
     }
-    Pose shearsPose(clips::Clip const& clip, int tick, float partial) {
+    Pose singlePose(clips::Clip const& clip, int tick, float partial) {
         auto t = time + partial*.05*speed;
         if (phase == Loop) t = std::fmod(t,clip.length);
         auto elapsed = float((double(tick-began) + partial)*.05);
@@ -106,6 +112,9 @@ private:
             return travel({part(left ? clips::LeftArm : clips::RightArm,false),
                            part(left ? clips::LeftGrip : clips::RightGrip,true)},left);
         };
+        // Only shears carry the dual_handed timeline event. The mirrored
+        // tracks on a spear serve the other main-arm preference.
+        if (spearLoop) return {pose(false),phase,float(t),true};
         return {pose(false),phase,float(t),true,pose(true),u};
     }
     static Local sample(clips::Clip const& clip, float t) {
@@ -214,8 +223,10 @@ public:
             if (c.v2 || !c.renderable || !(c.length > 0 && c.speed > 0)) return nullptr;
             return &c;
         };
-        if (id == "minecraft:shears") {
-            if (auto clip = find("shears_right")) return shears(*clip,tick,partial,rate,input,pressed);
+        spearLoop = spear(id);
+        if (spearLoop || id == "minecraft:shears") {
+            if (auto clip = find(spearLoop ? "attack_spear_v2" : "shears_right"))
+                return single(*clip,tick,partial,rate,input,pressed);
             *this = {};
             return {};
         }

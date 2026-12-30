@@ -32,6 +32,32 @@ int main(int argc,char** argv) {
     }
     auto bank = clips::Bank::read(argv[1]);
     {
+        auto const& clip = bank.clips.at("attack_spear_v2");
+        check(close(clip.speed,1.9f),"spear mining source speed");
+        for (auto id : {"minecraft:wooden_spear","minecraft:stone_spear","minecraft:copper_spear",
+                        "minecraft:iron_spear","minecraft:golden_spear","minecraft:diamond_spear",
+                        "minecraft:netherite_spear"}) {
+            Mining spear;
+            bool exact=true;
+            for(int i=0; i<100; ++i) {
+                auto s = spear.update(&bank,player,id,100+i,.25f,1,held);
+                exact &= s.active && s.phase==Mining::Loop && s.brace==0 &&
+                    close(s.time,std::fmod((i+.25f)*.05f*clip.speed,clip.length));
+            }
+            check(exact,id);
+            auto end=spear.update(&bank,player,id,201,0,1,released);
+            check(end.active && end.phase==Mining::End && end.brace==0,"spear finishes the captured cycle");
+            check(!spear.update(&bank,player,id,257,0,1,released).active,"spear exits after release");
+        }
+        auto missing=bank;
+        missing.clips.erase("attack_spear_v2");
+        Mining absent;
+        check(!absent.update(&missing,player,"minecraft:iron_spear",100,.5f,1,held).active,
+              "missing named clip does not substitute a punch");
+        check(!Mining::spear("epicfight:iron_spear") && !Mining::spear("minecraft:unknown_spear") &&
+              !Mining::spear("minecraft:trident"),"native identifiers only");
+    }
+    {
         Mining cut;
         constexpr auto shears = "minecraft:shears";
         auto const& clip = bank.clips.at("shears_right");

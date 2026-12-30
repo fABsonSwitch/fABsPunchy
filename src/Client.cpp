@@ -1500,8 +1500,10 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
                 if (attacking) emission.attack=swing.tick;
             }
         }
+        bool mineGrip = grip != Grip::Reserved ||
+            (!binding && !item.isNull() && Mining::spear(item.getTypeName()));
         bool canMine = animate && !vanillaEmpty && !switching && !use.active && !special.active && focused && !blockMain && !busy && !inspect.actor &&
-                       (item.isNull() || cfg->showArms) && grip != Grip::Reserved &&
+                       (item.isNull() || cfg->showArms) && mineGrip &&
                        secondary != Grip::Reserved && (miningEvent || digging || (attacking && grip == Grip::Blade) ||
                            ((state.mining.playing() || state.strike.playing()) && !swing.actor)) &&
                        !actor->isSpectator();
@@ -1563,11 +1565,12 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             punch=streamFrame.punch(bankForEquip.get());
         if (streamFrame.packet.kind==motion_stream::miningStroke && animate && key==carried && !busy &&
             !blocking && !blockMain && !inspect.actor && !use.active && !special.active && !vanillaEmpty &&
-            (item.isNull() || cfg->showArms) && grip!=Grip::Reserved && secondary!=Grip::Reserved) {
+            (item.isNull() || cfg->showArms) && mineGrip && secondary!=Grip::Reserved) {
             bool cube=!item.isNull() && item.mBlock && item.mBlock->mDirectData->mIsFullBlock;
             mine=streamFrame.mine(bankForEquip.get(),item.isNull()?"":item.getTypeName(),cube);
             if(mine.active){punch={};hit={};}
         }
+        if(mine.active && grip==Grip::Reserved && mineGrip) grip=Grip::General;
         if(writing){
             if(mine.active)observed=motion_stream::Access::capture(state.mining);
             else if(hit.active)observed=motion_stream::Access::capture(state.strike);

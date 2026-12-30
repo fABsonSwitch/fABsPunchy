@@ -32,6 +32,9 @@ constexpr std::uint64_t itemKey(std::string_view id) {
 }
 // Windows x64, little-endian. Clip numbers refer to the local, bounded
 // tables only. No pointers, actor names, inventory NBT or file paths.
+// Distinguish new named spear loops from the older generic mining
+// phase captures. Older readers reject this marker on mining packets.
+inline constexpr std::uint32_t spearLoopMarker=0x53505231u;
 struct Packet {
     Id start{};
     std::uint64_t main{},off{};
@@ -45,7 +48,8 @@ struct Packet {
         // Dynamic inspections keep a stable ID, never a pack index or path.
         // Older readers safely reject that optional use of the reserved word.
         bool pack=kind==inspection && index==unsigned(InspectStyle::Pack);
-        if(tick<0 || start>tick || start< -32768 || left>1 || critical>1 || (reserved!=0)!=pack)return false;
+        bool spear=kind==miningStroke && index!=Mining::Start && reserved==spearLoopMarker;
+        if(tick<0 || start>tick || start< -32768 || left>1 || critical>1 || (reserved!=0)!=(pack || spear))return false;
         if(kind==idle)return *this==Packet{};
         if(!(rate>0 && rate<=128 && entrance>=0 && entrance<=128))return false;
         if(kind==inspection){
@@ -145,6 +149,7 @@ struct Access {
         if(!owner.playing())return {};
         Packet p{};
         p.kind=miningStroke;p.start=owner.last;p.rate=owner.speed;p.index=std::uint8_t(owner.phase);
+        if(owner.spearLoop)p.reserved=spearLoopMarker;
         p.entrance=float(owner.time);
         storeBone(p,0,owner.source.arm);
         storeBone(p,7,owner.source.grip);
@@ -170,9 +175,12 @@ struct Access {
             auto c=bank->pick(name,"mining");
             return c && !c->v2 && c->renderable && c->length>0 && c->speed>0 ? c : nullptr;
         };
-        if(id=="minecraft:shears"){
+        saved.spearLoop=p.reserved==spearLoopMarker;
+        if(saved.spearLoop && !Mining::spear(id))return {};
+        if(id=="minecraft:shears" || saved.spearLoop){
             saved.began=0;
-            if(auto c=find("shears_right"))return saved.shearsPose(*c,int(p.bones[14]),float(age));
+            if(auto c=find(saved.spearLoop?"attack_spear_v2":"shears_right"))
+                return saved.singlePose(*c,int(p.bones[14]),float(age));
             return {};
         }
         auto names=Mining::stroke(id,cube);
@@ -400,7 +408,8 @@ public:
         if (p.kind==idle || p.left || p.main!=itemKey(main)) return 0;
         auto age=double(tick-p.start)+alpha(s,0.f);
         if (p.kind==miningStroke) {
-            if (age>=4. || p.index==Mining::End || main=="minecraft:shears" || MiningInput::disabled(main)) return 0;
+            if (age>=4. || p.index==Mining::End || main=="minecraft:shears" || MiningInput::disabled(main) ||
+                (p.reserved==spearLoopMarker && !Mining::spear(main))) return 0;
             start=p.start-Id(p.bones[14]);
             return 2;
         }

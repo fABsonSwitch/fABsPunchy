@@ -112,7 +112,7 @@ int main(int argc,char** argv){
             auto invalid=packet;invalid.bones[7]=1;check(!invalid.valid(recorded));
             ++fists;
         }
-        for(N id:{"","minecraft:diamond_shovel","minecraft:stone","minecraft:shears","minecraft:trident"}){
+        for(N id:{"","minecraft:diamond_shovel","minecraft:stone","minecraft:shears","minecraft:trident","minecraft:iron_spear"}){
             Mining tool;
             unsigned phases{};
             bool cube=id=="minecraft:stone";
@@ -122,6 +122,18 @@ int main(int argc,char** argv){
                 if(!live.active)continue;
                 save(Access::capture(tool),id,"",100+t);
                 phases|=1u<<live.phase;
+                check((packet.reserved==spearLoopMarker)==Mining::spear(id));
+                if(Mining::spear(id)) {
+                    check((!Playback{packet,.625}.mine(&bank,"minecraft:shears",false).active));
+                    auto bad=packet;bad.index=Mining::Start;check(!bad.valid(recorded));
+                    bad=packet;bad.reserved++;check(!bad.valid(recorded));
+                }
+                if(id.empty()) {
+                    // Older spear snapshots used the ordinary unarmed phases.
+                    auto legacy=packet;legacy.main=itemKey("minecraft:iron_spear");
+                    auto old=Playback{legacy,.625}.mine(&bank,"minecraft:iron_spear",false);
+                    check(old.active && same(old.hand,live.hand));
+                }
                 auto seen=Playback{packet,.625}.mine(&bank,id,cube);
                 check(seen.active && seen.phase==live.phase && same(seen.hand,live.hand) &&
                     same(seen.support,live.support) && std::abs(seen.brace-live.brace)<.00005f);
@@ -130,7 +142,7 @@ int main(int argc,char** argv){
                 invalid=packet;invalid.index=9;check(!invalid.valid(recorded));
                 ++strokes;
             }
-            check((phases&12)==12 && (id=="minecraft:shears" || (phases&2)));
+            check((phases&12)==12 && (id=="minecraft:shears" || Mining::spear(id) || (phases&2)));
         }
     }
     std::printf("PASS %d empty-hand and %d mining poses including release and shears\n",fists,strokes);
