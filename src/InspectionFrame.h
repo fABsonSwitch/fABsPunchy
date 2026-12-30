@@ -5,10 +5,10 @@
 namespace punchy::inspection {
 inline clips::Clip const* findClip(clips::Bank const* bank,std::string_view name,bool left=false) {
     if (!bank || name.empty()) return nullptr;
-    auto it=bank->clips.find(name);
-    if (it==bank->clips.end() || !it->second.renderable || !(it->second.length>0)) return nullptr;
-    auto const& arm=it->second.tracks[left ? clips::LeftArm : clips::RightArm];
-    return arm.position.empty() && arm.rotation.empty() ? nullptr : &it->second;
+    auto selected=bank->pick(name,name.starts_with("sword_inspect")?"triggerable":"inspect",left);
+    if (!selected || !selected->renderable || !(selected->length>0)) return nullptr;
+    auto const& arm=selected->tracks[left ? clips::LeftArm : clips::RightArm];
+    return arm.position.empty() && arm.rotation.empty() ? nullptr : selected;
 }
 
 // Native items and baked models share the same shoulder and wrist. Leave

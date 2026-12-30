@@ -168,9 +168,9 @@ public:
         last = tick;
         clips::Clip const* current{};
         if (!action.name.empty()) {
-            auto it = bank->clips.find(action.name);
-            if (it != bank->clips.end() && it->second.renderable && !it->second.v2 && it->second.length > 0)
-                current = &it->second;
+            auto selected=bank->pick(action.name,"attack");
+            if (selected && selected->renderable && !selected->v2 && selected->length>0)
+                current=selected;
             else action = {};
         }
         input.playing = current && elapsed(tick)*action.speed < current->length;

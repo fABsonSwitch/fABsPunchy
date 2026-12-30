@@ -42,11 +42,11 @@ private:
         return kind == Use::Eat ? Set{"eat_start","eat_loop","eat_end"} :
                                  Set{"drink_start","drink_loop","drink_end"};
     }
-    static Tracks tracks(clips::Bank const& bank, Set group) {
+    Tracks tracks(clips::Bank const& bank, Set group) const {
         auto get = [&](Name name) -> clips::Clip const* {
-            auto it=bank.clips.find(name);
-            if (it == bank.clips.end()) return nullptr;
-            auto const& clip=it->second;
+            auto selected=bank.pick(name,name.starts_with("eat_")?"eating":"drinking",left);
+            if (!selected) return nullptr;
+            auto const& clip=*selected;
             return clip.renderable && !clip.v2 && clip.length > 0 && std::isfinite(clip.length) &&
                 clip.speed > 0 && std::isfinite(clip.speed) ? &clip : nullptr;
         };

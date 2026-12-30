@@ -1,5 +1,6 @@
 #pragma once
 
+#include "MixPreferences.h"
 #include <filesystem>
 #include <map>
 #include <memory>
@@ -46,6 +47,7 @@ struct Config {
     float sprintArmSwingSpeed{}; // Zero is the normal pace.
     // Windows virtual keys. Leave the reworked sword action unbound to avoid G conflicts.
     int inspectKey{'I'}, inspectOldKey{'J'}, inspectReworkKey{}, editorKey{'P'};
+    mix::Preferences animationMix;
     std::vector<std::string> itemBlacklist;
     // Derived from the exact minecraft:air sentinel, outside wildcard matching.
     bool emptyHandVanilla{};
@@ -59,6 +61,6 @@ struct Config {
 
 // Keep a single immutable snapshot for all decisions in a render pass.
 std::shared_ptr<Config const> read() noexcept;
-bool start(std::filesystem::path const& configDir) noexcept;
+bool start(std::filesystem::path const& configDir,std::vector<mix::Row> rows={}) noexcept;
 bool stop() noexcept;
 } // namespace punchy::settings

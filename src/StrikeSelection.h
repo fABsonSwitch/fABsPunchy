@@ -39,9 +39,9 @@ class StrikeSelection {
     }
 
     static clips::Clip const* find(clips::Bank const& bank, Name name) {
-        auto it = bank.clips.find(name);
-        if (it == bank.clips.end()) return nullptr;
-        auto const& clip = it->second;
+        auto selected=bank.pick(name,"attack");
+        if (!selected) return nullptr;
+        auto const& clip=*selected;
         return clip.renderable && clip.length > 0 && clip.speed > 0 ? &clip : nullptr;
     }
 

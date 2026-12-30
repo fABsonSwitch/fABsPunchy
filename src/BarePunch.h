@@ -61,13 +61,12 @@ public:
             *this = {};
             return {};
         }
-        auto it = bank->clips.find("new_punch_attack");
-        if (it == bank->clips.end() || !it->second.renderable || !(it->second.length > 0) ||
-            !(it->second.speed > 0)) {
+        auto selected=bank->pick("new_punch_attack","attack");
+        if (!selected || !selected->renderable || !(selected->length>0) || !(selected->speed>0)) {
             *this = {};
             return {};
         }
-        auto const& clip = it->second;
+        auto const& clip=*selected;
         if (owner != actor || tick < lastTick || event.tick < seen) *this = {};
         owner = actor;
         lastTick = tick;

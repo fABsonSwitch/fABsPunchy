@@ -41,9 +41,10 @@ template <class Library> bool matched(Library const& bank, Name id) {
 
 inline clips::Clip const* find(clips::Bank const& bank, Name name) {
     if (name.empty()) return nullptr;
-    auto i = bank.clips.find(name);
-    if (i==bank.clips.end()) return nullptr;
-    auto const& c = i->second;
+    auto selected=bank.pick(name,name.starts_with("throwing_pose_")?"handin":
+        name.starts_with("throw_potions_")?"useitem":"usedrink",name.ends_with("_left"));
+    if (!selected) return nullptr;
+    auto const& c=*selected;
     return c.potionSource && c.renderable && !c.v2 && c.length>0 && std::isfinite(c.length) &&
            c.speed>0 && std::isfinite(c.speed) ? &c : nullptr;
 }

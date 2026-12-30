@@ -227,6 +227,20 @@ Config decode(Json const& data) {
     if (data.contains("itemBlacklist")) data.at("itemBlacklist").get_to(c.itemBlacklist);
     updateEmptyHand(c);
     if (data.contains("blacklistApplyDualHanded")) data.at("blacklistApplyDualHanded").get_to(c.blacklistApplyDualHanded);
+    auto& m=c.animationMix;
+    auto packs=[&](Text key,auto& dst) {
+        if (!data.contains(key) || !data.at(key).is_object()) return;
+        for (auto const& [id,entry]:data.at(key).items()) {
+            if (!entry.is_string()) continue;
+            auto source=mix::option(entry.get<std::string>());
+            if (source!=mix::inherit) dst[mix::clean(id)]=std::move(source);
+        }
+    };
+    packs("animationPackSelections",m.animationPackSelections);
+    packs("animationPackTypeSelections",m.animationPackTypeSelections);
+    if (data.contains("mixSpecificForceOverride") && data.at("mixSpecificForceOverride").is_object())
+        for (auto const& [id,flag]:data.at("mixSpecificForceOverride").items())
+            if (flag==true) m.mixSpecificForceOverride[mix::clean(id)]=true;
     return c;
 }
 void encode(Json& data, Config const& c) {
@@ -240,6 +254,12 @@ void encode(Json& data, Config const& c) {
     data["items3D"] = c.items3D;
     data["itemBlacklist"] = c.itemBlacklist;
     data["blacklistApplyDualHanded"] = c.blacklistApplyDualHanded;
+    auto saveMix=[&](Text key,auto const& values) {
+        if (!values.empty() || data.contains(key)) data[key]=values;
+    };
+    saveMix("animationPackSelections",c.animationMix.animationPackSelections);
+    saveMix("animationPackTypeSelections",c.animationMix.animationPackTypeSelections);
+    saveMix("mixSpecificForceOverride",c.animationMix.mixSpecificForceOverride);
 }
 
 // Only menu changes and file I/O use this mutex. The render and swing
@@ -365,6 +385,40 @@ struct Menu {
     ~Menu() { if (dll) FreeLibrary(dll); }
 };
 
+std::vector<mix::Row> mixRows;
+int64_t getMix(void* user) {
+    auto const& row=*static_cast<mix::Row*>(user);
+    auto snapshotNow=read();
+    auto const& prefs=snapshotNow->animationMix;
+    auto option=mix::Preferences::choice(row.mode==mix::Row::Pack?prefs.animationPackSelections:
+                                        prefs.animationPackTypeSelections,row.key);
+    auto i=std::find(row.options.begin(),row.options.end(),option);
+    return i==row.options.end()?0:i-row.options.begin();
+}
+void setMix(void* user,int64_t index) {
+    auto const& row=*static_cast<mix::Row*>(user);
+    if (index<0 || std::size_t(index)>=row.options.size()) return;
+    edit([&](Config& c) {
+        auto& prefs=c.animationMix;
+        auto const& id=row.options[std::size_t(index)];
+        if (row.mode==mix::Row::Pack) prefs.setPack(row.key,id);
+        else {
+            auto parent=prefs.choice(prefs.animationPackSelections,row.slot);
+            prefs.setAction(row.key,id,parent==mix::inherit?mix::Text(row.parent):parent);
+        }
+    });
+}
+int getMixForce(void* user) {
+    return read()->animationMix.forced(static_cast<mix::Row*>(user)->key);
+}
+void setMixForce(void* user,int value) {
+    edit([&](Config& c) {
+        auto const& key=static_cast<mix::Row*>(user)->key;
+        auto& flags=c.animationMix.mixSpecificForceOverride;
+        if (value) flags[key]=true;
+        else flags.erase(key);
+    });
+}
 bool configure(Api const& api) {
     if (!api.beginScreen || !api.addCategory || !api.addBool || !api.addFloat || !api.addString ||
         !api.addEnum || !api.addButton || !api.setOnSave || !api.beginScreen(mod, "fABs Punchy!")) return false;
@@ -393,6 +447,18 @@ bool configure(Api const& api) {
     for (auto& b : binds)
         if (!api.addEnum(mod, b.id, b.label, "Choose Unbound to disable. Reusing a key swaps the two bindings.",
                          keys.choices.c_str(), getKey, setKey, &b)) return false;
+    if (!mixRows.empty()) {
+        if (!api.addCategory(mod,"animationMix","Mix animation packs")) return false;
+        for (auto& r:mixRows) {
+            if (r.mode==mix::Row::Force) {
+                if (!api.addBool(mod,r.id.c_str(),r.label.c_str(),"Use this item's animation choices instead of its family.",
+                                 getMixForce,setMixForce,&r)) return false;
+            } else if (!api.addEnum(mod,r.id.c_str(),r.label.c_str(),
+                r.mode==mix::Row::Pack?"Changing the pack clears this row's action overrides.":
+                                       "Choose a pack for this action only.",
+                r.values.c_str(),getMix,setMix,&r)) return false;
+        }
+    }
     return api.setOnSave(mod, save, nullptr) != 0;
 }
 
@@ -421,8 +487,9 @@ bool load(std::filesystem::path const& dir) {
 
 std::shared_ptr<Config const> read() noexcept { return snapshot.load(); }
 
-bool start(std::filesystem::path const& dir) noexcept {
+bool start(std::filesystem::path const& dir,std::vector<mix::Row> rows) noexcept {
     if (registered) return true;
+    mixRows=std::move(rows);
     try {
         if (!load(dir)) {
             warn("Cannot access punchy_config.json. Check the config directory.");

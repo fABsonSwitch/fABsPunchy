@@ -123,10 +123,10 @@ private:
     PassProfile profile{},origin{};
     double easeStart{-1};
     std::array<float,3> launch{},catchAt{};
-    static Clip const* find(clips::Bank const& bank,std::string_view name) {
-        auto it=bank.clips.find(name);
-        if(it==bank.clips.end())return nullptr;
-        auto const& c=it->second;
+    static Clip const* find(clips::Bank const& bank,std::string_view name,bool left=false) {
+        auto selected=bank.pick(name,name=="hand_out"?"handout":"handin",left);
+        if (!selected) return nullptr;
+        auto const& c=*selected;
         return !c.v2 && c.renderable && c.length>0 && c.speed>0 &&
             std::isfinite(c.length) && std::isfinite(c.speed)?&c:nullptr;
     }
@@ -300,7 +300,6 @@ public:
             equip[1].observe(0,drawn.off,held.off);
             return sample(*bank,now,tick,held.off!=-1);
         }
-        auto lower=find(*bank,"hand_out"),ordinary=find(*bank,"hand_in");
         Pose out;
         for(int i=0;i<2;++i) {
             auto& e=equip[i];
@@ -319,7 +318,8 @@ public:
                 continue;
             }
             auto name=raiseName(i?offKind:mainKind);
-            auto raise=name=="hand_in"?ordinary:find(*bank,name);
+            auto lower=find(*bank,"hand_out",i!=0),ordinary=find(*bank,"hand_in",i!=0);
+            auto raise=name=="hand_in"?ordinary:find(*bank,name,i!=0);
             if(!raise){raise=ordinary;name="hand_in";}
             if(!lower && !raise) {
                 blend[i]={};

@@ -65,10 +65,10 @@ private:
     double fading{-1};
     Pose release{};
 
-    static clips::Clip const* find(clips::Bank const& bank,Name name) {
-        auto it=bank.clips.find(name);
-        if (it==bank.clips.end()) return nullptr;
-        auto const& c=it->second;
+    clips::Clip const* find(clips::Bank const& bank,Name name) const {
+        auto selected=bank.pick(name,{},left);
+        if (!selected) return nullptr;
+        auto const& c=*selected;
         return c.renderable && c.length>0 && c.speed>0 && std::isfinite(c.length) &&
             std::isfinite(c.speed) ? &c : nullptr;
     }

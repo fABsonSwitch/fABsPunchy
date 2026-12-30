@@ -69,11 +69,11 @@ private:
     Selection owner{};
     int last{-1}, seen{-1}, acceptFrom{};
 
-    static clips::Clip const* find(clips::Bank const& bank, Name name) {
+    static clips::Clip const* find(clips::Bank const& bank, Name name,bool left=false) {
         if (name.empty()) return nullptr;
-        auto i = bank.clips.find(name);
-        if (i == bank.clips.end()) return nullptr;
-        auto const& c = i->second;
+        auto selected=bank.pick(name,name.starts_with("throw_fishing") || name.starts_with("pull_fishing")?"fishingrod":"useitem",left);
+        if (!selected) return nullptr;
+        auto const& c=*selected;
         return c.renderable && c.v2==(name=="use_horn") && c.length > 0 && std::isfinite(c.length) &&
             c.speed > 0 && std::isfinite(c.speed) ? &c : nullptr;
     }
@@ -137,7 +137,7 @@ public:
         }
         last = tick;
         owner = key;
-        auto clip = find(*bank,action.name);
+        auto clip = find(*bank,action.name,action.left);
         if (action.name.starts_with("throw_potions_") &&
             (!potionMesh || !potions::find(*bank,action.name))) clip = nullptr;
         if (!clip || action.left != input.left) {
@@ -151,7 +151,7 @@ public:
                 auto alternate=potions::throwing(id,input.left);
                 if (potions::find(*bank,alternate)) name=alternate;
             }
-            auto next = find(*bank,name);
+            auto next = find(*bank,name,input.left);
             if (next && tick-seen <= (input.fallback ? 18 : 25)) {
                 auto previous = clip ? sample(*bank,*clip,seen,idle) : Pose{};
                 if (!previous.active && idle && name=="throw_potions_right") {

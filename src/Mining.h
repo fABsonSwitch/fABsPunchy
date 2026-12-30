@@ -203,9 +203,9 @@ public:
         }
         auto names = stroke(id,input.fullBlock);
         auto find = [&](std::string_view name) -> clips::Clip const* {
-            auto it = bank->clips.find(name);
-            if (it == bank->clips.end()) return nullptr;
-            auto const& c = it->second;
+            auto selected=bank->pick(name,"mining");
+            if (!selected) return nullptr;
+            auto const& c=*selected;
             if (c.v2 || !c.renderable || !(c.length > 0 && c.speed > 0)) return nullptr;
             return &c;
         };

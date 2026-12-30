@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <map>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -37,12 +38,29 @@ struct Hand {
     glm::mat4 arm{1}, item{1};
     bool itemVisible{true};
 };
+struct Bank;
+// Limit optional animation choices to the current first-person draw.
+// Other threads, pointer owners and stock-only calls use the original bank.
+struct MixLookup {
+    inline static thread_local MixLookup const* active{};
+    Bank const* bank{};
+    virtual Clip const* lookup(std::string_view,std::string_view,bool) const=0;
+protected:
+    ~MixLookup()=default;
+};
 struct Bank {
     Rig rig;
     std::map<std::string, Clip, std::less<>> clips;
     std::map<std::string, Clip, std::less<>> eventsOnly;
     std::size_t keys{};
     static Bank read(std::filesystem::path const& root);
+    Clip const* pick(std::string_view name,std::string_view type={},bool off=false) const {
+        auto mix=MixLookup::active;
+        if (mix && mix->bank==this)
+            if (auto clip=mix->lookup(name,type,off)) return clip;
+        auto found=clips.find(name);
+        return found==clips.end()?nullptr:&found->second;
+    }
     // Delta from the bind pose in model pixels. No live matrix is inverted.
     Hand sample(Clip const& clip, float time, bool left) const;
 };

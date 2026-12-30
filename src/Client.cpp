@@ -31,6 +31,7 @@
 #include "GroundMotion.h"
 #include "PackMovement.h"
 #include "AirMotion.h"
+#include "AnimationMixLoader.h"
 #include "HeldMaterialMotion.h"
 #include <chrono>
 #include "mc/world/level/BlockSource.h"
@@ -140,6 +141,7 @@ namespace client {
 std::atomic_bool enabled{};
 std::atomic_bool hasInspectionAudio{};
 std::atomic<std::shared_ptr<clips::Bank const>> library{};
+std::atomic<std::shared_ptr<mix::Catalog const>> firstPersonMix{};
 std::atomic<std::shared_ptr<models::Library const>> meshes{};
 std::mutex swingMutex;
 struct PlayerSlot : HandState {
@@ -758,6 +760,15 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         }
     }
     auto bankForEquip = library.load();
+    auto packs=firstPersonMix.load();
+    mix::Scope animationMix(packs.get(),cfg->animationMix,bankForEquip.get());
+    auto mixHand=[&](ItemStack const& held,bool left) {
+        if (!packs) return;
+        animationMix.use(held.isNull()?std::string_view{}:std::string_view(held.getTypeName()),left,
+            !held.isNull() && held.mBlock && held.mBlock->mDirectData->mIsFullBlock);
+    };
+    mixHand(actor->getCarriedItem(),false);
+    mixHand(actor->getOffhandSlot(),true);
     int potionTicks=-1;
     if (remaining>0 && cfg->items3D && cfg->showArms) {
         auto const& active=*actor->mItemInUse;
@@ -810,6 +821,8 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     auto const& item = consumption.visual && !consume.left ? *consumption.visual :
                        selectedVisual ? actual : *main.mItem;
     key=selection(*actor,item);
+    mixHand(item,false);
+    mixHand(other,true);
     using Scope = settings::Config::Scope;
     auto rule = item.isNull() ? Scope::None : cfg->exclusion(item.getTypeName());
     auto offRule = other.isNull() ? Scope::None : cfg->exclusion(other.getTypeName());
@@ -2770,7 +2783,18 @@ public:
     }
     bool enable() {
         if (enabled) return true;
-        if (!settings::start(ll::mod::NativeMod::current()->getConfigDir()))
+        std::vector<mix::Row> choices;
+        firstPersonMix.store(nullptr);
+        try {
+            auto packs=mix::load(ll::mod::NativeMod::current()->getConfigDir()/"first"/"mix");
+            if (packs) {
+                choices=std::move(packs->rows);
+                firstPersonMix.store(std::move(packs));
+            }
+        } catch (...) {
+            ll::mod::NativeMod::current()->getLogger().warn("Cannot load optional animation packs. Using built-in motions.");
+        }
+        if (!settings::start(ll::mod::NativeMod::current()->getConfigDir(),std::move(choices)))
             ll::mod::NativeMod::current()->getLogger().warn("Some settings are unavailable");
         auto& mod = *ll::mod::NativeMod::current();
         try {
@@ -2867,6 +2891,7 @@ public:
         if (mapPhoto && mapRender::Photo::unhook()) mapPhoto=false;
         fishing::tip.store(nullptr);
         if (rodLine && RodLine::unhook()) rodLine=false;
+        firstPersonMix.store(nullptr);
         library.store(nullptr);
         hasInspectionAudio.store(false);
         itemLights.store(nullptr);
