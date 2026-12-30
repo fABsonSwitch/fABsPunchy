@@ -75,7 +75,9 @@ public:
 
 // Visual playback for the supplied first-person attacks. Each track is
 // sampled in its own bind space before the item inherits shoulder travel.
+namespace motion_stream { struct Access; }
 class StrikePlayback {
+    friend struct motion_stream::Access;
     using Name = std::string_view;
     struct Bone {
         glm::vec3 position{0};

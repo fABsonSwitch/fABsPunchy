@@ -22,7 +22,7 @@ if ($checksum.TrimEnd() -cne "$($hash.ToLowerInvariant())  $($zip.Name)") {
 $mod = 'fABsPunchy'
 $pack = 'resource_packs/Punchy'
 $files = @(
-    'manifest.json', "$mod.dll", 'icon.png', "$pack/manifest.json", "$pack/pack_icon.png",
+    'manifest.json', "$mod.dll", 'icon.png', 'Playback-MIT.txt', "$pack/manifest.json", "$pack/pack_icon.png",
     "$pack/animations/fabs_punchy.json", "$pack/render_controllers/fabs_punchy.json",
     "$pack/animation_controllers/fabs_punchy.json"
 )
@@ -87,6 +87,7 @@ try {
     foreach ($file in $files) {
         $source = if ($file.StartsWith("$pack/")) { "$root/$file" } else { "$root/bin/$mod/$file" }
         if ($file -ceq 'icon.png' -or $file -ceq "$pack/pack_icon.png") { $source = "$root/icon.png" }
+        if ($file -ceq 'Playback-MIT.txt') { $source = "$root/src/third_party/playback/LICENSE" }
         if ($LocalClips -and $file.StartsWith("config/first/")) {
             $source = Join-Path $LocalClips $file.Substring("config/first/".Length)
         }

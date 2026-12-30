@@ -131,6 +131,7 @@
 #include "HandEditor.h"
 #include "ItemParticles.h"
 #include "ItemGlow.h"
+#include "ReplayClient.h"
 
 #ifndef LL_PLAT_C
 #error fABsPunchy requires the LeviLamina client SDK
@@ -687,6 +688,10 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     auto slot = unsigned(screen.subClientId);
     if (slot >= slots.size()) return draw();
     auto& particlesView=particleViews[slot];
+    auto const stream=slot==0 && third::first==1 ? motion_stream::state() : PlaybackState{};
+    bool const replay=motion_stream::active(stream);
+    bool const writing=motion_stream::recording(stream);
+    motion_stream::Packet observed{};
     if(paddlePass::previous[slot].last.vehicle)paddlePass::previous[slot]={};
     struct PropScope {
         InspectProp& cache;
@@ -694,6 +699,24 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         ~PropScope() { if (!visible) cache.clear(); }
     } propScope{props[slot]};
     auto* actor = ctx.mClientInstance.getLocalPlayer();
+#ifdef PUNCHY_REPLAY_DIAGNOSTICS
+    if (replay || writing) {
+        static thread_local PlaybackState before{};
+        if (before.flags!=stream.flags || before.cameraMode!=stream.cameraMode ||
+            before.seekGeneration!=stream.seekGeneration || before.followedActorRuntimeId!=stream.followedActorRuntimeId) {
+            auto* cameraActor=ctx.mClientInstance.getCameraActor();
+            if (!cameraActor)cameraActor=ctx.mClientInstance.getCameraTargetActor();
+            motion_stream::diagnostic().info(
+                "PUNCHY_REPLAY view tick={} flags={} camera={} gen={} followed={} recorded={} local={} target={} spectator={}",
+                stream.currentTick,stream.flags,stream.cameraMode,stream.seekGeneration,
+                stream.followedActorRuntimeId,stream.recordedPlayerRuntimeId,
+                actor&&actor->hasRuntimeID()?std::int64_t(actor->getRuntimeID().rawID):0,
+                cameraActor&&cameraActor->hasRuntimeID()?std::int64_t(cameraActor->getRuntimeID().rawID):0,
+                actor&&actor->isSpectator());
+            before=stream;
+        }
+    }
+#endif
     if (!actor || !actor->hasRuntimeID() || !actor->isAlive() || actor->isSleeping() ||
         actor->isSpectator()) {
         std::lock_guard lock(swingMutex);
@@ -706,14 +729,14 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         return draw();
     }
     auto cfg = settings::read();
-    bool focused = slot == 0 && ctx.mClientInstance.getMouseGrabbed() &&
+    bool focused = !replay && slot == 0 && ctx.mClientInstance.getMouseGrabbed() &&
                    ctx.mClientInstance.isInGameInputEnabled();
     unsigned pressed{};
     if (!slot) {
         auto keys=shortcutKeys(*cfg);
         unsigned physical{};
         for (unsigned i=0;i<keys.size();++i)
-            if (keys[i] && (GetAsyncKeyState(keys[i])&0x8000)) physical|=1u<<i;
+            if (!replay && keys[i] && (GetAsyncKeyState(keys[i])&0x8000)) physical|=1u<<i;
         auto owner=focused && cfg->enableMod ? std::uint64_t(actor->getRuntimeID().rawID) : 0;
         bool keyboardLook=false;
         if (owner && ShortcutInput::hasLookKey(keys)) {
@@ -953,6 +976,10 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             }
         }
     }
+    auto streamFrame=replay && (view.owner==Owner::Build || view.owner==Owner::Standalone) && !binding ?
+        motion_stream::channel.resolve(stream,ctx.mFrameAlpha,
+            item.isNull()?"":item.getTypeName(),other.isNull()?"":other.getTypeName()) :
+        motion_stream::Playback{};
     bool const freeLeft=cfg->showEmptyOffhand && cfg->showArms && !blockMain && !blockOff &&
         !binding && other.isNull() && actor->getOffhandSlot().isNull() &&
         (view.owner==Owner::Standalone || view.owner==Owner::Build || view.owner==Owner::Idle);
@@ -1023,6 +1050,11 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             grip == Grip::General ? item.getTypeName() : "",
             secondary == Grip::General ? other.getTypeName() : "",
             ctx.mFrameAlpha, motion_detail::tuning(*cfg,false).rate,drawState);
+        if (streamFrame.packet.kind==motion_stream::inspection && animate && key==carried &&
+            !busy && !blocking && !blockMain && !blockOff && cfg->showArms) {
+            inspect=streamFrame.inspect(key.actor,grip,offShield?Grip::General:secondary,
+                item.isNull()?"":item.getTypeName(),other.isNull()?"":other.getTypeName());
+        }
         if (inspect.actor && !inspect.offhand && !blockMain && (other.isNull() || !blockOff))
             inspectClip=inspection::findClip(bankForEquip.get(),inspect.clipName());
         if (inspect.offhandClip() && !blockMain && !blockOff && !other.isNull() && cfg->showArms &&
@@ -1047,7 +1079,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             secondaryStack.getId()==other.getId() && (remaining>0 ? offUsing : blocking && !mainGuard);
         bool released=selected.isNull() && item.getTypeName()=="minecraft:trident" && !remaining;
         auto* interaction=ctx.mClientInstance.getInput();
-        bool useHeld=interaction && interaction->mInteractActive;
+        bool useHeld=!replay && interaction && interaction->mInteractActive;
         if (!consume.active && animate && cfg->showArms && bankForEquip && !blockMain && !blockOff && !binding &&
             !inspect.actor && (key==carried || offGuard || released) && !actor->mDestroyingBlock &&
             !(state.attackEvent && state.swing.actor == key.actor && state.swing.tick >= tick-1)) {
@@ -1410,6 +1442,13 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
                 motion_detail::tuning(*cfg,false).rate,{strikeTick,strikeCritical,cube,false,grounded});
             if (hit.active && grip == Grip::Reserved) grip = Grip::General;
         } else state.strike.cancel();
+        if (streamFrame.packet.kind==motion_stream::strike && animate && key==carried && !busy &&
+            !blocking && !blockMain && !inspect.actor && !mine.active && !use.active && !special.active &&
+            !item.isNull() && cfg->showArms && secondary!=Grip::Reserved && strikeItem(item.getTypeName())) {
+            hit=streamFrame.hit(bankForEquip.get());
+            if (hit.active && grip==Grip::Reserved) grip=Grip::General;
+        }
+        if (writing && hit.active) observed=motion_stream::Access::capture(state.strike);
         auto weapon=Change::kind(item.getTypeName());
         auto offWeapon=Change::kind(other.getTypeName());
         // Keep the last observed hands through draws, charges and drinks.
@@ -1591,7 +1630,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         if (inspect.actor && hasInspectionAudio.load()) {
             auto progress=inspect.progress(Frame{tick,ctx.mFrameAlpha},motion_detail::tuning(*cfg,false).rate);
             inspectionSounds=state.audio.sample(inspect,inspect.offhand ? offhandClip : inspectClip,
-                                                progress,cfg->inspectVolume);
+                                                progress,inspect.replayProgress>=0.f?0.f:cfg->inspectVolume);
         } else state.audio={};
     }
     if (!animate || special.hideHands || (blocking && !special.active) ||
@@ -1659,7 +1698,11 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         grip, swing.forFrame(key.actor, tick),
         actor->mOAttackAnim, actor->mAttackAnim, main.mPreviousHeight, main.mHeight, view.sway
     };
-    if(change.mainActive)frame.previousSwing=frame.swing=0.f;
+    bool const streamRod=replay && stream.cameraMode==PLAYBACK_CAMERA_FIRST_PERSON &&
+        stream.followedActorRuntimeId && customModel && !binding && !item.isNull() &&
+        item.getTypeName()==fishing::rod && !blockMain && !busy && !selectedVisual &&
+        (frame.previousSwing || frame.swing) && !special.active;
+    if(change.mainActive || inspect.replayProgress>=0.f || streamRod)frame.previousSwing=frame.swing=0.f;
     if (selectedVisual || change.mainActive || lanternMain || (ready.active && !ready.left)) frame.previousHeight = frame.height = 1.f;
     Pose motion{}, offMotion{};
     float brace{};
@@ -2294,7 +2337,28 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     }
     // The baked mesh and the skin already share the sampled wrist motion.
     // Keep Bedrock's additional attack rotation out of this draw alone.
-    pass.ownsAttack = pass.useArmFrame && (change.mainActive || hit.active || mine.active || punch.active || special.active || use.active || consume.active);
+    pass.ownsAttack = pass.useArmFrame && (change.mainActive || hit.active || mine.active || punch.active ||
+        special.active || use.active || consume.active || streamRod || inspect.replayProgress>=0.f);
+#ifdef PUNCHY_REPLAY_DIAGNOSTICS
+    if (writing || replay) {
+        static thread_local std::int64_t previousTick=-1;
+        bool rod=!item.isNull() && item.getTypeName()==fishing::rod;
+        if(previousTick!=stream.currentTick && (rod || inspect.actor || hit.active || streamFrame.packet.kind!=motion_stream::idle)){
+            motion_stream::diagnostic().info(
+                "PUNCHY_REPLAY draw tick={} item={} owner={} layer={} inspect={} strike={} rod={} swing={} prior={} owns={} special={} models={}",
+                stream.currentTick,item.isNull()?"":item.getTypeName(),unsigned(view.owner),unsigned(streamFrame.packet.kind),
+                unsigned(inspect.style),hit.active,rod,float(actor->mAttackAnim),float(actor->mOAttackAnim),pass.ownsAttack,
+                unsigned(special.action),pass.modelsEnabled);
+            previousTick=stream.currentTick;
+        }
+    }
+#endif
+    if(writing && !screen.isDrawingUI && !screen.isDrawingPersistentUIElement && !ctx.mIsRenderingOnMap){
+        if(inspect.actor)observed=motion_stream::Access::capture(inspect,motion_detail::tuning(*cfg,false).rate);
+        if((view.owner!=Owner::Build && view.owner!=Owner::Standalone) || pass.binding)observed={};
+        motion_stream::channel.capture(stream,std::int64_t(key.actor),tick,observed,
+            item.isNull()?"":item.getTypeName(),other.isNull()?"":other.getTypeName());
+    }
     // The literal air exclusion keeps empty-hand punches and idle native.
     // Dedicated two-hand actions and handovers still own both wrists.
     if ((vanillaEmpty || nativePaper) && !pass.authored && !inspect.actor && !pass.handoff && !pass.changingMain &&
@@ -2874,6 +2938,7 @@ public:
             (arm = arm || ArmModel::hook() >= 0) &&
             (held = held || HeldItem::hook() >= 0) &&
             (first = first || FirstPerson::hook() >= 0)) {
+            motion_stream::start();
             keyboard = ll::event::EventBus::getInstance().emplaceListener<ll::event::KeyInputEvent>(onKey,ll::event::EventPriority::Low);
             enabled = true;
             return true;
@@ -2884,6 +2949,7 @@ public:
     }
     bool disable() {
         enabled = false;
+        bool streamStopped=motion_stream::stop();
         bool usesStopped=useHooks.disable();
         bool boatStopped=paddlePass::stop();
         bool fireStopped=flameOverlay::stop();
@@ -2918,7 +2984,7 @@ public:
         effects::states = {};
         for (auto& prop : props) prop.clear();
         bool editorStopped = editor::stop();
-        return settings::stop() && fireStopped && boatStopped && usesStopped && editorStopped && !keyboard && !first && !held && !arm && !swing && !environment && !mountView && !worldBow && !worldItems && !rodLine && !mapPhoto && !mapMesh;
+        return streamStopped && settings::stop() && fireStopped && boatStopped && usesStopped && editorStopped && !keyboard && !first && !held && !arm && !swing && !environment && !mountView && !worldBow && !worldItems && !rodLine && !mapPhoto && !mapMesh;
     }
 };
 } // namespace client

@@ -75,7 +75,7 @@ def binary(raw, version):
             and raw[pe+23] & 0x20 and raw[pe+24:pe+26] == b"\x0b\x02", "expected an x64 DLL")
     require(b"ll_mod_load\0" in raw and f"{MOD} {version} |".encode() in raw, "wrong DLL build")
     text = raw.lower().replace(b"\0", b"")
-    require(not re.search(rb"qa\d{2,4}[a-z]?\d?[-._ ]|motion samples views|check grip|tune\.txt|[a-z]:[\\/]+users[\\/]", text),
+    require(not re.search(rb"qa\d{2,4}[a-z]?\d?[-._ ]|motion samples views|punchy_replay |punchy_world |check grip|tune\.txt|[a-z]:[\\/]+users[\\/]", text),
             "diagnostic or private path in DLL")
 
 
@@ -233,7 +233,8 @@ def models(files):
         images.update(held_glow.validate(data))
         require(json.loads(data).keys() <= held, "lights without corresponding models")
         optional.add(held_glow.NAME)
-    require(images == files.keys() - FILES - SOUNDS - optional, "missing or unreferenced item texture")
+    require(images == files.keys() - FILES - SOUNDS - optional - {"Playback-MIT.txt"},
+            "missing or unreferenced item texture")
     for name in images:
         raw = files[name]
         require(raw.startswith(PNG) and TEXTURES + sha256(raw).hexdigest()[:24] + ".png" == name,
@@ -271,7 +272,7 @@ def read_zip(path, version, previous=False):
                 raw = entry.filename
                 require(raw == entry.orig_filename and raw.startswith(MOD + "/"), "invalid installation root")
                 name = raw[len(MOD)+1:]
-                require(name in FILES or name in SOUNDS or name in ("config/held_glow.json", "config/held.pose", "config/held_third_left.pose") or
+                require(name in FILES or name in SOUNDS or name in ("Playback-MIT.txt", "config/held_glow.json", "config/held.pose", "config/held_third_left.pose") or
                         re.fullmatch(TEXTURES + r"[a-f0-9]{24}\.png", name),
                         "unexpected or unsafe path " + repr(raw))
                 require(name.casefold() not in seen, "duplicate Windows path")
@@ -315,6 +316,8 @@ def check(version, root=ROOT, archive=None, previous=None):
     place, preserve = launcher(root, version)
     path = archive or root / "build" / "dist" / f"{MOD}-{version}-client.zip"
     files, current, digest = read_zip(path, version)
+    require(files.get("Playback-MIT.txt") == (root / "src/third_party/playback/LICENSE").read_bytes(),
+            "missing or stale Playback SDK notice")
     icon = (root / "icon.png").read_bytes()
     require(icon.startswith(PNG) and len(icon) >= 24 and struct.unpack_from(">II", icon, 16) == (1024, 1024)
             and all(files[name] == icon for name in ICONS)

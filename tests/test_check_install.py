@@ -53,6 +53,7 @@ def fixture():
     files = {ci.DLL: bytes(pe) + b"ll_mod_load\0fABsPunchy 0.1.0-dev.75 |",
              "manifest.json": encoded(native), ci.TEXTURES + digest + ".png": image}
     files.update(dict.fromkeys(ci.ICONS, icon))
+    files["Playback-MIT.txt"] = (ci.ROOT / "src/third_party/playback/LICENSE").read_bytes()
     files.update(dict.fromkeys(ci.PACK_JSON, b"{}"))
     files[ci.PACK + "manifest.json"] = encoded(dict(format_version=2,
         header=dict(uuid="4353811c-aabc-4d1d-ab59-040039275fdd", version=[0, 1, 75]),
@@ -126,6 +127,9 @@ class InstallChecks(unittest.TestCase):
         self.root = Path(folder.name)
         self.lip = self.root / "lip.toml"
         self.lip.write_text(LIP, "utf-8")
+        notice = self.root / "src/third_party/playback/LICENSE"
+        notice.parent.mkdir(parents=True)
+        notice.write_bytes(self.files["Playback-MIT.txt"])
         (self.root / "xmake.lua").write_text(f'local version = "{VERSION}"', "utf-8")
         for name in ci.PACK_JSON | {"icon.png"}:
             file = self.root / name
@@ -154,7 +158,7 @@ class InstallChecks(unittest.TestCase):
         packfile = ci.PACK + "manifest.json"
         files = {key: self.files[key].replace(b"dev.75", b"dev.74") for key in ("manifest.json", ci.DLL)}
         files[packfile] = self.files[packfile].replace(b"1, 75", b"1, 74")
-        self.write(files | dict.fromkeys(ci.ICONS), path=old)
+        self.write(files | dict.fromkeys(ci.ICONS) | {"Playback-MIT.txt": None}, path=old)
         self.assertIn("settings preserved", ci.check(VERSION, self.root, self.archive, old))
         self.assertFalse((self.root / "mods").exists())
 
@@ -225,6 +229,7 @@ class InstallChecks(unittest.TestCase):
     def test_missing_or_stale_assets(self):
         texture = next(key for key in self.files if key.startswith(ci.TEXTURES))
         for name, data in (("icon.png", None), (ci.PACK+"pack_icon.png", ci.PNG),
+                           ("Playback-MIT.txt", None), ("Playback-MIT.txt", b"bad"),
                            ("manifest.json", self.files["manifest.json"].replace(b"icon.png", b"old.png")),
                            (ci.INDEX, None), (ci.ANIMATIONS, b"{}"), ("config/held.bin", b"PHM3"),
                            ("config/held_third_left.bin", None), ("config/held_offhand.bin", b"PHL1"),

@@ -90,6 +90,7 @@ def package(root, local_clips=None, local_models=None, local_lanterns=None, loca
         if (source / path).read_bytes() != icon:
             raise ValueError(f"Rebuild the client to refresh {path}")
         files[path] = icon
+    files["Playback-MIT.txt"] = (root / "src/third_party/playback/LICENSE").read_bytes()
     raw = files[dll]
     if len(raw) < 64 or not raw.startswith(b"MZ"):
         raise ValueError("Invalid DLL")
@@ -97,6 +98,7 @@ def package(root, local_clips=None, local_models=None, local_lanterns=None, loca
     if (raw[pe:pe+6] != b"PE\0\0\x64\x86" or b"ll_mod_load\0" not in raw
             or (NAME + " " + version + " |").encode() not in raw
             or b"Motion samples views" in raw or b"CHECK grip" in raw or b"tune.txt" in raw
+            or b"PUNCHY_REPLAY " in raw or b"PUNCHY_WORLD " in raw
             or re.search(rb"qa\d{2,4}[-.]", raw.lower().replace(b"\0", b""))):
         raise ValueError("Expected a matching x64 client without diagnostic counters")
     for path in ("manifest.json", "render_controllers/fabs_punchy.json", "animations/fabs_punchy.json",

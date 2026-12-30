@@ -29,6 +29,7 @@ struct Inspection {
     int start{};
     InspectStyle style{};
     bool offhand{};
+    float replayProgress{-1.f};
     constexpr bool usesSupport(float time) const {
         // golden_dandelion_inspect is dual_handed with no hidden-offhand
         // event. Its support track withdraws the bare arm after two seconds.
@@ -88,6 +89,7 @@ struct Inspection {
     }
     // One clock for the grip, the free hand and the shoulder anchor.
     float progress(Frame const& f, float rate) const {
+        if (actor && replayProgress>=0.f && replayProgress<=1.f) return replayProgress;
         if (!actor || seconds() <= 0 || f.tick < start || !validFrame(f) ||
             !std::isfinite(rate) || rate <= 0) return 1.f;
         double elapsed = (double(f.tick) - start + f.partial) * rate / 20.;
