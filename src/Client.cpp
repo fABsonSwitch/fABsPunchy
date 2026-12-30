@@ -234,7 +234,7 @@ extern "C" __declspec(dllexport) int32_t Punchy_EpicModeV1() noexcept {
 
 extern "C" __declspec(dllexport) int Punchy_AutoPerspectiveV1() noexcept {
     auto cfg = settings::read();
-    return enabled && cfg->enableMod && cfg->autoPerspective;
+    return enabled && cfg->enableMod && cfg->autoPerspective && cfg->providerEnabled("punchy/epicfight");
 }
 
 // Called on the Epic Fight player tick before it publishes a handoff.
@@ -242,7 +242,7 @@ extern "C" __declspec(dllexport) int Punchy_AutoPerspectiveV1() noexcept {
 extern "C" __declspec(dllexport) int Punchy_AcceptsViewV1(char const* main, char const* off) noexcept {
     if (!enabled || !main || !off) return 0;
     auto cfg = settings::read();
-    return cfg->enableMod && !cfg->blockedHand(main, off) &&
+    return cfg->enableMod && cfg->providerEnabled("punchy/epicfight") && !cfg->blockedHand(main, off) &&
            acceptsEpicHands(cfg->showArms, gripFor(main), gripFor(off));
 }
 
@@ -1470,7 +1470,20 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             hit=streamFrame.hit(bankForEquip.get());
             if (hit.active && grip==Grip::Reserved) grip=Grip::General;
         }
-        if (writing && hit.active) observed=motion_stream::Access::capture(state.strike);
+        if (streamFrame.packet.kind==motion_stream::bareStrike && bare && key==carried && !blocking)
+            punch=streamFrame.punch(bankForEquip.get());
+        if (streamFrame.packet.kind==motion_stream::miningStroke && animate && key==carried && !busy &&
+            !blocking && !blockMain && !inspect.actor && !use.active && !special.active && !vanillaEmpty &&
+            (item.isNull() || cfg->showArms) && grip!=Grip::Reserved && secondary!=Grip::Reserved) {
+            bool cube=!item.isNull() && item.mBlock && item.mBlock->mDirectData->mIsFullBlock;
+            mine=streamFrame.mine(bankForEquip.get(),item.isNull()?"":item.getTypeName(),cube);
+            if(mine.active){punch={};hit={};}
+        }
+        if(writing){
+            if(mine.active)observed=motion_stream::Access::capture(state.mining);
+            else if(hit.active)observed=motion_stream::Access::capture(state.strike);
+            else if(punch.active)observed=motion_stream::Access::capture(state.punch);
+        }
         auto weapon=Change::kind(item.getTypeName());
         auto offWeapon=Change::kind(other.getTypeName());
         // Keep the last observed hands through draws, charges and drinks.
@@ -2384,10 +2397,10 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         bool rod=!item.isNull() && item.getTypeName()==fishing::rod;
         if(previousTick!=stream.currentTick && (rod || inspect.actor || hit.active || streamFrame.packet.kind!=motion_stream::idle)){
             motion_stream::diagnostic().info(
-                "PUNCHY_REPLAY draw tick={} item={} owner={} layer={} inspect={} strike={} rod={} swing={} prior={} owns={} special={} models={}",
+                "PUNCHY_REPLAY draw tick={} item={} owner={} layer={} inspect={} strike={} rod={} swing={} prior={} owns={} special={} models={} punch={} mining={}",
                 stream.currentTick,item.isNull()?"":item.getTypeName(),unsigned(view.owner),unsigned(streamFrame.packet.kind),
                 unsigned(inspect.style),hit.active,rod,float(actor->mAttackAnim),float(actor->mOAttackAnim),pass.ownsAttack,
-                unsigned(special.action),pass.modelsEnabled);
+                unsigned(special.action),pass.modelsEnabled,punch.active,mine.active);
             previousTick=stream.currentTick;
         }
     }

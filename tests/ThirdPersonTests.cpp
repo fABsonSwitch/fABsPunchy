@@ -8,6 +8,39 @@ using namespace punchy;
 using namespace punchy::third;
 int main() {
     {
+        for (bool left:{false,true}) for (unsigned count:{17u,22u,26u,75u}) {
+            auto root=glm::rotate(glm::mat4{1.f},.6f,{0,1,0});
+            glm::mat4 body{1.f};
+            float side=left?1.f:-1.f;
+            auto rest=count==75 ? glm::vec3{6*side,-1.70317f,-.01514f}:glm::vec3{5*side,-2.f,0.f};
+            auto arm=glm::translate(glm::mat4{1.f},{rest.x,-rest.y,0.f});
+            auto observed=remoteSocket(root,arm,body,left,rest,count);
+            assert(observed);
+            auto local=glm::inverse(root) * *observed;
+            assert(glm::length(glm::vec3(local[3])*16.f-glm::vec3{6*side,12.f,-2.f})<.0001f);
+            assert(!remoteSocket(root,arm,body,left,rest,74u));
+            assert(!remoteSocket(root,arm,body,!left,rest,count));
+            assert(!remoteSocket(root,glm::mat4{},body,left,rest,count));
+            if (count!=75) {
+                for (float a:{-.8f,.2f,1.6f}) {
+                    auto swing=glm::rotate(arm,a,{1,0,0});
+                    auto actual=remoteSocket(root,swing,body,left,rest,count);
+                    assert(actual);
+                    auto grip=glm::vec3{side,7.f,count==17?1.f:0.f};
+                    auto bone=glm::translate(swing,grip);
+                    auto scaled=bone;
+                    for (int i=0;i<3;++i) scaled[3][i]/=16.f;
+                    auto top=glm::translate(root*scaled,(left?glm::vec3{3.5f,2,-4}:glm::vec3{5,3,-3})/16.f);
+                    auto stock=socketFrame(root,top,bone,left?Hand::Off:Hand::Main,false,swing,body,rest,count);
+                    assert(stock);
+                    for (int i=0;i<4;++i) assert(glm::length((*stock)[i]-(*actual)[i])<.0001f);
+                }
+            }
+        }
+    }
+
+
+    {
         auto grip=glm::scale(glm::rotate(glm::mat4{1.f},.7f,{0,1,0}),glm::vec3{1.f/16.f});
         auto base=grip;
         auto query=[](std::uint32_t slot,std::uint64_t actor,int tick,int dimension,int itemToken,

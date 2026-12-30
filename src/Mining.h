@@ -6,9 +6,11 @@
 #include "Traversal.h"
 
 namespace punchy {
+namespace motion_stream { struct Access; }
 // One main-hand track per local player. Mining changes only the rendered
 // pose. The game owns block damage, targeting, input and tool durability.
 class Mining {
+    friend struct motion_stream::Access;
 public:
     enum Phase { None, Start, Loop, End };
     struct Input {
@@ -80,6 +82,9 @@ private:
             }
         }
         last = tick;
+        return shearsPose(clip,tick,partial);
+    }
+    Pose shearsPose(clips::Clip const& clip, int tick, float partial) {
         auto t = time + partial*.05*speed;
         if (phase == Loop) t = std::fmod(t,clip.length);
         auto elapsed = float((double(tick-began) + partial)*.05);

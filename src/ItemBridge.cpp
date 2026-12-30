@@ -1,4 +1,5 @@
 #include "ItemBridge.h"
+#include "ProviderControls.h"
 #include <glm/gtc/type_ptr.hpp>
 #include <map>
 #include <mutex>
@@ -21,7 +22,9 @@ bool name(std::string_view s, bool path = false) {
 Handle lookup(std::string_view id) {
     std::shared_lock lock(guard);
     auto it = bindings.find(id);
-    return it == bindings.end() ? nullptr : it->second;
+    // A disabled provider keeps its registration and can resume without
+    // a DLL reload. An existing render pass keeps its original snapshot.
+    return it == bindings.end() || !providers::enabled(it->second->provider) ? nullptr : it->second;
 }
 
 Draw::Draw(Binding const& b, uint32_t slot, uint64_t actor, int32_t tick,
@@ -44,7 +47,9 @@ extern "C" __declspec(dllexport) int32_t Punchy_RegisterGripV1(
         spec->style > PunchyItemShovel || !(spec->scale >= .01f && spec->scale <= 16.f)) return 0;
     std::string_view owner(provider), id(item);
     auto split = id.find(':');
-    if (owner.size() > 128 || !name(owner) || id.size() > 256 || split == id.npos ||
+    if (owner.size() > 128 || !name(owner,true) || owner.starts_with("punchy/") ||
+        owner.front()=='/' || owner.back()=='/' || owner.find("//")!=owner.npos ||
+        id.size() > 256 || split == id.npos ||
         !name(id.substr(0,split)) || !name(id.substr(split+1),true)) return 0;
     auto grip = gripFor(id);
     // Special native interactions and reserved Epic Fight items stay with their owner.
@@ -63,6 +68,8 @@ extern "C" __declspec(dllexport) int32_t Punchy_RegisterGripV1(
     auto it = bindings.find(id);
     if (it != bindings.end() && it->second->provider != owner) return 0;
     bindings.insert_or_assign(entry->id,entry);
+    lock.unlock();
+    providers::announce(entry->provider);
     return 1;
 } catch (...) { return 0; }
 

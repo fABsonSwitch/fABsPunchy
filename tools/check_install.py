@@ -110,7 +110,7 @@ def clips(files):
         require("animation.fabs_punchy.first." + name in tracks, "missing " + name)
 
 
-def bank(data, name, images):
+def bank(data, name, images, left_displays=None):
     """Check the PHM3 meshes and PHL1 profiles consumed by the client."""
     pos = 0
 
@@ -167,6 +167,20 @@ def bank(data, name, images):
             vertices = memoryview(take(80 * quads)).cast("f")
             require(math.isfinite(sum(vertices)) and min(vertices) > -4096 and max(vertices) < 4096,
                     "invalid vertex")
+    if name.endswith("held_offhand.bin") and pos < len(data):
+        header, n = read("4sI")
+        require(header == b"LDC1" and 0 < n <= 8192, "bad left display count")
+        displays = set()
+        for _ in range(n):
+            key = string()
+            require(key.partition("#")[0] in keys and key not in displays, "unpaired left display")
+            displays.add(key)
+            if left_displays is not None:
+                left_displays.add(key)
+            values = read("12f")
+            require(all(abs(v)<4096 for v in values), "invalid left display")
+            a,b,c,d,e,f,g,h,i = values[:9]
+            require(a*(e*i-f*h)-b*(d*i-f*g)+c*(d*h-e*g) > 1e-8, "degenerate left display")
     if profiles and "lanterns" in name and pos < len(data):
         require(take(4) == b"LAP1", "bad lantern profile")
         for _ in range(2):
@@ -230,7 +244,9 @@ def check_parts(files, images, held=None):
 
 def models(files):
     images = set()
-    meshes = {name: bank(files[name], name, images) for name in BANKS}
+    left_displays = set()
+    meshes = {name: bank(files[name], name, images, left_displays) for name in BANKS}
+    require(left_displays <= meshes["config/held_third_left.bin"], "missing left display variant")
     kinds = ("burn", "legacy", "freeze1", "freeze2", "freeze3", "mud1", "mud2", "mud3",
              "sweat1", "sweat2", "sweat3", "sweat4")
     require(meshes["config/arm_effects.bin"] == {side+k for side in ("wr", "wl", "sr", "sl") for k in kinds},

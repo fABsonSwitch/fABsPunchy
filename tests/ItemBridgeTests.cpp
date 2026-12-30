@@ -1,4 +1,5 @@
 #include "ItemBridge.h"
+#include "ProviderControls.h"
 #include <cassert>
 #include <iostream>
 #include <thread>
@@ -17,6 +18,11 @@ int main(int argc,char** argv) {
     auto model = lookup("example:tools/hammer");
     assert(model && model->grip == punchy::Grip::Hammer && !lookup("other:tools/hammer"));
     auto stick = lookup("minecraft:stick");
+    assert(punchy::providers::rows.contains("example_models"));
+    punchy::providers::filter.store([](std::string_view id) noexcept { return id!="example_models"; });
+    assert(!lookup(model->id));
+    punchy::providers::filter.store(nullptr);
+    assert(lookup(model->id)==model);
     auto socket = glm::translate(glm::mat4(1),glm::vec3{1,2,3});
     {
         Draw outer(*model,2,0x100000002ULL,145,true,socket,socket*model->transform);

@@ -29,8 +29,8 @@ bool cachedEpic(Owner owner,Range const& joints,Name name) {
         std::string_view key=name(joint);
         if(key=="rightforearm" || key=="rightForearm")mask|=1;
         else if(key=="leftforearm" || key=="leftForearm")mask|=2;
-        else if(key=="efbow")mask|=4;
-        else if(key=="efcrossbow")mask|=8;
+        else if(key=="efbow" || key=="efBow")mask|=4;
+        else if(key=="efcrossbow" || key=="efCrossbow")mask|=8;
     }
     return mask==15;
 }
@@ -53,8 +53,8 @@ bool dormantEpic(Range const& joints,Name name,Matrix matrix) {
         else if (key=="leftitem" || key=="leftItem") bit=32;
         else if (key=="rightforearm" || key=="rightForearm") bit=64;
         else if (key=="leftforearm" || key=="leftForearm") bit=128;
-        else if (key=="efbow") bit=256;
-        else if (key=="efcrossbow") bit=512;
+        else if (key=="efbow" || key=="efBow") bit=256;
+        else if (key=="efcrossbow" || key=="efCrossbow") bit=512;
         else continue;
         if ((seen&bit) || (bit<=32 && matrix(joint)!=glm::mat4{1.f})) return false;
         seen|=bit;

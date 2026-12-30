@@ -24,6 +24,10 @@ Use exact lowercase namespaced IDs. Both vanilla replacements and new items are 
 
 Auto keeps the existing hand style and gives unknown IDs the general grip. A grip selects hand posture. It does not grant combat abilities or remap gameplay. Air and reserved interactions such as bows, maps and shields cannot be claimed. Exclusions, hidden arms and other mods taking over the hands take precedence. Epic Fight retains its combat handoff rules.
 
+### Provider switches
+
+Use one stable lowercase provider ID per feature. You can group features with a slash, for example `example_models/tools`. The `punchy/` prefix is reserved. A successful registration adds a switch under **Compatibility**. An off switch pauses new grip requests and keeps the registration. A draw already in progress can finish. Keep the normal item renderer available if the pose query returns zero. Use the exact provider ID again when removing grips.
+
 ## Draw a replacement once
 
 Run your item draw hook downstream of Punchy, for example at LeviLamina's Lowest priority on `ItemInHandRenderer::renderItem`. Check the first-person main hand, local actor and item ID and exclude UI passes. Query on the same thread before forwarding the draw.

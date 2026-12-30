@@ -12,6 +12,9 @@ namespace punchy::settings {
 struct Config {
     bool enableMod{true};
     bool autoPerspective{};
+    bool builtInModSupport{true};
+    std::vector<std::string> apiDisabledIds;
+    bool providerEnabled(std::string_view id) const noexcept;
     bool showArms{true};
     bool showEmptyOffhand{};
     bool items3D{true};

@@ -107,31 +107,77 @@ def offhand_profiles(base,patch,root,*,archery=None,crossbow=None):
             raise ValueError(f"Invalid left-hand profile: {source}")
         data.extend(string(item))
         data.extend(struct.pack("<10f",*values))
+    # The offhand shares the world left mesh. Store deviations from that
+    # display separately so F5, mobs and articulated items are unaffected.
+    poses = []
+    for key, variants in rules.variants.items():
+        item = rules.java_ids[key]
+        if not alternate_family(item):
+            continue
+        for ref in variants:
+            model = json.loads(base.read(asset(ref,"models","json")))
+            correction = offhand_correction(model,item)
+            if correction:
+                name = key if ref == rules.models[key] else key+"#"+ref.rsplit("/",1)[-1]
+                poses.append(string(name)+struct.pack("<12f",*correction))
+    if poses:
+        data.extend(b"LDC1"+struct.pack("<I",len(poses))+b"".join(poses))
     (root/"config/held_offhand.bin").write_bytes(data)
     return len(rules.java_ids)
 
 
-def idle_model(model, java_id):
-    """Punchy 3.2d resolveHeldItemDisplayContextBase, first-person right arm."""
+def alternate_family(java_id):
     # Only the following audited 26.4 block, lantern and bucket families
     # diverge in this pack. Food (including milk), ingredients and spears
     # retain third-person display. Explicit model-part renderers bypass this.
     if not java_id.startswith("minecraft:") or java_id == "minecraft:milk_bucket":
-        return model
+        return False
     item = java_id[10:]
-    if item not in {"bell", "bucket", "glow_lichen", "hanging_roots", "lantern",
-                    "pale_hanging_moss", "twisting_vines", "vine", "weeping_vines"} and not item.endswith(
-            ("_banner", "_bucket", "_chain", "_hanging_sign", "_lantern")):
+    return item in {"bell", "bucket", "glow_lichen", "hanging_roots", "lantern",
+                    "pale_hanging_moss", "twisting_vines", "vine", "weeping_vines"} or item.endswith(
+            ("_banner", "_bucket", "_chain", "_hanging_sign", "_lantern"))
+
+
+def idle_model(model, java_id, hand="right"):
+    """Punchy 3.2d resolveHeldItemDisplayContextBase, before hand mirroring."""
+    if not alternate_family(java_id):
         return model
+    if hand not in ("left","right"):
+        raise ValueError("Invalid idle display hand")
     displays = model.get("display", {})
-    third = displays.get("thirdperson_righthand", {})
+    third = displays.get("thirdperson_"+hand+"hand",displays.get("thirdperson_righthand",{}))
     # An absent display slot in a cuboid model resolves to NO_TRANSFORM,
     # not the other hand context. Empty and fluid buckets rely on this.
-    first = displays.get("firstperson_righthand", {})
+    first = displays.get("firstperson_"+hand+"hand",displays.get("firstperson_righthand",{}))
     a, b = (rotate((0,1,0), view.get("rotation", ZERO)) for view in (third, first))
     if sum(u*v for u,v in zip(a,b,strict=True)) >= .6:
         return model
-    return {**model, "display":{**displays, "thirdperson_righthand":first}}
+    return {**model, "display":{**displays, "thirdperson_"+hand+"hand":first}}
+
+
+def offhand_correction(model,java_id):
+    """From left world pixels to left idle pixels. No second hand reflection."""
+    idle = idle_model(model,java_id,"left")
+    if idle is model:
+        return None
+    source, target = (third_transform(m,"left") for m in (model,idle))
+    centre = source((8,8,8))
+    # The three display axes are orthogonal and may have different lengths.
+    inverse = []
+    for p in ((9,8,8),(8,9,8),(8,8,9)):
+        axis = move(source(p),centre,-1)
+        length2 = sum(x*x for x in axis)
+        if not length2 > 1.e-12:
+            raise ValueError("Non-invertible offhand display: "+java_id)
+        inverse.append([x/length2 for x in axis])
+    def apply(point):
+        d = move(point,centre,-1)
+        return target([8+sum(x*y for x,y in zip(d,v,strict=True)) for v in inverse])
+    origin = apply(ZERO)
+    matrix = [x for v in ((1,0,0),(0,1,0),(0,0,1)) for x in move(apply(v),origin,-1)]+list(origin)
+    if not all(abs(v)<4096 for v in matrix):
+        raise ValueError("Invalid offhand correction: "+java_id)
+    return matrix
 
 
 def transform(model, profile):

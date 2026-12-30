@@ -21,6 +21,10 @@ int main(int argc,char** argv) try {
     for (auto owner:{Owner::Standalone,Owner::Idle,Owner::Combat,Owner::Legacy,Owner::Moves,Owner::Build})
         CHECK(bow::cachedEpic(owner,epic,name)==(owner==Owner::Build));
     CHECK(!bow::cachedEpic(Owner::Build,std::array<std::string_view,17>{},name));
+    auto authored=epic;
+    authored[63]="efCrossbow";authored[64]="efBow";
+    CHECK(bow::cachedEpic(Owner::Build,authored,name));
+    CHECK(!bow::cachedEpic(Owner::Combat,authored,name));
     for (auto i:{31,42,63,64}) {
         auto unknown=epic;unknown[i]="custom";
         CHECK(!bow::cachedEpic(Owner::Build,unknown,name));
@@ -35,6 +39,15 @@ int main(int argc,char** argv) try {
             return bow::dormantEpic(joints,[](auto const& j){return j.label;},[](auto const& j){return j.pose;});
         };
         CHECK(inactive(rig));
+        // Player geometries spell these names in mixed case. Retained
+        // hierarchies can also expose the lowercase form after loading.
+        auto source=rig;
+        source[8].label="efBow";source[9].label="efCrossbow";
+        CHECK(inactive(source));
+        source[2].pose[1][0]=.01f;
+        CHECK(!inactive(source));
+        source=rig;source.back().label="efBow";
+        CHECK(!inactive(source));
         for (size_t i=0;i<names.size();++i) {
             auto custom=rig;
             custom[i].label="custom";

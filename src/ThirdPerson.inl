@@ -3,7 +3,7 @@ static_assert(unsigned(ItemContextFlags::FirstPersonPass)==1 && unsigned(ItemCon
               unsigned(ItemContextFlags::UIPass)==4 && unsigned(ItemContextFlags::InHand)==32 &&
               unsigned(ItemContextFlags::Glint)==64);
 
-struct ThirdBanks { models::Library right, left; offhand::Profiles profiles; };
+struct ThirdBanks { models::Library right, left; offhand::Profiles profiles, idleLeft; };
 std::atomic<std::shared_ptr<ThirdBanks const>> thirdMeshes{};
 struct LanternBanks { models::Library first; ThirdBanks third; offhand::LanternArms arms; };
 std::atomic<std::shared_ptr<LanternBanks const>> lanternMeshes{};
@@ -96,7 +96,7 @@ void loadThird(ll::mod::NativeMod& mod) {
         auto profiles = dir / "held_offhand.bin";
         if (std::filesystem::exists(profiles)) {
             try {
-                data->profiles = offhand::read(profiles,data->left);
+                data->profiles = offhand::read(profiles,data->left,nullptr,&data->idleLeft);
                 mod.getLogger().info("Loaded {} first-person offhand profiles",data->profiles.size());
             } catch (std::exception const& e) {
                 mod.getLogger().warn("Keeping native offhand. {}",e.what());
@@ -196,12 +196,27 @@ bool drawDisplay(BaseActorRenderContext& ctx,Actor& actor,ItemStack const& item,
     bool enchanted=world && item.isEnchanted();
     if (enchanted && !third::opaque(model->second)) return false;
     auto scope = stack.push(false);
-    *stack.getTop()._m = pose;
-    if ((world || !modelParts::draw(ctx,actor,model->first,!main,pose,tint,enchanted)) &&
-        !models::draw(ctx,model->second,tick,tint,&actor,enchanted,
-                      models::creature::handFor(id,main,world))) return false;
-    if (!world) recordBreakPose(actor,item,main,model->second,pose);
-    if (!world && !main) drawItemLight(ctx,actor,id,true,pose);
+    auto frame=pose;
+    *stack.getTop()._m=frame;
+    if (world || !modelParts::draw(ctx,actor,model->first,!main,pose,tint,enchanted)) {
+        if (!world && !main) {
+            // Transfer and item passes can use a different bank from the
+            // live offhand. Never apply the general profile to Better Lanterns.
+            auto hands=current && current->offBank && &current->offBank->left==&bank
+                ? current->offBank : thirdMeshes.load();
+            if (hands && &hands->left==&bank) {
+                auto it=hands->idleLeft.find(model->first);
+                if (it!=hands->idleLeft.end()) {
+                    frame=pose*it->second;
+                    *stack.getTop()._m=frame;
+                }
+            }
+        }
+        if (!models::draw(ctx,model->second,tick,tint,&actor,enchanted,
+                          models::creature::handFor(id,main,world))) return false;
+    }
+    if (!world) recordBreakPose(actor,item,main,model->second,frame);
+    if (!world && !main) drawItemLight(ctx,actor,id,true,frame);
     if (enchanted) third::bow::GlintScope::claim(&actor,&ctx,!main,item.getId(),item.getAuxValue());
     if (id=="minecraft:mace" && item.isEnchanted()) {
         auto layer=[&](char const* key) {
@@ -292,6 +307,45 @@ bool drawMob(BaseActorRenderContext& ctx,Actor& actor,ItemStack const& incoming,
     return model!=bank.end() && drawDisplay(ctx,actor,held,bank,model,id,main,0,pose->pose,false,true);
 }
 
+std::optional<glm::mat4> replicatedGrip(glm::mat4 const& root,unsigned slot,Actor& actor,
+                                        ItemStack const& held,bool left,float partial) {
+    if (!actor.isPlayer() || actor.isLocalPlayer() || !actor.mAnimationComponent ||
+        slot>=4 || !actor.hasRuntimeID() || !(partial>=0.f && partial<=1.f)) return {};
+    auto* component=actor.mAnimationComponent->tryGetClient();
+    if (!component) return {};
+    LoadedModule moves(L"fABsPunchyMoves.dll");
+    if (!moves) return {};
+    auto query=moves.find<PunchyMovesRemoteItemFn>("PunchyMoves_RemoteItemV1");
+    if (!query) return {};
+    float delta[16]{};
+    int hierarchy=-1;
+    auto result=query(slot,std::uint64_t(actor.getRuntimeID().rawID),
+        reinterpret_cast<std::uintptr_t>(&actor),actor.mTickCount,int(actor.getDimensionId()),
+        component->mLastUpdateFrame,int(held.getId()),unsigned(left),partial,&hierarchy,delta);
+    if (!result || (result&~511u) || hierarchy<0) return {};
+    for (auto const& [key,bones]:*component->mBoneOrientations) {
+        if (int(key)!=hierarchy || bones.size()!=(result&255u)) continue;
+        BoneOrientation const *arm{},*body{};
+        for (auto const& bone:bones) {
+            auto const& name=bone.mName->getString();
+            bool wanted=left ? name=="leftArm" || name=="leftarm" : name=="rightArm" || name=="rightarm";
+            if (!wanted && name!="body") continue;
+            auto& part=wanted?arm:body;
+            if (part) return {};
+            part=&bone;
+        }
+        if (!arm || !body) return {};
+        auto const& rest=arm->mDefaultTransform->mData[0].get();
+        auto pose=third::remoteSocket(root,*arm->mMatrix->_m,*body->mMatrix->_m,left,
+                                      {rest.x,rest.y,rest.z},result&255u);
+        if (pose && (result&256u) &&
+            !third::applyDelta(*pose,delta,left,held.getTypeName()=="minecraft:fishing_rod")) return {};
+        return pose;
+    }
+    return {};
+}
+
+
 void applyMovesItem(glm::mat4& pose,unsigned slot,Actor& actor,ItemStack const& held,
                     bool left,float partial) {
     LoadedModule moves(L"fABsPunchyMoves.dll");
@@ -358,7 +412,12 @@ bool drawThird(BaseActorRenderContext& ctx, Actor& actor, ItemStack const& item,
     if (!third::allowed(cfg->enableMod,cfg->items3D || third::lantern(originalId),owner,blocked,
                         bool(items::lookup(originalId)),originalId,useTicks>0)) return false;
     auto& stack = *screen.camera.worldMatrixStack;
-    auto pose = thirdFrame(actor,stack,hand,item.mBlock!=nullptr,id,owner);
+    std::optional<glm::mat4> pose;
+    if (&actor!=viewer && stack.stack->size()>=2) {
+        auto const& frames=*stack.stack;
+        pose=replicatedGrip(*frames[frames.size()-2]._m,slot,actor,actual,!main,ctx.mFrameAlpha);
+    }
+    if (!pose) pose=thirdFrame(actor,stack,hand,item.mBlock!=nullptr,id,owner);
     if (!pose) return false;
     if (&actor==viewer) applyMovesItem(*pose,slot,actor,actual,!main,ctx.mFrameAlpha);
     return drawDisplay(ctx,actor,actual,bank,model,id,main,useTicks,*pose,false,true);

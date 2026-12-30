@@ -1,5 +1,6 @@
 #include "Settings.h"
 #include "ItemPattern.h"
+#include "ProviderControls.h"
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -19,6 +20,15 @@
 #include <stdexcept>
 
 namespace punchy::settings {
+// Punchy 3.2d Ids.counts treats a parent and its slash-delimited
+// descendants as a family. The master switch affects built-in entries only.
+bool Config::providerEnabled(std::string_view id) const noexcept {
+    if (!builtInModSupport && id.starts_with("punchy/")) return false;
+    for (auto const& off:apiDisabledIds) {
+        if (id==off || (id.size()>off.size() && id[off.size()]=='/' && id.starts_with(off))) return false;
+    }
+    return true;
+}
 Config::Scope Config::exclusion(std::string_view id) const noexcept {
     for (auto const& rule : itemBlacklist) {
         if (!matchesItemPattern(rule, id)) continue;
@@ -73,6 +83,9 @@ Toggle general[]{
      "Use articulated models for supported 3D items. Turn this off to keep their static models.",
      &Config::disableResourcePackModelParts, true},
 };
+Toggle support{"builtInModSupport","Built-in mod support",
+    "Let a compatible Epic Fight client share idle combat hands and use the combat camera preference.",
+    &Config::builtInModSupport};
 Toggle movement[]{
     {"disableNewKeyframeMoves", "Resource pack movement", "Use the pack's first-person sprint, jump and landing animations. Off uses built-in motion.",
      &Config::disableNewKeyframeMoves, true},
@@ -207,6 +220,20 @@ Config decode(Json const& data) {
     Config c;
     c.autoPerspective = data.value("autoPerspective", false);
     c.items3D = data.value("items3D", true);
+    // Java omits true and empty values, and also accepts explicit null.
+    c.builtInModSupport=!data.contains("builtInModSupport") || data["builtInModSupport"]!=false;
+    if (data.contains("apiDisabledIds") && data["apiDisabledIds"].is_array()) {
+        for (auto const& value:data["apiDisabledIds"]) {
+            if (!value.is_string()) continue;
+            auto id=value.get<std::string>();
+            constexpr std::string_view spaces=" \r\n\t\v\f";
+            auto first=id.find_first_not_of(spaces);
+            if (first==id.npos) continue;
+            id=id.substr(first,id.find_last_not_of(spaces)+1-first);
+            auto& ids=c.apiDisabledIds;
+            if (std::find(ids.begin(),ids.end(),id)==ids.end()) ids.push_back(std::move(id));
+        }
+    }
     for (auto group : {std::span<Toggle>(general), std::span<Toggle>(movement), std::span<Toggle>(effects)})
         for (auto const& t : group) c.*t.field = data.value(t.id, c.*t.field);
     for (auto const& s : sliders) c.*s.field = float(std::clamp(data.value(s.id, double(c.*s.field)), s.low, s.high));
@@ -255,6 +282,10 @@ void encode(Json& data, Config const& c) {
         data["inspectionBindingsVersion"] = bindingVersion;
     data["autoPerspective"] = c.autoPerspective;
     data["items3D"] = c.items3D;
+    if (c.builtInModSupport) data.erase("builtInModSupport");
+    else data["builtInModSupport"]=false;
+    if (c.apiDisabledIds.empty()) data.erase("apiDisabledIds");
+    else data["apiDisabledIds"]=c.apiDisabledIds;
     data["itemBlacklist"] = c.itemBlacklist;
     data["blacklistApplyDualHanded"] = c.blacklistApplyDualHanded;
     auto saveMix=[&](Text key,auto const& values) {
@@ -388,6 +419,31 @@ struct Menu {
     ~Menu() { if (dll) FreeLibrary(dll); }
 };
 
+int getProvider(void* p) {
+    auto const& id=static_cast<providers::Row*>(p)->id;
+    auto cfg=read();
+    return std::find(cfg->apiDisabledIds.begin(),cfg->apiDisabledIds.end(),id)==cfg->apiDisabledIds.end();
+}
+void setProvider(void* p,int value) {
+    auto const& id=static_cast<providers::Row*>(p)->id;
+    edit([&](Config& c) {
+        std::erase(c.apiDisabledIds,id);
+        if (!value) c.apiDisabledIds.push_back(id);
+    });
+}
+void addProvider(providers::Row& row) noexcept {
+    // ModMenuBE copies strings and permits registration from any thread.
+    // Keep the provider category last so integrations loaded later can join.
+    try {
+        Menu menu;
+        auto api=menu.lookup();
+        if (api && api->addBool && api->addBool(mod,row.option.c_str(),row.id.c_str(),
+            "Allow this provider to set item grips. Disabling a parent also disables its subgroups.",
+            getProvider,setProvider,&row)) return;
+    } catch (...) {}
+    warn("Could not add an item provider to the compatibility menu.");
+}
+
 std::vector<mix::Row> mixRows;
 int64_t getMix(void* user) {
     auto const& row=*static_cast<mix::Row*>(user);
@@ -462,7 +518,11 @@ bool configure(Api const& api) {
                 r.values.c_str(),getMix,setMix,&r)) return false;
         }
     }
-    return api.setOnSave(mod, save, nullptr) != 0;
+    if (!api.addCategory(mod,"compat","Compatibility") ||
+        !api.addBool(mod,support.id,support.label,support.tip,getToggle,setToggle,&support) ||
+        !api.setOnSave(mod,save,nullptr)) return false;
+    providers::listen(addProvider);
+    return true;
 }
 
 bool load(std::filesystem::path const& dir) {
@@ -492,6 +552,7 @@ std::shared_ptr<Config const> read() noexcept { return snapshot.load(); }
 
 bool start(std::filesystem::path const& dir,std::vector<mix::Row> rows) noexcept {
     if (registered) return true;
+    providers::filter.store([](std::string_view id) noexcept { return read()->providerEnabled(id); });
     mixRows=std::move(rows);
     try {
         if (!load(dir)) {
@@ -519,6 +580,7 @@ bool start(std::filesystem::path const& dir,std::vector<mix::Row> rows) noexcept
 
 bool stop() noexcept {
     try {
+        providers::listen(nullptr);
         if (registered) {
             Menu menu;
             auto api = menu.lookup();

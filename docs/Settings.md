@@ -30,7 +30,7 @@ Each client saves its own shortcuts. When remapping, check both Minecraft and th
 
 | Client | Controls and settings |
 | --- | --- |
-| Punchy! Moves | **M** toggles the shoulder camera, **L** opens its editor, top-row **0** toggles free camera and **U** opens the emote wheel. The four direct emote shortcuts start unbound. Use **F8 → fABs Punchy! Moves → Controls**. Third-person player motion, camera and emote preferences live in `mods/fABsPunchyMoves/config/moves.json`. |
+| Punchy! Moves | **Home** toggles the shoulder camera, **Insert** opens its editor, top-row **0** toggles free camera and **U** opens the emote wheel. The four direct emote shortcuts start unbound. Use **F8 → fABs Punchy! Moves → Controls**. Third-person player motion, camera and emote preferences live in `mods/fABsPunchyMoves/config/moves.json`. |
 | Epic Fight | **K** opens Skills, **Y** opens Emotes, **F7** opens TPS Setup and **Mouse 4** switches combat mode. Combat bindings live in `mods/fABsEpicFight/config/combat.cfg`. |
 | Physics Pro | **F9** opens the physics menu and **F6** controls GUI physics. Check `mods/fABsPhysicsPro/config/controls.json` before assigning F9 here. |
 | ParCool | Configure traversal and movement actions in ParCool. Punchy! only controls the appearance of your arms during movement. |
@@ -55,11 +55,22 @@ Values below are the defaults stored in JSON. **Arm physics**, **Item physics** 
 | Show arms | `showArms` | `true` | Draw arms with supported held items. Some first-person poses and 3D models also need this switch. |
 | Hand sway | `enableSway` | `true` | Allow gentle idle motion. |
 | Arm physics | `disableArmPhysics` | `false` | Let arms lag and settle during movement. |
-| Item physics | `disableNativeItemPhysics` | `false` | Allow lantern swing. Shield recoil needs both physics switches. |
+| Item physics | `disableNativeItemPhysics` | `false` | Let lanterns and articulated items swing. Shield recoil needs both physics switches. |
+| Resource pack model parts | `disableResourcePackModelParts` | `false` | Animate supported 3D items by bone. Turn this off for static models. |
+| Held vehicles | `disableBoatMinecartRaftModels` | `false` | Show boats, rafts, minecarts and their cargo. |
+| Held chests | `disableChestModels` | `false` | Let chest lids open when falling. |
+| Held pistons | `disablePistonModels` | `false` | Let pistons extend during falls and on redstone components. |
+| Held enchanting tables | `disableEnchantingTableModels` | `false` | Show a floating book with moving pages. |
 | Show empty offhand | `showEmptyOffhand` | `false` | Show the free left hand when **Show arms** is on and the pose leaves it available. |
 | Animation speed | `animationSpeed` | `5.5` | Adjust visual speed from 0.1 to 11. Gameplay timing stays the same. |
 | 3D Items | `items3D` | `true` | Choose **1** for compatible models or **0** for ordinary items. A separate Better Lanterns export works with both choices. |
 | Combat camera | `autoPerspective` | `false` | Choose **Keep current view** or **Third person in combat** with a compatible Epic Fight client. F5 overrides the automatic return. |
+
+### Compatibility
+
+**Built-in mod support** starts on. Turn it off to let Epic Fight keep its own combat hands and skip automatic combat camera changes. Your camera preference is kept. Other mods that use the [item grip API](ItemModels.md) get their own switches. Disable a provider to try the standard grip for its items. You can enable it again without restarting.
+
+In `punchy_config.json`, set `builtInModSupport` to `false` to turn off the built-in integration. The `apiDisabledIds` list stores provider IDs, for example `["example_models","example_pack/tools"]`. Disabling a parent also disables its subgroups. Resetting defaults enables all providers.
 
 ### Excluded items
 
@@ -87,6 +98,7 @@ The menu expands a plain name such as `stick` to `minecraft:stick`. In JSON, use
 | Swimming | `enableSwimAnimation` | `true` | Swimming strokes |
 | Crawling | `enableCrawlAnimation` | `true` | Crawling motion |
 | Elytra flight | `enableElytraFlightAnimation` | `true` | Arms spread during gliding |
+| Camera animations | `enableCameraAnimations` | `true` | Follow your hand motion when mounting a horse. |
 | Rowing | `disableBoatFirstPersonAnimations` | `false` | First-person paddling in a boat or raft. Steering is unchanged. |
 | Sprint swing intensity | `sprintArmSwingIntensity` | `1` | Range −4 to 4. Zero or less turns off the swing. |
 | Sprint swing speed | `sprintArmSwingSpeed` | `0` | Range −0.9 to 2. Zero is normal speed. |
@@ -102,4 +114,7 @@ The visible overlays need compatible local arm artwork and a supported skin. Shi
 | Mud | `enableMud` | `true` | Digging in muddy blocks leaves mud on the hand. Water clears it. |
 | Heat | `enableBurn` | `true` | Holding a hot item leaves a heat mark. |
 | Armour sleeves | `renderArmorArmsFP` | `true` | Show your equipped chestplate on visible first-person arms. This works independently of 3D Items. |
+| Item particles | `enableParticles` | `true` | Show drops, leaves and petals on supported items. |
+| Particle lighting | `enableModelPartsGlow` | `true` | Keep glowing item particles bright in dim light. |
+| Glow in the dark | `enableBlurGlowAtDark` | `true` | Show glow effects flagged for low light. |
 | Arm flames | `disableEnhancedFireArmEffects` | `false` | Show flames on your arms while burning. Turning the switch off restores the screen overlay. |

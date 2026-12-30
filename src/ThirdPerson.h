@@ -90,13 +90,7 @@ inline bool finite(glm::mat4 const& m) {
     return true;
 }
 
-// Apply the held item's local animation once, after validating the stock
-// hand. The caller keeps the exporting module loaded for this call.
-inline bool applyItem(glm::mat4& pose,PunchyMovesItemFn query,unsigned slot,std::uint64_t actor,
-                      int tick,int dimension,int itemToken,bool left,float partial,bool rod=false) {
-    if (!query || slot>=4 || !actor || itemToken<0 || !(partial>=0.f && partial<=1.f))return false;
-    float data[16]{};
-    if (query(slot,actor,tick,dimension,itemToken,unsigned(left),partial,data)!=1)return false;
+inline bool applyDelta(glm::mat4& pose,float const* data,bool left,bool rod) {
     glm::mat4 delta{1.f};
     for (int col=0;col<4;++col) for (int row=0;row<4;++row)
         delta[col][row]=data[4*col+row];
@@ -116,6 +110,45 @@ inline bool applyItem(glm::mat4& pose,PunchyMovesItemFn query,unsigned slot,std:
     if (!finite(result))return false;
     pose=result;
     return true;
+}
+
+// The remote mesh is already posed by Moves. Read the arm before the
+// vanilla item node, which can include the very item animation we apply.
+inline std::optional<glm::mat4> remoteSocket(glm::mat4 const& root,glm::mat4 arm,glm::mat4 const& body,
+                                              bool left,glm::vec3 rest,unsigned count) {
+    if (!finite(root) || !finite(arm) || !finite(body) ||
+        std::abs(glm::determinant(glm::mat3(root)))<1.e-7f ||
+        std::abs(glm::determinant(glm::mat3(arm)))<1.e-7f) return {};
+    auto close=[&](glm::vec3 expected) {
+        return glm::all(glm::lessThan(glm::abs(expected-rest),glm::vec3(.001f)));
+    };
+    float side=left?1.f:-1.f;
+    bool jointed=count==75;
+    if (!jointed && count!=17 && count!=22 && count!=26) return {};
+    bool slim=!jointed && close({side*5.f,-2.5f,0});
+    if (jointed ? !close({side*6.f,-1.70317f,-.01514f}) : !slim && !close({side*5.f,-2.f,0}))
+        return {};
+    // In the articulated rig each pivot is centered on the arm. Its fist
+    // ends at model Y 12, just as the wider stock arm does.
+    auto grip=jointed ? glm::vec3{0.f,12.f+rest.y,-2.f} : glm::vec3{side,10.f,-2.f};
+    for (int i=0;i<3;++i) arm[3][i]/=16.f;
+    auto out=glm::translate(root*arm,grip/16.f);
+    if (slim) out[3]+=root*(body[0]*(-side*.5f/16.f));
+    out=glm::rotate(out,glm::radians(-90.f),{1,0,0});
+    out=glm::rotate(out,glm::radians(180.f),{0,1,0});
+    if (!finite(out)) return {};
+    return glm::scale(out,glm::vec3{1.f/16.f});
+}
+
+
+// Apply the held item's local animation once, after validating the stock
+// hand. The caller keeps the exporting module loaded for this call.
+inline bool applyItem(glm::mat4& pose,PunchyMovesItemFn query,unsigned slot,std::uint64_t actor,
+                      int tick,int dimension,int itemToken,bool left,float partial,bool rod=false) {
+    if (!query || slot>=4 || !actor || itemToken<0 || !(partial>=0.f && partial<=1.f))return false;
+    float data[16]{};
+    if (query(slot,actor,tick,dimension,itemToken,unsigned(left),partial,data)!=1)return false;
+    return applyDelta(pose,data,left,rod);
 }
 
 // A stack can refer to a block even when Bedrock displays its inventory

@@ -130,7 +130,10 @@ bool drawWorldBow(ItemStack const& item,AttachableSlotIndex slot,RenderParams& p
     if(stack.stack->empty())return false;
     // At renderAttachableNoChecks the actor transform already consumes
     // model pixels. The arm socket math expects an actor in block units.
-    auto pose=bowArm(actor,third::bow::root(*stack.getTop()._m),left,layout,owner);
+    auto root=third::bow::root(*stack.getTop()._m);
+    std::optional<glm::mat4> pose;
+    if (&actor!=viewer && actor.isPlayer()) pose=replicatedGrip(root,client,actor,held,left,ctx.mFrameAlpha);
+    if (!pose) pose=bowArm(actor,root,left,layout,owner);
     if(!pose)return false;
     // Bedrock can clear the use timer before syncing the loaded stack.
     // Only the viewing player's last live pull can bridge an empty icon.

@@ -70,6 +70,25 @@ class HeldGeometry(unittest.TestCase):
                             "firstperson_righthand":first}}
             self.assertEqual(idle_model(m,"minecraft:cod_bucket") is not m,alternate)
 
+    def test_left_idle_display(self):
+        from held_models import third_transform, offhand_correction, idle_model
+        model = {"display":{
+            "thirdperson_righthand":{"rotation":[90,0,0],"translation":[1,3,2],"scale":[.65,.7,.65]},
+            "firstperson_righthand":{"rotation":[0,-48,0]},
+            "firstperson_lefthand":{"rotation":[0,129,0],"translation":[.25,3.5,1],"scale":[.5]*3}}}
+        adjust=offhand_correction(model,"minecraft:sulfur_cube_bucket")
+        source=third_transform(model,"left")
+        target=third_transform(idle_model(model,"minecraft:sulfur_cube_bucket","left"),"left")
+        self.assertEqual(target((8,8,8)),[-.25,3.5,1.])
+        for p in ((8,8,8),(0,0,0),(16,16,16),(10,3,2)):
+            v=source(p)
+            for i,expected in enumerate(target(p)):
+                self.assertAlmostEqual(expected,adjust[9+i]+sum(adjust[3*j+i]*x for j,x in enumerate(v)))
+        self.assertIsNone(offhand_correction(model,"minecraft:milk_bucket"))
+        model["display"]["thirdperson_lefthand"]={"rotation":[90,0,0],"scale":[1,0,1]}
+        with self.assertRaises(ValueError):
+            offhand_correction(model,"minecraft:axolotl_bucket")
+
     def test_third_hand_display(self):
         from held_models import third_transform
         r = {"rotation":[0,90,0], "translation":[3,4,5], "scale":[2,1,1]}

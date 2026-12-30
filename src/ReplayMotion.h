@@ -2,6 +2,8 @@
 #include "Gesture.h"
 #include "InspectionTiming.h"
 #include "StrikePlayback.h"
+#include "BarePunch.h"
+#include "Mining.h"
 #include "third_party/playback/abi.h"
 #include <algorithm>
 #include <array>
@@ -16,7 +18,7 @@
 
 namespace punchy::motion_stream {
 using Id=std::int64_t;
-enum Kind:std::uint8_t { idle, inspection, strike };
+enum Kind:std::uint8_t { idle, inspection, strike, bareStrike, miningStroke };
 inline constexpr std::array<std::string_view,13> clipsById={
     "attack_1","attack_2","attack_3","attack_critical","attack_trident","attack_mace",
     "attack_spear_v2","new_punch_attack","interact","throw_item","shears_right","shears_left","attack"
@@ -49,8 +51,19 @@ struct Packet {
                 (left ? off && inspect.offhandClip() : main!=0) && !critical && !entrance &&
                 rate<=2.001f && bones==std::array<float,28>{};
         }
-        if(kind!=strike || !main || index>=clipsById.size())return false;
-        for(std::size_t i=0;i<bones.size();i+=7){
+        // Keep the original v1 wire layout. Fists store one rebased arm.
+        // Mining stores both release bones, cycle time and wind-up age.
+        std::size_t count=bones.size();
+        if(kind==bareStrike){
+            if(main || index || left || critical)return false;
+            count=7;
+        }else if(kind==miningStroke){
+            if(left || critical || index<Mining::Start || index>Mining::End ||
+               !(bones[14]>=0 && bones[14]<=32768) || std::trunc(bones[14])!=bones[14])return false;
+            count=14;
+        }else if(kind!=strike || !main || index>=clipsById.size())return false;
+        for(std::size_t i=count+(kind==miningStroke);i<bones.size();++i)if(bones[i]!=0)return false;
+        for(std::size_t i=0;i<count;i+=7){
             float norm{};
             for(std::size_t n=0;n<7;++n){
                 float x=bones[i+n];
@@ -64,6 +77,63 @@ struct Packet {
 };
 static_assert(sizeof(Packet)==152 && std::is_trivially_copyable_v<Packet> && std::endian::native==std::endian::little);
 struct Access {
+    static void storeBone(Packet& p,std::size_t i,auto const& bone) {
+        auto v=bone.position;
+        auto q=bone.rotation;
+        for(auto f:{v.x,v.y,v.z,q.w,q.x,q.y,q.z})p.bones[i++]=f;
+    }
+    static void restoreBone(Packet const& p,std::size_t i,auto& bone) {
+        bone.position={p.bones[i],p.bones[i+1],p.bones[i+2]};
+        bone.rotation={p.bones[i+3],p.bones[i+4],p.bones[i+5],p.bones[i+6]};
+    }
+    static Packet capture(BarePunch const& owner) {
+        if(owner.start<0)return {};
+        Packet p{};
+        p.kind=bareStrike;p.start=Id(owner.start);p.rate=owner.speed;p.entrance=owner.entrance;
+        storeBone(p,0,owner.from);
+        return p;
+    }
+    static Packet capture(Mining const& owner) {
+        if(!owner.playing())return {};
+        Packet p{};
+        p.kind=miningStroke;p.start=owner.last;p.rate=owner.speed;p.index=std::uint8_t(owner.phase);
+        p.entrance=float(owner.time);
+        storeBone(p,0,owner.source.arm);
+        storeBone(p,7,owner.source.grip);
+        p.bones[14]=float(std::min(owner.last-owner.began,32768));
+        return p;
+    }
+    static BarePunch::Pose punch(Packet const& p,clips::Bank const* bank,double age) {
+        if(!bank || p.kind!=bareStrike || !(age>=0 && age<=32768))return {};
+        auto clip=bank->pick("new_punch_attack","attack");
+        if(!clip || !clip->renderable || !(clip->length>0 && clip->speed>0))return {};
+        BarePunch saved;
+        saved.start=0;saved.speed=p.rate;saved.entrance=p.entrance;
+        restoreBone(p,0,saved.from);
+        return saved.render(*clip,age);
+    }
+    static Mining::Pose mine(Packet const& p,clips::Bank const* bank,double age,std::string_view id,bool cube) {
+        // Samples are refreshed every actor tick. Never let a lost release
+        // run the loop forever, or turn playback input into a real break.
+        if(!bank || p.kind!=miningStroke || !(age>=0 && age<4) || MiningInput::disabled(id))return {};
+        Mining saved;
+        saved.phase=Mining::Phase(p.index);saved.speed=p.rate;saved.time=p.entrance;
+        auto find=[&](std::string_view name) -> clips::Clip const* {
+            auto c=bank->pick(name,"mining");
+            return c && !c->v2 && c->renderable && c->length>0 && c->speed>0 ? c : nullptr;
+        };
+        if(id=="minecraft:shears"){
+            saved.began=0;
+            if(auto c=find("shears_right"))return saved.shearsPose(*c,int(p.bones[14]),float(age));
+            return {};
+        }
+        auto names=Mining::stroke(id,cube);
+        Mining::Tracks tracks{find(names.start),find(names.loop),find(names.end)};
+        if(!tracks.start || !tracks.loop || !tracks.end)return {};
+        restoreBone(p,0,saved.source.arm);
+        restoreBone(p,7,saved.source.grip);
+        return saved.render(tracks,float(age));
+    }
     static Packet capture(StrikePlayback const& owner) {
         auto const& a=owner.action;
         auto pos=std::find(clipsById.begin(),clipsById.end(),a.name);
@@ -73,9 +143,8 @@ struct Access {
         p.rate=a.speed;p.entrance=a.entrance;p.left=a.left;p.critical=a.critical;
         std::size_t i{};
         for(auto b:{&a.from.hand.arm,&a.from.hand.grip,&a.from.support.arm,&a.from.support.grip}){
-            auto v=b->position;
-            auto q=b->rotation;
-            for(auto f:{v.x,v.y,v.z,q.w,q.x,q.y,q.z})p.bones[i++]=f;
+            storeBone(p,i,*b);
+            i+=7;
         }
         return p;
     }
@@ -97,8 +166,7 @@ struct Access {
         a.left=bool(p.left);a.critical=bool(p.critical);a.dual=name=="shears_left"||name=="shears_right";
         std::size_t i{};
         for(auto b:{&a.from.hand.arm,&a.from.hand.grip,&a.from.support.arm,&a.from.support.grip}){
-            b->position={p.bones[i],p.bones[i+1],p.bones[i+2]};
-            b->rotation={p.bones[i+3],p.bones[i+4],p.bones[i+5],p.bones[i+6]};
+            restoreBone(p,i,*b);
             i+=7;
         }
         float seconds=saved.elapsed(elapsedTicks);
@@ -139,6 +207,10 @@ struct Playback {
         return result;
     }
     StrikePlayback::Pose hit(clips::Bank const* bank) const {return Access::sample(packet,bank,elapsedTicks);}
+    BarePunch::Pose punch(clips::Bank const* bank) const {return Access::punch(packet,bank,elapsedTicks);}
+    Mining::Pose mine(clips::Bank const* bank,std::string_view id,bool cube) const {
+        return Access::mine(packet,bank,elapsedTicks,id,cube);
+    }
 };
 
 // One retained state per recorded game actor. Baselines arrive before
@@ -203,18 +275,37 @@ public:
             next=pending;
             pending={};
         }
-        if(!handle || !recording(s)) {submitted={};return false;}
-        if(submitted.tick>s.currentTick)submitted={};
-        if(!next.actor || next.tick>s.currentTick || s.currentTick-next.tick>3) {
-            if(!submitted.actor || submitted.value.kind==idle || s.currentTick-submitted.tick<=3)return false;
-            next={submitted.actor,s.currentTick,{}};
-        }
-        if(next.actor==submitted.actor && next.value==submitted.value) {
-            submitted.tick=next.tick;
+        if(!handle || !recording(s) || s.currentTick<0 || s.currentTick>2147483647) {
+            // A pause freezes Playback time, not the live game. Keep the last
+            // accepted action until the first resumed frame can replace it.
+            // A negative tick is never a recorded sample.
+            if(handle && submitted.actor && (s.flags&PLAYBACK_STATE_RECORDING) &&
+               (s.flags&PLAYBACK_STATE_RECORDING_PAUSED) && !active(s))submitted.tick=-1;
+            else submitted={};
             return false;
         }
-        if(!api.writeRecord(handle,next.actor,&next.value,sizeof(Packet)))return false;
-        submitted=next;
+        if(submitted.tick>s.currentTick)submitted={};
+        bool resumed=submitted.tick<0;
+        if(!next.actor || next.tick>s.currentTick || s.currentTick-next.tick>3) {
+            if(!submitted.actor || (!resumed && s.currentTick-submitted.tick<=3))return false;
+            next={submitted.actor,s.currentTick,{}};
+        }
+        // Retained records are keyed by actor. Close the previous actor
+        // before changing owners so a chunk baseline cannot revive its pose.
+        bool wrote=false;
+        if(submitted.actor && submitted.actor!=next.actor) {
+            Packet end{};
+            if(!api.writeRecord(handle,submitted.actor,&end,sizeof(end)))return false;
+            submitted={};
+            wrote=true;
+        }
+        if(!submitted.actor && next.value.kind==idle)return wrote;
+        if(next.actor==submitted.actor && next.value==submitted.value) {
+            submitted.tick=next.tick;
+            return wrote;
+        }
+        if(!api.writeRecord(handle,next.actor,&next.value,sizeof(Packet)))return wrote;
+        submitted=next.value.kind==idle ? Sample{} : next;
         return true;
     }
     Playback resolve(PlaybackState const& s,float partial,std::string_view main,std::string_view off) const {

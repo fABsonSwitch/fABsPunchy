@@ -24,6 +24,14 @@ typedef uint32_t (*PunchyMovesViewFn)(uint32_t subclient, uint64_t actor, int32_
 typedef uint32_t (*PunchyMovesItemFn)(uint32_t subclient, uint64_t actor, int32_t tick,
     int32_t dimension, int32_t item, uint32_t hand, float partial, float* matrix);
 
+// Optional Moves world-player bind. Pass the observed actor pointer as an
+// opaque token and its current animation serial. Bits 0..7 indicate the valid
+// rig size. Bit 8 means the matrix also contains an animated item transform.
+typedef uint32_t (*PunchyMovesRemoteItemFn)(uint32_t subclient, uint64_t actor, uintptr_t identity,
+    int32_t tick, int32_t dimension, int64_t serial, int32_t item, uint32_t hand,
+    float partial, int32_t* hierarchy, float* matrix);
+
+
 // Optional Punchy_AutoPerspectiveV1 returns 1 for rear-view combat,
 // 0 to preserve perspective. The combat provider owns the switch.
 typedef int (*PunchyAutoPerspectiveFn)(void);

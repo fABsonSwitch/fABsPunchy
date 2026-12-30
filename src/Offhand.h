@@ -31,7 +31,7 @@ inline glm::mat4 attach(std::array<float,10> const& values) {
 
 using LanternArms=std::array<LanternMotion::Profile,2>;
 inline Profiles read(std::filesystem::path const& source, models::Library const& bank,
-                     LanternArms* arms=nullptr) {
+                     LanternArms* arms=nullptr, Profiles* idle=nullptr) {
     std::ifstream file(source,std::ios::binary);
     file.exceptions(std::ios::badbit | std::ios::failbit);
     auto number = [&]<class T>(T value) {
@@ -51,6 +51,28 @@ inline Profiles read(std::filesystem::path const& source, models::Library const&
             throw std::runtime_error("Unpaired offhand model");
         profiles.emplace(id,attach(number(std::array<float,10>{})));
     }
+    // Optional LDC1 transforms are relative to the shared left world
+    // mesh. Retain compatibility with PHL1-only and separate lantern banks.
+    Profiles correction;
+    if (!arms && file.peek()!=std::char_traits<char>::eof()) {
+        if (number(uint32_t{})!=0x3143444cu) throw std::runtime_error("Invalid left display header");
+        auto size=number(uint32_t{});
+        if (!size || size>bank.size()) throw std::runtime_error("Invalid left display count");
+        for (unsigned i=0;i<size;++i) {
+            auto n=number(uint16_t{});
+            if (!n || n>256) throw std::runtime_error("Invalid left display name");
+            std::string key(n,' ');
+            file.read(key.data(),n);
+            if (!bank.contains(key) || !profiles.contains(std::string_view(key).substr(0,key.find('#'))))
+                throw std::runtime_error("Unpaired left display");
+            auto a=number(std::array<float,12>{});
+            for (float x:a) if (!(std::abs(x)<4096.f)) throw std::runtime_error("Invalid left display");
+            glm::mat4 m({a[0],a[1],a[2],0},{a[3],a[4],a[5],0},
+                        {a[6],a[7],a[8],0},{a[9],a[10],a[11],1});
+            if (!(glm::determinant(m)>1.e-8f) || !correction.emplace(key,m).second)
+                throw std::runtime_error("Degenerate or duplicate left display");
+        }
+    }
     if (arms) {
         *arms={LanternMotion::stock(false),LanternMotion::stock(true)};
         if (file.peek()==std::char_traits<char>::eof())return profiles;
@@ -65,7 +87,8 @@ inline Profiles read(std::filesystem::path const& source, models::Library const&
             pose={{arm[1],-arm[2],-arm[3]},{arm[4],arm[5],arm[6]},{arm[11],arm[12],arm[13]},arm[10]};
         }
     }
-    if (file.peek()!=std::char_traits<char>::eof()) throw std::runtime_error("Trailing offhand data");
+    if (!file.eof() && file.peek()!=std::char_traits<char>::eof()) throw std::runtime_error("Trailing offhand data");
+    if (idle) *idle=std::move(correction);
     return profiles;
 }
 } // namespace punchy::offhand

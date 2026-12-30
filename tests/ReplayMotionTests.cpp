@@ -97,6 +97,43 @@ int main(int argc,char** argv){
         compare(channel.resolve(current,.0f,sword,"").hit(&bank),chain.update(&bank,local,sword,trigger+1,.3f,1.f,{trigger}));
     }
     std::puts("PASS retrigger blending from previous pose");
+    int fists=0,strokes=0;
+    for(float rate:{.5f,1.f,1.8f}){
+        BarePunch fist;
+        for(int tick:{100,102,106,111,112,113,116,125}){
+            Swing input{42,tick<102?100:tick<111?102:111,Action::Swing};
+            auto live=fist.update(&bank,input,42,tick,.625f,rate);
+            if(!live.active)continue;
+            save(Access::capture(fist),"","minecraft:shield",tick);
+            auto age=9-packet.start+.625;
+            auto seen=Playback{packet,age}.punch(&bank);
+            check(seen.active && same(seen.travel,live.travel) && seen.weight==live.weight);
+            check(!channel.resolve(current,.5f,sword,"minecraft:shield").punch(&bank).active);
+            auto invalid=packet;invalid.bones[7]=1;check(!invalid.valid(recorded));
+            ++fists;
+        }
+        for(N id:{"","minecraft:diamond_shovel","minecraft:stone","minecraft:shears","minecraft:trident"}){
+            Mining tool;
+            unsigned phases{};
+            bool cube=id=="minecraft:stone";
+            for(int t=0;t<85;++t){
+                bool held=t<48;
+                auto live=tool.update(&bank,local,id,100+t,.625f,rate,{t==0?100:-1,held,held,held,cube});
+                if(!live.active)continue;
+                save(Access::capture(tool),id,"",100+t);
+                phases|=1u<<live.phase;
+                auto seen=Playback{packet,.625}.mine(&bank,id,cube);
+                check(seen.active && seen.phase==live.phase && same(seen.hand,live.hand) &&
+                    same(seen.support,live.support) && std::abs(seen.brace-live.brace)<.00005f);
+                check((!Playback{packet,4}.mine(&bank,id,cube).active));
+                auto invalid=packet;invalid.bones[14]=.5f;check(!invalid.valid(recorded));
+                invalid=packet;invalid.index=9;check(!invalid.valid(recorded));
+                ++strokes;
+            }
+            check((phases&12)==12 && (id=="minecraft:shears" || (phases&2)));
+        }
+    }
+    std::printf("PASS %d empty-hand and %d mining poses including release and shears\n",fists,strokes);
     using S=InspectStyle;
     struct Test {S style; Grip grip;N id;};
     constexpr Test test[]={{S::General,Grip::Blade,sword},{S::Classic,Grip::Blade,sword},{S::Rework,Grip::Blade,sword},

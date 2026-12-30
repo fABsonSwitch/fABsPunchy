@@ -4,9 +4,11 @@
 #include <glm/gtc/quaternion.hpp>
 
 namespace punchy {
+namespace motion_stream { struct Access; }
 // Main-hand visual playback only. A repeated trigger may be delayed, but
 // the actual player swing and damage are always handled by the game.
 class BarePunch {
+    friend struct motion_stream::Access;
     struct Local {
         glm::vec3 position{0.f};
         glm::quat rotation{1.f,0.f,0.f,0.f};
@@ -85,7 +87,10 @@ public:
             pending = -1;
         }
         if (start < 0) return {};
-        double now = double(tick) + partial;
+        return render(clip,double(tick) + partial);
+    }
+private:
+    Pose render(clips::Clip const& clip, double now) const {
         float elapsed = float((now-start)/20.);
         float tail = elapsed - clip.length/speed;
         if (tail >= .25f) return {};
