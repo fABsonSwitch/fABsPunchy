@@ -72,10 +72,11 @@ struct Dot {
     Spec data{};
     glm::vec4 region{};
     float age{};
-    bool step(float dt) {
+    bool step(float dt) { return step(dt,std::pow(.985,double(dt))); }
+    bool step(float dt,double drag) {
         age+=dt;
         if (age>=data.life) return false;
-        velocity*=std::pow(.985,double(dt));
+        velocity*=drag;
         velocity.y+=data.gravity*.05f*dt;
         position+=velocity*double(dt);
         return true;
@@ -110,7 +111,10 @@ struct Stream {
     glm::dvec3 spread() {return glm::dvec3{sample()-.5,sample()-.5,sample()-.5}*glm::dvec3{.6,.4,.6};}
     void advance(float dt) {
         dt=std::clamp(dt,0.f,2.f);
-        std::erase_if(active,[&](Dot& d){return !d.step(dt);});
+        if (active.empty()) return;
+        // All particles in this stream advance by the same frame delta.
+        double drag=std::pow(.985,double(dt));
+        std::erase_if(active,[&](Dot& d){return !d.step(dt,drag);});
     }
     void held(Kind k,bool falling,glm::dvec3 center,glm::mat3 basis) {
         auto config=spec(k,falling);

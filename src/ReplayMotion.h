@@ -1,5 +1,6 @@
 #pragma once
 #include "Gesture.h"
+#include "InspectionTiming.h"
 #include "StrikePlayback.h"
 #include "third_party/playback/abi.h"
 #include <algorithm>
@@ -119,12 +120,19 @@ inline float alpha(PlaybackState const& s,float partial) {
 struct Playback {
     Packet packet{};
     double elapsedTicks{};
-    Inspection inspect(std::uint64_t actor,Grip main,Grip off,std::string_view id,std::string_view other) const {
+    Inspection inspect(std::uint64_t actor,Grip main,Grip off,std::string_view id,std::string_view other,
+                       clips::Bank const* mix=nullptr) const {
         if(packet.kind!=inspection||!actor || !(elapsedTicks>=0 && elapsedTicks<=32768))return {};
         auto style=InspectStyle(packet.index);
         auto actual=packet.left?inspectAction(off,other):inspectAction(main,id);
         if((swordInspection(style)?InspectStyle::General:style)!=actual)return {};
         Inspection result{actor,int(packet.start),style,bool(packet.left)};
+        if (mix) {
+            auto name=result.clipName();
+            if (auto clip=inspect_timing::findClip(mix,name,result.offhand);
+                clip && inspect_timing::replacement(*mix,name,*clip))
+                result.replacementSeconds=inspect_timing::duration(clip->length,clip->speed);
+        }
         auto progress=float(elapsedTicks*packet.rate/(20.*result.seconds()));
         if(!(progress>=0 && progress<1))return {};
         result.replayProgress=progress;

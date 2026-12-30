@@ -161,14 +161,16 @@ float Clip::time(float elapsed) const noexcept {
 }
 
 glm::mat4 Channels::local(float t, glm::vec3 pivot, glm::vec3 rest) const {
+    // A missing track with no bind rotation contributes the identity.
+    if (position.empty() && rotation.empty() && scale.empty() && rest==glm::vec3{}) return glm::mat4{1};
     auto delta = curve::sampleValidated(position, t, glm::vec3{0});
     auto angles = glm::radians(rest + curve::sampleValidated(rotation, t, glm::vec3{0}));
     auto size = curve::sampleValidated(scale, t, glm::vec3{1});
     // Same pivot convention as the articulated Epic Fight exporter.
     auto m = glm::translate(glm::mat4{1}, pivot + delta);
-    m = glm::rotate(m, -angles.z, {0,0,1});
-    m = glm::rotate(m,  angles.y, {0,1,0});
-    m = glm::rotate(m, -angles.x, {1,0,0});
+    if (angles.z!=0.f) m = glm::rotate(m, -angles.z, {0,0,1});
+    if (angles.y!=0.f) m = glm::rotate(m,  angles.y, {0,1,0});
+    if (angles.x!=0.f) m = glm::rotate(m, -angles.x, {1,0,0});
     return glm::translate(glm::scale(m, size), -pivot);
 }
 
@@ -176,9 +178,16 @@ Hand Bank::sample(Clip const& clip, float t, bool left) const {
     auto const& s = rig.sides[left];
     auto const& tracks = clip.tracks;
     auto camera = tracks[Camera].local(t, rig.camera);
-    auto rest = Channels{}.local(0, s.shoulder, s.rest);
+    // Bind space depends only on the shoulder pivot and rest rotation.
+    // Key by value so a changed pack or a new bank cannot reuse stale data.
+    struct Bind { glm::vec3 pivot{}, rest{}; glm::mat4 inverse{1}; };
+    static thread_local std::array<Bind, 2> last{};
+    auto& bind = last[left];
+    if (bind.pivot != s.shoulder || bind.rest != s.rest) {
+        bind = {s.shoulder, s.rest, glm::inverse(Channels{}.local(0, s.shoulder, s.rest))};
+    }
     auto arm = camera * tracks[left ? LeftArm : RightArm].local(t, s.shoulder, s.rest);
-    auto inverseBind = glm::inverse(rest);
+    auto const& inverseBind = bind.inverse;
     auto const& grip = tracks[left ? LeftGrip : RightGrip];
     if (left && clip.offscreenGrip) {
         auto p = curve::sampleValidated(grip.position, t, glm::vec3{0});

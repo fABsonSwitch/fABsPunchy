@@ -40,11 +40,13 @@ void render(BaseActorRenderContext& ctx,Actor& actor,Streams const& streams,
             if (a!=unsigned(p.data.atlas)) continue;
             glm::vec3 center{p.position-eye};
             auto color=p.data.tint;
+            float size=p.size(),alpha=p.alpha();
+            auto dx=right*size,dy=up*size;
             auto vertex=[&](bool r,bool lower){
-                auto point=center+(r?right:-right)*p.size()+(lower?-up:up)*p.size();
+                auto point=center+(r?dx:-dx)+(lower?-dy:dy);
                 mesh.mNextUV[0]->emplace(r?p.region.z:p.region.x,lower?p.region.w:p.region.y);
                 mesh.mNextNormal->emplace(normal,0.f);
-                mesh.color(color.r,color.g,color.b,p.alpha());
+                mesh.color(color.r,color.g,color.b,alpha);
                 mesh.vertex(point.x,point.y,point.z);
             };
             vertex(false,false); vertex(false,true); vertex(true,true);

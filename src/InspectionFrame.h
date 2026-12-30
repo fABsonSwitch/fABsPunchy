@@ -1,14 +1,62 @@
 #pragma once
 #include "Gesture.h"
 #include "Traversal.h"
+#include "InspectionTiming.h"
 
 namespace punchy::inspection {
-inline clips::Clip const* findClip(clips::Bank const* bank,std::string_view name,bool left=false) {
-    if (!bank || name.empty()) return nullptr;
-    auto selected=bank->pick(name,name.starts_with("sword_inspect")?"triggerable":"inspect",left);
-    if (!selected || !selected->renderable || !(selected->length>0)) return nullptr;
-    auto const& arm=selected->tracks[left ? clips::LeftArm : clips::RightArm];
-    return arm.position.empty() && arm.rotation.empty() ? nullptr : selected;
+using inspect_timing::findClip;
+
+// Replacements own the clock and the opposite hand. Keep the stock fallback
+// for procedural inspections and avoid retaining pointers into a reloaded bank.
+inline Inspection bindReplacement(Gesture& state,Inspection action,clips::Bank const& bank,clips::Clip const& clip) {
+    if (action.replayProgress>=0 || !inspect_timing::replacement(bank,action.clipName(),clip)) return action;
+    return state.bindReplacement(inspect_timing::duration(clip.length,clip.speed));
+}
+struct Support {
+    bool dual{}, bare{}, visible{true};
+    std::string_view prop{};
+    bool moves(bool occupied) const noexcept {return occupied?dual:bare;}
+};
+inline Support supportAt(Inspection const& action,clips::Clip const& clip,float time) {
+    if (action.replacementSeconds<=0)
+        return {action.movesOffhand(time,true),action.usesSupport(time),action.showsOffhandItem(time),action.prop(time)};
+    Support state;
+    bool emptyHidden=false;
+    for (auto const& cue:clip.cues) {
+        if (cue.time>time) break;
+        if (cue.kind!=clips::Cue::Timeline) continue;
+        std::string_view sequence=cue.value;
+        while (!sequence.empty()) {
+            auto end=sequence.find(';');
+            auto token=sequence.substr(0,end);
+            sequence.remove_prefix(end==sequence.npos ? sequence.size() : end+1);
+            constexpr std::string_view space=" \r\n\t";
+            auto a=token.find_first_not_of(space);
+            if (a==token.npos) continue;
+            token=token.substr(a,token.find_last_not_of(space)-a+1);
+            if (token=="dual_handed") state.dual=true;
+            else if (token=="hide_offhand_if_empty") emptyHidden=true;
+            else if (token=="show_offhand_if_empty") emptyHidden=false;
+            else if (token==(action.offhand?"hide_right_switch_item_*":"hide_left_switch_item_*")) {
+                state.visible=false;
+                state.prop={};
+            } else if (token==(action.offhand?"show_right_switch_item":"show_left_switch_item")) {
+                state.visible=true;
+                state.prop={};
+            } else {
+                // Only use props which have a local renderer and a safe hand pose.
+                std::string_view key=action.offhand?"right_switch_item_":"left_switch_item_";
+                if (!token.starts_with(key)) continue;
+                auto id=token.substr(key.size());
+                if (id=="minecraft:diamond_ore" || id=="minecraft:diamond") {
+                    state.prop=id;
+                    state.visible=false;
+                }
+            }
+        }
+    }
+    state.bare=state.dual && !emptyHidden;
+    return state;
 }
 
 // Native items and baked models share the same shoulder and wrist. Leave
@@ -123,14 +171,15 @@ struct Offhand {
 inline Offhand offhand(clips::Clip const& clip,Inspection const& inspect,float u,bool mainItem) {
     float const time = u*clip.length, entered = u*inspect.seconds();
     Offhand out{enter(at(clip,time,true),entered,true)};
-    out.movesMain = inspect.movesOffhand(time,true);
+    auto cues=supportAt(inspect,clip,time);
+    out.movesMain = cues.dual;
     if (!out.movesMain) return out;
-    out.prop = inspect.prop(time);
+    out.prop = cues.prop;
     out.main = enter(at(clip,time,false,out.prop=="minecraft:diamond_ore"),entered,false);
-    out.showsMain = mainItem && inspect.showsOffhandItem(time);
+    out.showsMain = mainItem && cues.visible;
     // The clips hide an empty main hand outside its own part. Both sleeves
     // share one draw, so keep that arm below the view instead.
-    if (!mainItem && !inspect.usesSupport(time)) {
+    if (!mainItem && !cues.bare) {
         out.main.arm = glm::translate(glm::mat4{1},glm::vec3{0,-3,0})*out.main.arm;
         out.main.item = out.main.arm;
     }

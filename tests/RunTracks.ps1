@@ -17,7 +17,7 @@ try {
     if ($LASTEXITCODE) { throw 'Could not compile the shared test sources' }
     foreach ($name in 'SpearMeshTests','RangedAttachmentTests','SteadyGripTests','HandProfilesTests','BarePunchTests','MiningTests','StrikeSelectionTests','StrikePlaybackTests','SpecialPlaybackTests','LoyaltyTests','InspectionAudioTests',
                       'ChangeTests','PassProfileTests','NativeTransferTests','OffhandInspectionTests','OffhandClipTests','OffhandSpriteTests','RangedLoadTests','UseHookTests','UsePlaybackTests','ConsumeDisplayTests','ConsumePlaybackTests',
-                      'HeldMaterialMotionTests','AnimationMixTests','AnimationMixSettingsTests','CreatureMotionTests','ReplayMotionTests','ItemGlowTests','ItemParticlesTests','HeldWorldTests','PackMovementTests','RidePlaybackTests','PaddleTests','MountCameraTests','ArmArmorTests','ArmArmorTrimTests','ArmFlamesTests','FlameOverlayTests','ArmEffectsTests','WaterPlaybackTests','MobilityTests','CrawlTests','SwordInspectionTests','MapPoseTests','ClipBankTests') {
+                      'HeldMaterialMotionTests','AnimationMixTests','AnimationMixSettingsTests','CreatureMotionTests','ReplayMotionTests','InspectionMixTests','ItemGlowTests','ItemParticlesTests','HeldWorldTests','PackMovementTests','RidePlaybackTests','PaddleTests','MountCameraTests','ArmArmorTests','ArmArmorTrimTests','ArmFlamesTests','FlameOverlayTests','ArmEffectsTests','WaterPlaybackTests','MobilityTests','CrawlTests','SwordInspectionTests','MapPoseTests','ClipBankTests') {
         & cl.exe @common "/Fe:$out/$name.exe" "tests/$name.cpp" "$out/ClipBank.obj" "$out/HandProfiles.obj"
         if ($LASTEXITCODE) { throw "Could not compile $name" }
         if ($name -eq "AnimationMixTests") {

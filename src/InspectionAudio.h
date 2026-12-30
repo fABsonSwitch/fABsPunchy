@@ -33,7 +33,7 @@ public:
     };
     Batch sample(Inspection const& action, clips::Clip const* clip, float progress, float gain) {
         if (!action.actor || !clip || !clip->renderable || !(clip->length>0.f) ||
-            (action.style!=InspectStyle::General && action.style!=InspectStyle::Pickaxe)) {
+            (action.replacementSeconds<=0 && action.style!=InspectStyle::General && action.style!=InspectStyle::Pickaxe)) {
             *this={};
             return {};
         }

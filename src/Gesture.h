@@ -30,6 +30,7 @@ struct Inspection {
     InspectStyle style{};
     bool offhand{};
     float replayProgress{-1.f};
+    float replacementSeconds{};
     constexpr bool usesSupport(float time) const {
         // golden_dandelion_inspect is dual_handed with no hidden-offhand
         // event. Its support track withdraws the bare arm after two seconds.
@@ -76,6 +77,7 @@ struct Inspection {
         }
     }
     constexpr float seconds() const {
+        if (replacementSeconds>0) return replacementSeconds;
         // Clip length divided by the speed selected at the start of its timeline.
         switch (style) {
         case InspectStyle::General: return 11.25f / 1.1f;
@@ -112,6 +114,10 @@ private:
     Inspection current{};
 public:
     void cancel() { current = {}; }
+    Inspection bindReplacement(float duration) {
+        if (current.actor) current.replacementSeconds=duration;
+        return current;
+    }
     Inspection update(Owner next, Selection key, int offId, int tick, Grip primary, Grip secondary,
                       bool general, bool classic, bool allowed, bool rework = false,
                       std::string_view mainId = {}, std::string_view offhandId = {},

@@ -1053,7 +1053,8 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         if (streamFrame.packet.kind==motion_stream::inspection && animate && key==carried &&
             !busy && !blocking && !blockMain && !blockOff && cfg->showArms) {
             inspect=streamFrame.inspect(key.actor,grip,offShield?Grip::General:secondary,
-                item.isNull()?"":item.getTypeName(),other.isNull()?"":other.getTypeName());
+                item.isNull()?"":item.getTypeName(),other.isNull()?"":other.getTypeName(),
+                packs?bankForEquip.get():nullptr);
         }
         if (inspect.actor && !inspect.offhand && !blockMain && (other.isNull() || !blockOff))
             inspectClip=inspection::findClip(bankForEquip.get(),inspect.clipName());
@@ -1066,6 +1067,10 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             inspect={};
             inspectClip=nullptr;
             offhandClip=nullptr;
+        }
+        if (inspect.actor && inspect.replayProgress<0.f && packs && bankForEquip) {
+            if (auto chosen=inspect.offhand?offhandClip:inspectClip)
+                inspect=inspection::bindReplacement(state.inspection,inspect,*bankForEquip,*chosen);
         }
         if (inspect.actor && offShield) secondary = Grip::General;
         // Use the actual active hand and duration, including controller and touch.
@@ -1832,6 +1837,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         auto u = inspect.progress(frame, motion_detail::tuning(*cfg, false).rate);
         if (u < 1.f) {
             auto const time = u * inspectClip->length;
+            auto const supportCues=inspection::supportAt(inspect,*inspectClip,time);
             if (inspection::direct(pass.modelsEnabled,pass.show,bool(pass.binding),pass.mount,item.getTypeName())) {
                     // Keep the same shoulder, item profile and projection as idle.
                     // The clip already includes the entire motion of both arms.
@@ -1843,13 +1849,13 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
                     pass.itemTravel = mainPose.item;
                     pass.brace = brace = 0.f;
                     bool const occupied = !other.isNull();
-                    bool const itemShown = occupied && inspect.showsOffhandItem(time);
+                    bool const itemShown = occupied && supportCues.visible;
                     if (occupied) {
                         pass.other = {};
                         pass.hideOff = !itemShown;
                     }
-                    if (inspect.movesOffhand(time,occupied)) {
-                        auto id = inspect.prop(time);
+                    if (supportCues.moves(occupied)) {
+                        auto id = supportCues.prop;
                         bool ore = id == "minecraft:diamond_ore";
                         auto support=inspection::enter(inspection::at(*inspectClip,time,true,ore),entered,true);
                         if (occupied) support = inspection::settle(support,(1.f-u)*inspect.seconds());
@@ -1872,12 +1878,12 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
                     auto raw = clips::rebase(bankForEquip->sample(*inspectClip, time, false), bankForEquip->rig.sides[0], false);
                     pass.matrices = clips::frameInspection(raw);
                     pass.authored = true;
-                    if (pass.show && inspect.usesSupport(time)) {
+                    if (pass.show && supportCues.bare) {
                         auto off = clips::rebase(bankForEquip->sample(*inspectClip, time, true), bankForEquip->rig.sides[1], true);
                         auto support = clips::frameSupport(raw, pass.matrices, off);
                         pass.supportArm = support.arm;
                         pass.sleeve = clips::supportBonePose(pass.matrices.arm, clips::alignSupport(support.arm));
-                        if (auto id = inspect.prop(time); support.itemVisible && !id.empty()) {
+                        if (auto id = supportCues.prop; support.itemVisible && !id.empty()) {
                             propScope.visible = true;
                             pass.prop = propScope.cache.get(*actor, id);
                             pass.context = &ctx;
