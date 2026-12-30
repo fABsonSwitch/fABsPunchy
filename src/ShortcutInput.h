@@ -8,7 +8,7 @@ namespace punchy {
 // sustain or release it, but cannot turn a rejected chord into a new press.
 class ShortcutInput {
 public:
-    using Keys=std::array<int,4>;
+    using Keys=std::array<int,32>;
     static constexpr unsigned inspect=1,classic=2,rework=4,editor=8;
     static constexpr bool lookKey(int code) { return code>=0x61 && code<=0x69; }
     static constexpr bool hasLookKey(Keys const& keys) {
@@ -90,7 +90,8 @@ public:
             held|=physical;
             accepted=pending=0;
         }
-        auto result=(pending|accepted)&~editor;
+        // Imported actions consume key-down edges, never held repeats.
+        auto result=(pending|(accepted&(inspect|classic|rework)))&~editor;
         pending=0;
         return result;
     }

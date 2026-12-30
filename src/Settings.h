@@ -17,6 +17,7 @@ struct Config {
     bool providerEnabled(std::string_view id) const noexcept;
     bool showArms{true};
     bool showEmptyOffhand{};
+    bool interfaceSounds{true};
     bool items3D{true};
     bool enableSway{true};
     bool disableArmPhysics{};
@@ -51,6 +52,7 @@ struct Config {
     float sprintArmSwingSpeed{}; // Zero is the normal pace.
     // Windows virtual keys. Leave the reworked sword action unbound to avoid G conflicts.
     int inspectKey{'I'}, inspectOldKey{'J'}, inspectReworkKey{}, editorKey{'P'};
+    std::array<int,mix::MaxTriggers> triggerKeys{};
     mix::Preferences animationMix;
     std::vector<std::string> itemBlacklist;
     // Derived from the exact minecraft:air sentinel, outside wildcard matching.
@@ -65,6 +67,7 @@ struct Config {
 
 // Keep a single immutable snapshot for all decisions in a render pass.
 std::shared_ptr<Config const> read() noexcept;
-bool start(std::filesystem::path const& configDir,std::vector<mix::Row> rows={}) noexcept;
+bool start(std::filesystem::path const& configDir,std::vector<mix::Row> rows={},
+           std::vector<mix::Trigger> triggers={}) noexcept;
 bool stop() noexcept;
 } // namespace punchy::settings

@@ -104,6 +104,8 @@ int check() {
     assert(defaults->enableParticles && defaults->enableModelPartsGlow && defaults->enableBlurGlowAtDark);
     assert(!defaults->disableEnhancedFireArmEffects && defaults->enableCameraAnimations && defaults->renderArmorArmsFP);
     assert(defaults->inspectVolume == 1.f);
+    assert(defaults->interfaceSounds);
+    assert(!decode({{"interfaceSounds",false}}).interfaceSounds);
     assert(defaults->animationSpeed == 5.5f && defaults->sprintArmSwingIntensity == 1.f);
     assert(defaults->sprintArmSwingSpeed == 0.f && defaults->inspectKey == 'I' && defaults->inspectOldKey == 'J');
     assert(defaults->inspectReworkKey == 0 && defaults->editorKey == 'P');
@@ -163,6 +165,7 @@ int check() {
     assert(start(dir) && read()->inspectKey == 0 && stop());
     original["inspectKey"] = int('I');
     original["futureOption"] = "keep";
+    original["interfaceSounds"] = false;
     std::ofstream(file) << original;
     auto dll = LoadLibraryW((fs::current_path() / "ModMenuBE.dll").c_str());
     assert(dll);
@@ -174,7 +177,7 @@ int check() {
     assert(start(dir) && !registered && stop());
     fixture(*api);
     assert(start(dir) && registered);
-    assert(categories == 5 && flags == 31 && numbers == 5 && keyCount == 4 && saves == 1);
+    assert(categories == 5 && flags == 32 && numbers == 5 && keyCount == 4 && saves == 1);
     auto legacy=decode({{"builtInModSupport",nullptr},{"apiDisabledIds",nullptr}});
     assert(legacy.providerEnabled("punchy/epicfight") && legacy.apiDisabledIds.empty());
     auto policy=decode({{"builtInModSupport",false},
@@ -188,12 +191,14 @@ int check() {
     setToggle(&support,1);
     punchy::providers::announce("example");
     punchy::providers::announce("example");
-    assert(flags==32);
+    assert(flags==33);
     auto& row=punchy::providers::rows.at("example");
     setProvider(&row,0);
     assert(!punchy::providers::enabled("example/items") && punchy::providers::enabled("example_other"));
     onSave(nullptr);
     auto inFile=decode(Json::parse(std::ifstream(file)));
+    assert(!inFile.interfaceSounds);
+    original["interfaceSounds"] = true;
     assert(!inFile.providerEnabled("example") && inFile.providerEnabled("punchy/epicfight"));
     setProvider(&row,1);
     assert(punchy::providers::enabled("example/items"));
@@ -377,6 +382,25 @@ int check() {
     assert(read()->itemBlacklist.size() == 300);
     onReset(nullptr);
     assert(stop());
+    auto count=keyCount;
+    mix::Trigger one("pack_a","Check edge"),two("pack_b","Flourish");
+    assert(start(dir,{}, {one,two}));
+    assert(keyCount==count+6 && !read()->triggerKeys[0] && !read()->triggerKeys[1]);
+    setKey(&packBinds[0],keys.index('U'));
+    setKey(&packBinds[1],keys.index('I'));
+    assert(!read()->inspectKey && read()->triggerKeys[1]=='I');
+    setKey(&binds[0],keys.index('I'));
+    assert(read()->inspectKey=='I' && !read()->triggerKeys[1]);
+    setKey(&packBinds[1],keys.index('U'));
+    assert(!read()->triggerKeys[0] && read()->triggerKeys[1]=='U');
+    assert(stop() && start(dir,{}, {two,one}));
+    assert(read()->triggerKeys[0]=='U' && !read()->triggerKeys[1]);
+    assert(stop() && start(dir));
+    assert(!read()->triggerKeys[0] && !read()->triggerKeys[1]);
+    assert(stop() && start(dir,{}, {one,two}) && read()->triggerKeys[1]=='U');
+    onReset(nullptr);
+    assert(!read()->triggerKeys[1] && stop());
+    std::puts("PASS imported shortcuts, stock swaps, uninstalled packs, reorder and reset");
     failSaveRegistration = true;
     assert(!start(dir) && !registered && stop());
     assert(FreeLibrary(dll));

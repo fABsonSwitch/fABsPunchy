@@ -6,7 +6,8 @@
 #include <string_view>
 
 namespace punchy {
-enum class InspectStyle { None, General, Rework, Classic, Pickaxe, Horn, GoldenDandelion };
+enum class InspectStyle { None, General, Rework, Classic, Pickaxe, Horn, GoldenDandelion, Pack };
+struct TriggerPress { std::uint32_t token{}; bool left{}; };
 
 // General inspection uses the item's own action. The two extra sword
 // bindings are independent and cannot trigger a non-sword action.
@@ -31,6 +32,7 @@ struct Inspection {
     bool offhand{};
     float replayProgress{-1.f};
     float replacementSeconds{};
+    std::uint32_t trigger{};
     constexpr bool usesSupport(float time) const {
         // golden_dandelion_inspect is dual_handed with no hidden-offhand
         // event. Its support track withdraws the bare arm after two seconds.
@@ -62,7 +64,7 @@ struct Inspection {
     // 3.2d has left-hand grips for these clips only. The flower and classic
     // sword clips animate the item in the right hand alone.
     constexpr bool offhandClip() const {
-        return offhand && (style == InspectStyle::General || style == InspectStyle::Rework ||
+        return offhand && (style == InspectStyle::Pack || style == InspectStyle::General || style == InspectStyle::Rework ||
                            style == InspectStyle::Pickaxe || style == InspectStyle::Horn);
     }
     constexpr std::string_view clipName() const {
@@ -121,7 +123,7 @@ public:
     Inspection update(Owner next, Selection key, int offId, int tick, Grip primary, Grip secondary,
                       bool general, bool classic, bool allowed, bool rework = false,
                       std::string_view mainId = {}, std::string_view offhandId = {},
-                      float partial = 0.f, float rate = 1.f, Draw draw = Draw::Ready) {
+                      float partial = 0.f, float rate = 1.f, Draw draw = Draw::Ready,TriggerPress custom = {}) {
         bool startGeneral = general && !generalDown;
         bool startClassic = classic && !oldDown;
         bool startRework = rework && !reworkDown;
@@ -137,7 +139,8 @@ public:
                         primary != Grip::Reserved && secondary != Grip::Reserved;
         auto target = current.offhand ? second : first;
         auto required = swordInspection(current.style) ? InspectStyle::General : current.style;
-        if (!eligible || main != key || other != offId || owner != next || tick < last || target != required) cancel();
+        if (!eligible || main != key || other != offId || owner != next || tick < last ||
+            (current.style!=InspectStyle::Pack && target!=required)) cancel();
         // Return the hands to locomotion and item actions on the same frame
         // that the authored clip finishes. Preserve key edges until release.
         if (current.actor && current.progress(Frame{tick,partial},rate)>=1.f) cancel();
@@ -164,6 +167,9 @@ public:
                    (first == InspectStyle::General || second == InspectStyle::General)) {
             current = {key.actor, tick, startClassic ? InspectStyle::Classic : InspectStyle::Rework,
                        first != InspectStyle::General};
+        } else if (eligible && custom.token && draw!=Draw::Lower) {
+            current={key.actor,tick,InspectStyle::Pack,custom.left};
+            current.trigger=custom.token;
         }
         return current;
     }

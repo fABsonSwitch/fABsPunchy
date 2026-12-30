@@ -71,6 +71,8 @@ Toggle general[]{
     {"enableSway", "Hand sway", "Allow gentle motion while idle.", &Config::enableSway},
     {"disableArmPhysics", "Arm physics", "Let arms lag and settle when you move.", &Config::disableArmPhysics, true},
     {"disableNativeItemPhysics", "Item physics", "Allow lanterns to swing and shields to react to hits.", &Config::disableNativeItemPhysics, true},
+    {"interfaceSounds", "Hand editor sounds", "Play a click for buttons and when you finish changing a slider.",
+     &Config::interfaceSounds},
     {"showEmptyOffhand", "Show empty offhand", "Show your free left hand alongside the main hand.", &Config::showEmptyOffhand},
     {"disableBoatMinecartRaftModels", "Held vehicles", "Show boats, rafts and minecarts with their cargo in first person.",
      &Config::disableBoatMinecartRaftModels, true},
@@ -142,10 +144,13 @@ struct Keys {
             std::string label(1, char(k));
             if (k == 'G') label += " (may conflict)";
             if (k == 'K' || k == 'Y') label += " (Epic Fight)";
+            if (k == 'L') label += " (Lamium)";
+            if (k == 'M') label += " (maps)";
+            if (k == 'U') label += " (Punchy! Moves)";
             add(k, label);
         }
         for (int i = 0; i < 10; ++i) add(VK_NUMPAD0 + i, "Numpad " + std::to_string(i));
-        for (int i = 9; i <= 12; ++i) add(VK_F1 + i - 1, "F" + std::to_string(i));
+        for (int i = 9; i <= 12; ++i) add(VK_F1 + i - 1, i==9?"F9 (Physics Pro)":"F" + std::to_string(i));
     }
     int64_t index(int code) const {
         auto it = std::find(codes.begin(), codes.end(), code);
@@ -156,7 +161,11 @@ Keys const keys;
 struct Binding {
     Text id, label;
     int Config::* field;
+    std::size_t slot{};
+    decltype(auto) key(auto& c) const { return field ? (c.*field) : (c.triggerKeys[slot]); }
 };
+std::vector<mix::Trigger> triggers;
+std::vector<Binding> packBinds;
 Binding binds[]{
     {"inspectKey", "Inspect weapon", &Config::inspectKey},
     {"inspectOldKey", "Sword inspection (classic)", &Config::inspectOldKey},
@@ -254,6 +263,18 @@ Config decode(Json const& data) {
     if (c.inspectKey == c.inspectOldKey) c.inspectOldKey = 0;
     if (c.inspectReworkKey == c.inspectKey || c.inspectReworkKey == c.inspectOldKey) c.inspectReworkKey = 0;
     if (c.editorKey == c.inspectKey || c.editorKey == c.inspectOldKey || c.editorKey == c.inspectReworkKey) c.editorKey = 0;
+    if (data.contains("triggerKeys") && data.at("triggerKeys").is_object()) {
+        auto const& saved=data.at("triggerKeys");
+        for (auto const& b:packBinds) {
+            auto i=saved.find(b.id);
+            if (i==saved.end() || !i->is_number_integer() || *i<=0 || *i>255) continue;
+            int code=i->get<int>();
+            if (keys.index(code)<0 || std::any_of(std::begin(binds),std::end(binds),
+                [&](auto const& stock){return stock.key(c)==code;}) ||
+                std::find(c.triggerKeys.begin(),c.triggerKeys.end(),code)!=c.triggerKeys.end()) continue;
+            b.key(c)=code;
+        }
+    }
     if (data.contains("itemBlacklist")) data.at("itemBlacklist").get_to(c.itemBlacklist);
     updateEmptyHand(c);
     if (data.contains("blacklistApplyDualHanded")) data.at("blacklistApplyDualHanded").get_to(c.blacklistApplyDualHanded);
@@ -278,6 +299,11 @@ void encode(Json& data, Config const& c) {
         for (auto const& t : group) data[t.id] = c.*t.field;
     for (auto const& s : sliders) data[s.id] = std::round(double(c.*s.field) * 10000.) / 10000.;
     for (auto const& b : binds) data[b.id] = c.*b.field;
+    if (!packBinds.empty()) {
+        auto& saved=data["triggerKeys"];
+        if (!saved.is_object()) saved=Json::object();
+        for (auto const& b:packBinds) saved[b.id]=b.key(c);
+    }
     if (!data.contains("inspectionBindingsVersion") || data.at("inspectionBindingsVersion") < bindingVersion)
         data["inspectionBindingsVersion"] = bindingVersion;
     data["autoPerspective"] = c.autoPerspective;
@@ -357,15 +383,18 @@ int64_t getCamera(void*) { return read()->autoPerspective ? 1 : 0; }
 void setCamera(void*, int64_t index) {
     if (index == 0 || index == 1) edit([=](Config& c) { c.autoPerspective = index == 1; });
 }
-int64_t getKey(void* p) { return keys.index((*read()).*static_cast<Binding*>(p)->field); }
+int64_t getKey(void* p) { return keys.index(static_cast<Binding*>(p)->key(*read())); }
 void setKey(void* p, int64_t index) {
     if (index < 0 || size_t(index) >= keys.codes.size()) return;
-    auto field = static_cast<Binding*>(p)->field;
+    auto& selected=*static_cast<Binding*>(p);
     edit([&](Config& c) {
         auto key = keys.codes[size_t(index)];
-        for (auto const& b : binds)
-            if (key && b.field != field && c.*b.field == key) c.*b.field = c.*field;
-        c.*field = key;
+        auto swap=[&](Binding const& b) {
+            if (key && &b!=&selected && b.key(c)==key) b.key(c)=selected.key(c);
+        };
+        for (auto const& b:binds) swap(b);
+        for (auto const& b:packBinds) swap(b);
+        selected.key(c)=key;
     });
 }
 void getItems(void*, char* out, uint32_t capacity) {
@@ -506,6 +535,10 @@ bool configure(Api const& api) {
     for (auto& b : binds)
         if (!api.addEnum(mod, b.id, b.label, "Choose Unbound to disable. Reusing a key swaps the two bindings.",
                          keys.choices.c_str(), getKey, setKey, &b)) return false;
+    for (auto& b:packBinds) {
+        if (!api.addEnum(mod,triggers[b.slot].menu.c_str(),b.label,"Imported animation. Choose Unbound to disable. Reusing a key swaps the two bindings.",
+                         keys.choices.c_str(),getKey,setKey,&b)) return false;
+    }
     if (!mixRows.empty()) {
         if (!api.addCategory(mod,"animationMix","Mix animation packs")) return false;
         for (auto& r:mixRows) {
@@ -550,11 +583,16 @@ bool load(std::filesystem::path const& dir) {
 
 std::shared_ptr<Config const> read() noexcept { return snapshot.load(); }
 
-bool start(std::filesystem::path const& dir,std::vector<mix::Row> rows) noexcept {
+bool start(std::filesystem::path const& dir,std::vector<mix::Row> rows,std::vector<mix::Trigger> controls) noexcept {
     if (registered) return true;
     providers::filter.store([](std::string_view id) noexcept { return read()->providerEnabled(id); });
     mixRows=std::move(rows);
     try {
+        if (controls.size()>mix::MaxTriggers) return false;
+        packBinds.clear();
+        triggers=std::move(controls);
+        for (auto const& t:triggers)
+            packBinds.push_back({t.id.c_str(),t.title.c_str(),nullptr,packBinds.size()});
         if (!load(dir)) {
             warn("Cannot access punchy_config.json. Check the config directory.");
             return false;

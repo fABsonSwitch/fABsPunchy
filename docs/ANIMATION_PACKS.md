@@ -41,4 +41,16 @@ Use compatible first-person animation files in `assets/minecraft/punchy/animatio
 {"item":{"SWORD":{"customAnimation":[{"type":"attack","var_1":"first_cut"}]}}}
 ```
 
-The importer uses the existing first-person skeleton and checks track compatibility with the installed cache. Supported replacements cover existing attack, mining, hand switch, inspect, use, ranged and consumption routes. A pack cannot introduce new gameplay triggers, model assemblies, item classes, custom sounds or a different skeleton through this importer. Keep potion tracks in `potion.animation.json` when replacing a bundled potion animation. The original item and compatibility rules still determine which motions are available.
+The importer uses the existing first-person skeleton and checks track compatibility with the installed cache. Supported replacements cover existing attack, mining, hand switch, inspect, use, ranged and consumption routes. Packs can also add shortcuts that play an animation. Game actions, model assemblies, item classes, custom sounds and skeleton changes are outside the importer. Keep potion tracks in `potion.animation.json` when replacing a bundled potion animation. The original item and compatibility rules still determine which motions are available.
+
+## Extra shortcuts
+
+A mix can add up to 28 named animations for held items. Open **Shortcuts** in ModMenuBE to assign keys. Every new action starts unbound to avoid conflicts with other mods. The two original Punchy! sword actions keep their own controls.
+
+```json
+{"item":{"SWORD":{"customAnimation":[{"type":"triggerable","id":"demo:edge","title":"Check edge","name":"show_edge"}]}}}
+```
+
+Supply `show_edge_right` with a right arm track and optionally `show_edge_left` with a left arm track. A shared `show_edge` clip can supply either arm. With both hands eligible, the main hand takes priority. While another mod owns combat, its animation keeps control. This route supports one-shot item motions. Empty-hand triggers, world events and input scripts are outside this format.
+
+The importer uses the Java action ID and normalizes it for storage. For example, `demo:edge` becomes `demo_edge` in `triggerKeys`. Keep IDs stable across pack updates and unique for unrelated actions. With Playback, load the same mix for recording and replay. A missing action leaves the hands free.

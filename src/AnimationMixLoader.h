@@ -61,6 +61,35 @@ inline std::shared_ptr<Catalog> load(std::filesystem::path const& root) {
     accept(std::string(stock),data.at("stock"),nullptr);
     result->family=data.at("families").get<Map<std::string>>();
     require(result->slots.size()<=256 && !result->slots.empty());
+    if (data.contains("triggers")) {
+        auto const& controls=data.at("triggers");
+        require(controls.is_array() && controls.size()<=MaxTriggers);
+        for (auto const& entry:controls) {
+            Trigger t(entry.at("id").get<std::string>(),entry.at("title").get<std::string>());
+            require(valid(t.title) && valid(t.id) && t.id.size()<=100 && t.token &&
+                    t.id.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-_.")==std::string::npos);
+            for (auto const& other:result->triggers) require(other.token!=t.token);
+            bool found=false;
+            for (auto const& [_,slot]:result->slots) {
+                auto action=slot.actions.find("triggerable");
+                if (action==slot.actions.end()) continue;
+                for (auto const& [id,routes]:action->second.providers) {
+                    if (id==stock) continue;
+                    for (int left:{0,1}) {
+                        auto i=routes.find(t.alias[left]);
+                        if (i==routes.end()) continue;
+                        auto c=i->second;
+                        require(c && c->length>0 && c->speed>0);
+                        auto const& arm=c->tracks[left?clips::LeftArm:clips::RightArm];
+                        require(!arm.rotation.empty() || !arm.position.empty());
+                        found=true;
+                    }
+                }
+            }
+            require(found);
+            result->triggers.push_back(std::move(t));
+        }
+    }
     result->buildRows();
     require(result->rows.size()<=512);
     return result;

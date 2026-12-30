@@ -1,13 +1,13 @@
 # Punchy! settings and Hand Editor
 
-Open **F8 → fABs Punchy!** in ModMenuBE. Without ModMenuBE, close the game and edit the generated JSON files under `mods/fABsPunchy/config/`.
+Open **F8 â†’ fABs Punchy!** in ModMenuBE. Without ModMenuBE, close the game and edit the generated JSON files under `mods/fABsPunchy/config/`.
 
 | File | What to keep when updating |
 | --- | --- |
 | `punchy_config.json` | Motion, effects, item exclusions, camera preference and shortcuts |
 | `hand_profiles.json` | Saved adjustments for each hand, item, group and tag |
 
-Back up both files before editing. Leave `inspectionBindingsVersion` in place. **General → Restore defaults** resets the options and shortcuts in the first file. Saved hand placements remain available.
+Back up both files before editing. Leave `inspectionBindingsVersion` in place. **General â†’ Restore defaults** resets the options and shortcuts in the first file. Saved hand placements remain available.
 
 ## Shortcuts
 
@@ -22,7 +22,9 @@ Use a single key during gameplay. Release Ctrl, Shift, Alt and the Windows key b
 
 With compatible animations, **I** supports swords, pickaxes, goat horns and golden dandelions. Try an idle sword in the main hand with the other hand free. If you open the Hand Editor at the same moment, the editor takes priority.
 
-Assign keys in **Shortcuts**. Reusing another Punchy! key swaps the assignments. For manual edits use `0` for Unbound, `65–90` for A–Z, `96–105` for Numpad 0–9 or `120–123` for F9–F12. With duplicate values in JSON, the first action in the table keeps the key. Full Keyboard Gameplay reserves Numpad 1–9 for looking around. A saved binding for one of those keys resumes when you change keyboard modes.
+Assign keys in **Shortcuts**. Reusing another Punchy! key swaps the assignments. For manual edits use `0` for Unbound, `65â€“90` for Aâ€“Z, `96â€“105` for Numpad 0â€“9 or `120â€“123` for F9â€“F12. With duplicate values in JSON, the first action in the table keeps the key. Full Keyboard Gameplay reserves Numpad 1â€“9 for looking around. A saved binding for one of those keys resumes when you change keyboard modes.
+
+Imported [animation packs](ANIMATION_PACKS.md) can add shortcuts for compatible held items. Assign them under **Shortcuts**. They start **Unbound** even when a Java pack suggests a key. The optional `triggerKeys` object saves each key by action ID so reordering packs keeps your bindings.
 
 ### Settings in other mods
 
@@ -30,7 +32,7 @@ Each client saves its own shortcuts. When remapping, check both Minecraft and th
 
 | Client | Controls and settings |
 | --- | --- |
-| Punchy! Moves | **Home** toggles the shoulder camera, **Insert** opens its editor, top-row **0** toggles free camera and **U** opens the emote wheel. The four direct emote shortcuts start unbound. Use **F8 → fABs Punchy! Moves → Controls**. Third-person player motion, camera and emote preferences live in `mods/fABsPunchyMoves/config/moves.json`. |
+| Punchy! Moves | **Home** toggles the shoulder camera, **Insert** opens its editor, top-row **0** toggles free camera and **U** opens the emote wheel. The four direct emote shortcuts start unbound. Use **F8 â†’ fABs Punchy! Moves â†’ Controls**. Third-person player motion, camera and emote preferences live in `mods/fABsPunchyMoves/config/moves.json`. |
 | Epic Fight | **K** opens Skills, **Y** opens Emotes, **F7** opens TPS Setup and **Mouse 4** switches combat mode. Combat bindings live in `mods/fABsEpicFight/config/combat.cfg`. |
 | Physics Pro | **F9** opens the physics menu and **F6** controls GUI physics. Check `mods/fABsPhysicsPro/config/controls.json` before assigning F9 here. |
 | ParCool | Configure traversal and movement actions in ParCool. Punchy! only controls the appearance of your arms during movement. |
@@ -53,6 +55,7 @@ Values below are the defaults stored in JSON. **Arm physics**, **Item physics** 
 | --- | --- | --- | --- |
 | Enable Punchy! | `enableMod` | `true` | Enable the client's animation features. |
 | Show arms | `showArms` | `true` | Draw arms with supported held items. Some first-person poses and 3D models also need this switch. |
+| Hand editor sounds | `interfaceSounds` | `true` | Play a click when choosing a button or releasing a slider at a changed value. |
 | Hand sway | `enableSway` | `true` | Allow gentle idle motion. |
 | Arm physics | `disableArmPhysics` | `false` | Let arms lag and settle during movement. |
 | Item physics | `disableNativeItemPhysics` | `false` | Let lanterns and articulated items swing. Shield recoil needs both physics switches. |
@@ -100,8 +103,8 @@ The menu expands a plain name such as `stick` to `minecraft:stick`. In JSON, use
 | Elytra flight | `enableElytraFlightAnimation` | `true` | Arms spread during gliding |
 | Camera animations | `enableCameraAnimations` | `true` | Follow your hand motion when mounting a horse. |
 | Rowing | `disableBoatFirstPersonAnimations` | `false` | First-person paddling in a boat or raft. Steering is unchanged. |
-| Sprint swing intensity | `sprintArmSwingIntensity` | `1` | Range −4 to 4. Zero or less turns off the swing. |
-| Sprint swing speed | `sprintArmSwingSpeed` | `0` | Range −0.9 to 2. Zero is normal speed. |
+| Sprint swing intensity | `sprintArmSwingIntensity` | `1` | Range âˆ’4 to 4. Zero or less turns off the swing. |
+| Sprint swing speed | `sprintArmSwingSpeed` | `0` | Range âˆ’0.9 to 2. Zero is normal speed. |
 
 ## Arm effects
 

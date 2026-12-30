@@ -1,6 +1,8 @@
 #pragma once
 
 #include <vector>
+#include <array>
+#include <cstdint>
 #include <map>
 #include <string>
 #include <algorithm>
@@ -34,6 +36,19 @@ inline std::string action(Text input) {
     return id=="miningv2" ? "mining" : id;
 }
 
+// Four built-in controls and up to 28 optional actions share one 32-bit
+// keyboard snapshot. IDs (never slot numbers) persist across pack changes.
+inline constexpr unsigned MaxTriggers=28;
+struct Trigger {
+    std::string id,title,menu;
+    std::uint32_t token{};
+    std::array<std::string,2> alias;
+    explicit Trigger(std::string name,std::string label)
+        : id(std::move(name)),title(std::move(label)),menu("trigger_"+id),token(2166136261u),
+          alias{"@"+id+"/right","@"+id+"/left"} {
+        for (unsigned char c:id) token=(token^c)*16777619u;
+    }
+};
 struct Preferences {
     Map<std::string> animationPackSelections,animationPackTypeSelections;
     Map<bool> mixSpecificForceOverride;

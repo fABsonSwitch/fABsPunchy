@@ -1,13 +1,29 @@
 #pragma once
 #include "ClipBank.h"
+#include "Gesture.h"
 
 namespace punchy::inspect_timing {
-inline clips::Clip const* findClip(clips::Bank const* bank,std::string_view name,bool left=false) {
-    if (!bank || name.empty()) return nullptr;
-    auto selected=bank->pick(name,name.starts_with("sword_inspect")?"triggerable":"inspect",left);
+inline clips::Clip const* findClip(clips::Bank const* bank,std::string_view name,bool left=false,
+                                   std::uint32_t trigger=0) {
+    if (!bank || (!trigger && name.empty())) return nullptr;
+    auto mix=clips::MixLookup::active;
+    auto selected=trigger ? (mix && mix->bank==bank ? mix->trigger(trigger,left) : nullptr)
+                          : bank->pick(name,name.starts_with("sword_inspect")?"triggerable":"inspect",left);
     if (!selected || !selected->renderable || !(selected->length>0)) return nullptr;
     auto const& arm=selected->tracks[left ? clips::LeftArm : clips::RightArm];
     return arm.position.empty() && arm.rotation.empty() ? nullptr : selected;
+}
+
+// TriggerableStateMachine polls matching main-hand entries before offhand.
+inline TriggerPress choose(clips::Bank const* bank,std::vector<mix::Trigger> const& controls,
+                           unsigned edges,bool main,bool off) {
+    for (int left:{0,1}) {
+        if (left?!off:!main) continue;
+        for (std::size_t i=0;i<controls.size() && i<mix::MaxTriggers;++i)
+            if ((edges&(1u<<i)) && findClip(bank,{},left!=0,controls[i].token))
+                return {controls[i].token,left!=0};
+    }
+    return {};
 }
 
 // Re-evaluate a recording with the same local mix as the live renderer.

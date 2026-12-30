@@ -5,6 +5,7 @@ namespace punchy {
 // A first-person visual route. Never begins native use, changes a charge,
 // mutates the held stacks, emits a swing or consumes an input event.
 class SpecialRoute {
+    friend struct motion_stream::Access;
     using S=SpecialPlayback;
     using Name=std::string_view;
     S right{},left{};

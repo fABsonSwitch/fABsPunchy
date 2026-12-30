@@ -20,13 +20,53 @@ ACTIONS = {'attack', 'mining_v2', 'mining', 'inspect', 'triggerable', 'useitem',
            'use_crossbow', 'use_crossbow_shot', 'use_shield', 'use_bow', 'spear_charge',
            'hand_in', 'hand_out', 'eating', 'drinking', 'fishingrod', 'use_drink'}
 
+def text_field(entry, *fields):
+    return next((entry[k].strip() for k in fields if isinstance(entry.get(k), str) and entry[k].strip()), '')
+
+def trigger_id(entry):
+    # Punchy 3.2d TriggerableKeybinds.idFor normalizes before registering a key.
+    value = text_field(entry, 'id', 'name', 'animation', 'key')
+    return re.sub('[^a-z0-9.-]', '_', value.lower())
+
+def triggers(groups, tuning, index, data, controls):
+    clips = {c['name']: data['animations'][n] for n,c in index['clips'].items() if 'events_only' not in c}
+    profiles = [('kind:' + k.lower(), p) for k,p in tuning.get('item', {}).items()]
+    profiles += [('specific:' + k.lower(), p) for k,p in tuning.get('itemSpecific', {}).items()]
+    for slot, profile in profiles:
+        for entry in profile.get('customAnimation', ()):
+            if text_field(entry, 'type').lower() != 'triggerable':
+                continue
+            ident = trigger_id(entry)
+            name = text_field(entry, 'name', 'animation')
+            if not name or ident in ('punchy_sword_inspect_rework','punchy_sword_inspect_old'):
+                continue
+            title = text_field(entry, 'title', 'name', 'animation', 'id')
+            if not 1<=len(ident)<=100 or not 1<=len(title.encode())<=160 or re.search(r'[\x00-\x1f\x7f|]',title):
+                raise ValueError(f'Invalid animation shortcut for {slot}')
+            for side in ('right', 'left'):
+                variant = name + '_' + side
+                actual = variant if variant in clips else name
+                clip = clips.get(actual, {})
+                arm = clip.get('bones', {}).get(side + '_arm', {})
+                if not (clip.get('animation_length', 0)>0 and ('position' in arm or 'rotation' in arm)):
+                    continue
+                # The manifest contains no executable key mapping. Imported
+                # shortcuts start unbound even when the pack supplies a key.
+                controls.setdefault(ident, title)
+                if len(controls)>28:
+                    raise ValueError('Too many new animation shortcuts (maximum 28)')
+                alias = '@' + ident + '/' + side
+                routes = groups.setdefault(slot, {}).setdefault('triggerable', {})
+                if routes.setdefault(alias, actual) != actual:
+                    raise ValueError(f'Conflicting trigger {ident} in {slot}')
+
 def entries(profile):
     result = {}
     for entry in profile.get('customAnimation', ()):
         action = str(entry.get('type', '')).strip().lower()
         if action not in ACTIONS:
             continue
-        identifier = entry.get('id', '') if action == 'triggerable' else ''
+        identifier = trigger_id(entry) if action == 'triggerable' else ''
         for field in FIELDS:
             name = entry.get(field)
             if isinstance(name, str) and name.strip():
@@ -143,6 +183,7 @@ def build(base_dir, destination, packs):
         raise ValueError('Use the exported base first-person cache')
     verify(base_dir)
     catalog = {'schema':1,'packs':[],'stock':{},'families':{}}
+    controls = {}
     seen, total = set(), 0
     destination.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(dir=destination.parent) as staging:
@@ -157,6 +198,7 @@ def build(base_dir, destination, packs):
             data, idx = compile_group(sources,'first')
             idx['skeleton'] = base['skeleton']
             groups, families, originals = aliases(base,idx,tuning)
+            triggers(groups, tuning, idx, data, controls)
             if not groups:
                 raise ValueError(f'{ident} has no compatible first-person action replacements')
             payload = encode(data)
@@ -176,6 +218,8 @@ def build(base_dir, destination, packs):
                     continue
                 for action, values in group.items():
                     catalog['stock'].setdefault(key,{}).setdefault(action,{}).update({k:k for k in values})
+        if controls:
+            catalog['triggers'] = [{'id': k, 'title': v} for k,v in controls.items()]
         payload = encode(catalog)
         if len(payload)>1024*1024:
             raise ValueError('Animation catalogue too large')

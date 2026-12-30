@@ -4,6 +4,7 @@
 #include "StrikePlayback.h"
 #include "BarePunch.h"
 #include "Mining.h"
+#include "SpecialRoute.h"
 #include "third_party/playback/abi.h"
 #include <algorithm>
 #include <array>
@@ -18,7 +19,7 @@
 
 namespace punchy::motion_stream {
 using Id=std::int64_t;
-enum Kind:std::uint8_t { idle, inspection, strike, bareStrike, miningStroke };
+enum Kind:std::uint8_t { idle, inspection, strike, bareStrike, miningStroke, bowDraw };
 inline constexpr std::array<std::string_view,13> clipsById={
     "attack_1","attack_2","attack_3","attack_critical","attack_trident","attack_mace",
     "attack_spear_v2","new_punch_attack","interact","throw_item","shears_right","shears_left","attack"
@@ -41,13 +42,16 @@ struct Packet {
     std::uint32_t reserved{};
     bool operator==(Packet const&) const=default;
     bool valid(Id tick) const {
-        if(tick<0 || start>tick || start< -32768 || left>1 || critical>1 || reserved)return false;
+        // Dynamic inspections keep a stable ID, never a pack index or path.
+        // Older readers safely reject that optional use of the reserved word.
+        bool pack=kind==inspection && index==unsigned(InspectStyle::Pack);
+        if(tick<0 || start>tick || start< -32768 || left>1 || critical>1 || (reserved!=0)!=pack)return false;
         if(kind==idle)return *this==Packet{};
         if(!(rate>0 && rate<=128 && entrance>=0 && entrance<=128))return false;
         if(kind==inspection){
             auto style=InspectStyle(index);
             Inspection inspect{1,0,style,bool(left)};
-            return index && index<=unsigned(InspectStyle::GoldenDandelion) &&
+            return index && index<=unsigned(InspectStyle::Pack) &&
                 (left ? off && inspect.offhandClip() : main!=0) && !critical && !entrance &&
                 rate<=2.001f && bones==std::array<float,28>{};
         }
@@ -61,6 +65,10 @@ struct Packet {
             if(left || critical || index<Mining::Start || index>Mining::End ||
                !(bones[14]>=0 && bones[14]<=32768) || std::trunc(bones[14])!=bones[14])return false;
             count=14;
+        }else if(kind==bowDraw){
+            // 0..28 is the native pull clock saturated at full charge.
+            // 29..33 is the five-tick visual fade after release.
+            if(main!=itemKey("minecraft:bow") || index>33 || left || critical || rate!=1.f)return false;
         }else if(kind!=strike || !main || index>=clipsById.size())return false;
         for(std::size_t i=count+(kind==miningStroke);i<bones.size();++i)if(bones[i]!=0)return false;
         for(std::size_t i=0;i<count;i+=7){
@@ -85,6 +93,46 @@ struct Access {
     static void restoreBone(Packet const& p,std::size_t i,auto& bone) {
         bone.position={p.bones[i],p.bones[i+1],p.bones[i+2]};
         bone.rotation={p.bones[i+3],p.bones[i+4],p.bones[i+5],p.bones[i+6]};
+    }
+    // Retain the two entry poses, not a use request. Sampling these
+    // against the clip keeps both wrists continuous through a fast redraw.
+    static Packet captureBow(SpecialRoute const& route) {
+        auto const& s=route.right;
+        if (s.track.action!=SpecialPlayback::Action::Bow || s.left || s.last<0) return {};
+        auto release=s.fading>=0;
+        double elapsed=(release?s.fading:double(s.last))-s.track.start;
+        if (elapsed<0 || (release && (s.last<s.fading || s.last-s.fading>=5)))return {};
+        Packet p{};
+        p.kind=bowDraw;p.start=s.last;p.rate=1;
+        p.index=std::uint8_t(release ? 29+int(s.last-s.fading) : std::clamp(s.rangedElapsed,0,28));
+        p.entrance=float(std::min(128.,elapsed*.05));
+        std::size_t i=0;
+        for (auto const* mat:{&s.track.from.arm,&s.track.from.item,&s.track.other.arm,&s.track.other.item}) {
+            auto q=glm::normalize(glm::quat_cast(*mat));
+            for(auto f:{(*mat)[3].x,(*mat)[3].y,(*mat)[3].z,q.w,q.x,q.y,q.z})p.bones[i++]=f;
+        }
+        return p;
+    }
+    static SpecialPlayback::Pose bow(Packet const& p,clips::Bank const* bank,double age) {
+        if (!bank || p.kind!=bowDraw || !(age>=0 && age<4))return {};
+        SpecialPlayback saved;
+        auto& t=saved.track;
+        t.name="use_bow_right";t.action=SpecialPlayback::Action::Bow;
+        t.speed=1;t.entry=.25f;t.dual=t.sustain=true;
+        std::size_t i=0;
+        for (auto* mat:{&t.from.arm,&t.from.item,&t.other.arm,&t.other.item}) {
+            *mat=glm::mat4_cast(glm::normalize(glm::quat(p.bones[i+3],p.bones[i+4],p.bones[i+5],p.bones[i+6])));
+            (*mat)[3]={p.bones[i],p.bones[i+1],p.bones[i+2],1.f};
+            i+=7;
+        }
+        // The original start and release clocks are integral simulation
+        // ticks. Recover them before testing the half-second mesh cue.
+        double held=std::round(double(p.entrance)*20.);
+        if(p.index>=29){
+            saved.stop(*bank,held);
+            age+=p.index-29;
+        }
+        return saved.sample(*bank,held+age);
     }
     static Packet capture(BarePunch const& owner) {
         if(owner.start<0)return {};
@@ -151,7 +199,7 @@ struct Access {
     static Packet capture(Inspection const& in,float rate) {
         if(!in.actor)return {};
         Packet p{};p.kind=inspection;p.start=in.start;p.rate=rate;
-        p.index=std::uint8_t(in.style);p.left=in.offhand;
+        p.index=std::uint8_t(in.style);p.left=in.offhand;p.reserved=in.trigger;
         return p;
     }
     static StrikePlayback::Pose sample(Packet const& p,clips::Bank const* bank,double elapsedTicks) {
@@ -193,20 +241,27 @@ struct Playback {
         if(packet.kind!=inspection||!actor || !(elapsedTicks>=0 && elapsedTicks<=32768))return {};
         auto style=InspectStyle(packet.index);
         auto actual=packet.left?inspectAction(off,other):inspectAction(main,id);
-        if((swordInspection(style)?InspectStyle::General:style)!=actual)return {};
+        if(style!=InspectStyle::Pack && (swordInspection(style)?InspectStyle::General:style)!=actual)return {};
         Inspection result{actor,int(packet.start),style,bool(packet.left)};
+        result.trigger=packet.reserved;
         if (mix) {
             auto name=result.clipName();
-            if (auto clip=inspect_timing::findClip(mix,name,result.offhand);
+            if (auto clip=inspect_timing::findClip(mix,name,result.offhand,result.trigger);
                 clip && inspect_timing::replacement(*mix,name,*clip))
                 result.replacementSeconds=inspect_timing::duration(clip->length,clip->speed);
         }
+        if (!(result.seconds()>0.f)) return {};
         auto progress=float(elapsedTicks*packet.rate/(20.*result.seconds()));
         if(!(progress>=0 && progress<1))return {};
         result.replayProgress=progress;
         return result;
     }
     StrikePlayback::Pose hit(clips::Bank const* bank) const {return Access::sample(packet,bank,elapsedTicks);}
+    SpecialPlayback::Pose bow(clips::Bank const* bank) const {return Access::bow(packet,bank,elapsedTicks);}
+    int pull() const {
+        if(packet.kind!=bowDraw || !(elapsedTicks>=0 && elapsedTicks<4))return -2;
+        return packet.index>=29 ? -1 : std::min(28,int(packet.index)+int(elapsedTicks));
+    }
     BarePunch::Pose punch(clips::Bank const* bank) const {return Access::punch(packet,bank,elapsedTicks);}
     Mining::Pose mine(clips::Bank const* bank,std::string_view id,bool cube) const {
         return Access::mine(packet,bank,elapsedTicks,id,cube);

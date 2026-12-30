@@ -40,7 +40,7 @@ struct RangedAttachment {
 
 RangedAttachment rangedAttachment(BaseActorRenderContext& ctx,LocalPlayer& player,ItemStack const& item,
                                   models::Library const* bank,int remaining,bool meshStarted,std::string_view loaded,
-                                  bool finalPull) {
+                                  bool finalPull,int retainedPull=-2) {
     bool crossbow=item.getTypeName()=="minecraft:crossbow";
     auto const& held=player.getCarriedItem();
     auto const& current=!held.isNull() && held.getId()==item.getId() ? held : item;
@@ -54,6 +54,7 @@ RangedAttachment rangedAttachment(BaseActorRenderContext& ctx,LocalPlayer& playe
         }
     }
     if (crossbow && finalPull && remaining==0) elapsed=25;
+    if (!crossbow && retainedPull>=-1) elapsed=retainedPull;
     auto const& frame=attachable::rangedFrames[attachable::rangedFrame(crossbow,elapsed,quick,loaded,meshStarted)];
     auto native=attachable::nativeModel(ctx.mClientInstance,frame.texture);
     if (bank) {

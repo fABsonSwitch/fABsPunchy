@@ -1,6 +1,7 @@
 #pragma once
 #include "ClipCurve.h"
 #include <array>
+#include <cstdint>
 #include <filesystem>
 #include <map>
 #include <string>
@@ -44,6 +45,7 @@ struct Bank;
 struct MixLookup {
     inline static thread_local MixLookup const* active{};
     Bank const* bank{};
+    virtual Clip const* trigger(std::uint32_t,bool) const { return nullptr; }
     virtual Clip const* lookup(std::string_view,std::string_view,bool) const=0;
 protected:
     ~MixLookup()=default;

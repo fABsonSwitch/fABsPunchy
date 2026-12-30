@@ -4,9 +4,11 @@
 #include <array>
 
 namespace punchy {
+namespace motion_stream { struct Access; }
 // Visual actions for stacks whose native item use owns the hand.
 // Use one per player/hand. Ordinary attack animations stay in StrikePlayback.
 class SpecialPlayback {
+    friend struct motion_stream::Access;
     using Name=std::string_view;
 public:
     enum class Action { Idle, Bow, Load, Shot, Guard, Aim, Throw, Spear, Rod };

@@ -52,6 +52,7 @@ struct Catalog {
     Map<Slot const*> specific;
     Map<std::string> family;
     std::vector<Row> rows;
+    std::vector<Trigger> triggers;
     Catalog()=default;
     Catalog(Catalog const&)=delete;
     Catalog& operator=(Catalog const&)=delete;
@@ -139,6 +140,12 @@ struct Scope final : clips::MixLookup {
     ~Scope() { active=previous; }
     void use(Text item,bool left,bool block) {
         if (catalogue) hands[left]=catalogue->choose(prefs,item,kind(item,block));
+    }
+    clips::Clip const* trigger(std::uint32_t token,bool left) const override {
+        if (catalogue && token && hands[left])
+            for (auto const& t:catalogue->triggers)
+                if (t.token==token) return lookup(t.alias[left],"triggerable",left);
+        return nullptr;
     }
     clips::Clip const* lookup(Text name,Text type,bool left) const override {
         return hands[left]?hands[left]->get(prefs,name,type):nullptr;

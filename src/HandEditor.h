@@ -2,6 +2,7 @@
 #include "ll/api/event/input/MouseInputEvent.h"
 #include "ll/api/event/render/UIRenderEvent.h"
 #include "mc/client/gui/GuiData.h"
+#include "mc/client/sound/SoundEngine.h"
 #include "mc/client/gui/screens/SceneFactory.h"
 #include "mc/client/gui/screens/UIScene.h"
 #include "mc/client/gui/screens/interfaces/ISceneStack.h"
@@ -47,6 +48,7 @@ struct Panel {
     Scope scope{Scope::Item};
     bool off{},close{},error{},pressed{};
     int first{},drag{-1},selected{},rows{};
+    float dragStart{},clickPitch{};
     size_t tag{};
     float x{},y{},scale{1},pixel{1},width{},originX{},releaseX{-1.f};
     std::string_view key() const {
@@ -68,6 +70,12 @@ struct Panel {
         if(drag<0 || width<=22)return;
         auto r=profiles::range(target,drag);
         set(drag,std::lerp(r.min,r.max,std::clamp((x-originX-11)/(width-22),0.f,1.f)));
+    }
+    void finishDrag() {
+        // StepSlider.onRelease clicks once only when the final value changed.
+        if (drag>=0 && profiles::get(target,scope,key(),off)[drag]!=dragStart)
+            clickPitch=1.6f;
+        drag=-1;
     }
     void adjust(int step) {
         if(!profiles::editable(target,scope,selected))return;
@@ -99,6 +107,7 @@ struct Panel {
             box(l,t,b,14,hot?white:border);
             box(l+1,t+1,b-2,12,active?gold:available?light:bg);
             text(l,t+3,b,std::move(name),available?border:light,true);
+            if(hot && click && !active)clickPitch=1.f;
             return hot&&click;
         };
         box(4,4,a-4,h-8,border);box(5,5,a-6,h-10,bg);
@@ -124,7 +133,10 @@ struct Panel {
         auto filter=[&](int i,Scope s,std::string name,bool ok){
             auto col=(a-15)/4;
             if(button(10+i*col,44,col-1,name,scope==s,ok)){
-                if(scope==Scope::Tag&&s==scope)++tag;
+                if(scope==Scope::Tag&&s==scope){
+                    ++tag;
+                    if(held[off].tags.size()>1)clickPitch=1.f;
+                }
                 else {scope=s;resetScroll();}
             }
         };
@@ -144,13 +156,14 @@ struct Panel {
             bool ok=profiles::editable(target,scope,i);
             bool hot=ok&&hover(9,t,a-18,23);
             if(hot&&click){
+                dragStart=values[i];
                 selected=drag=i;
                 // A short drag can start and end between two UI frames.
                 float downX=x;
                 if(!pressed&&releaseX>=0)x=releaseX;
                 slide();
                 x=downX;
-                if(!pressed)drag=-1;
+                if(!pressed)finishDrag();
             }
             if(hot&&right)profiles::reset(target,scope,key(),off,i);
             auto r=profiles::range(target,i);
@@ -219,7 +232,10 @@ inline bool key(int code,bool down,int shortcut){
     if(!down)return false;
     std::lock_guard guard(lock);
     if(code==VK_ESCAPE||code==shortcut)panel.close=true;
-    if(code==VK_RETURN)panel.save();
+    if(code==VK_RETURN){
+        if(profiles::dirty())panel.clickPitch=1.f;
+        panel.save();
+    }
     if(code==VK_LEFT||code==VK_RIGHT)panel.adjust(code==VK_LEFT?-1:1);
     if(code==VK_UP||code==VK_DOWN){
         panel.selected=std::clamp(panel.selected+(code==VK_UP?-1:1),0,panel.count()-1);
@@ -241,7 +257,7 @@ inline void mouse(ll::event::MouseInputEvent& e){
         if(!panel.pressed && panel.drag>=0){
             panel.x=panel.releaseX;
             panel.slide();
-            panel.drag=-1;
+            panel.finishDrag();
         }
     }
     if((action==1||action==2)&&data){
@@ -262,6 +278,7 @@ inline void render(ll::event::BeforeUIRenderEvent& e){
     auto& view=e.screenView();
     auto size=view.mSize.get();
     bool close=false;
+    float pitch{};
     {
         std::lock_guard guard(lock);
         if(size.x<100||size.y<80)close=true;
@@ -276,7 +293,14 @@ inline void render(ll::event::BeforeUIRenderEvent& e){
             panel.draw(ui,ui.mClient,size.x/panel.scale,size.y/panel.scale,click,right);
             click=right=false;
             close=panel.close;
+            pitch=panel.clickPitch;
+            panel.clickPitch=0;
         }
+    }
+    // Sound playback stays on the render thread, outside the input lock.
+    if(pitch>0 && settings::read()->interfaceSounds) {
+        try { ui.mClient.getSoundEngine()->playUI("random.click",.25f,pitch); }
+        catch (...) {} // The editor also works with sound disabled.
     }
     if(close&&!closing.exchange(true))stack(ui.mClient)->schedulePopScreen(1);
 }

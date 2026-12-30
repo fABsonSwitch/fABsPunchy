@@ -45,7 +45,7 @@ struct HeldWorldInstance {
         if (in.shelf) in.turn=fraction();
     }
     models::Model const* prepare(BaseActorRenderContext& ctx,LocalPlayer& actor,
-                                held::Entry const& entry,bool left,bool rowing) {
+                                held::Entry const& entry,bool left,bool rowing,bool liveAudio) {
         if (!actor.mLevel) return nullptr;
         auto now=std::chrono::steady_clock::now();
         auto delta=std::chrono::duration<float>(now-updated).count();
@@ -78,11 +78,12 @@ struct HeldWorldInstance {
         tick=stamp;
         partial=alpha;
         updated=now;
-        if (state.sound!=held::Motion::Sound::None) {
+        if (liveAudio && state.sound!=held::Motion::Sound::None) {
             bool out=state.sound==held::Motion::Sound::Out;
             try {
                 auto engine=ctx.mClientInstance.getSoundEngine();
-                engine->playUI(out?"tile.piston.out":"tile.piston.in",.3f,out?.7f:.6f);
+                // Java plays this locally at the player's feet on the blocks channel.
+                engine->play(out?"tile.piston.out":"tile.piston.in",actor.getFeetPos(),.3f,out?.7f:.6f,std::nullopt);
             } catch (...) {} // The model remains usable without a sound engine.
         }
         return &mesh;
@@ -106,8 +107,8 @@ void heldBookGlyphs(BaseActorRenderContext& ctx,LocalPlayer& actor,models::Model
         models::draw(ctx,cache.glyphs.mesh,cache.tick,0xffffffu,&actor,false);
 }
 models::Model const* heldWorldModel(BaseActorRenderContext& ctx,LocalPlayer& actor,unsigned slot,
-                                   bool left,std::string_view id,settings::Config const& cfg) {
+                                   bool left,std::string_view id,settings::Config const& cfg,bool liveAudio) {
     auto entry=held::resolve(id,cfg);
     if (!entry || items::lookup(id)) return nullptr;
-    return heldCache(slot,left).prepare(ctx,actor,*entry,left,!cfg.disableBoatFirstPersonAnimations);
+    return heldCache(slot,left).prepare(ctx,actor,*entry,left,!cfg.disableBoatFirstPersonAnimations,liveAudio);
 }

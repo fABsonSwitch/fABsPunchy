@@ -28,6 +28,7 @@
 #include "Gesture.h"
 #include "InspectionAudio.h"
 #include "mc/client/sound/SoundEngine.h"
+#include "mc/deps/audio/ServerSoundHandle.h"
 #include "GroundMotion.h"
 #include "PackMovement.h"
 #include "AirMotion.h"
@@ -197,7 +198,10 @@ std::array<InspectProp, 4> props{};
 ShortcutInput shortcuts;
 ll::event::ListenerPtr keyboard;
 ShortcutInput::Keys shortcutKeys(settings::Config const& cfg) {
-    return {cfg.inspectKey,cfg.inspectOldKey,cfg.inspectReworkKey,cfg.editorKey};
+    ShortcutInput::Keys keys{cfg.inspectKey,cfg.inspectOldKey,cfg.inspectReworkKey,cfg.editorKey};
+    static_assert(mix::MaxTriggers+4==keys.size());
+    std::copy(cfg.triggerKeys.begin(),cfg.triggerKeys.end(),keys.begin()+4);
+    return keys;
 }
 bool shortcutModified(bool event) {
     for (int code : {VK_CONTROL,VK_MENU,VK_SHIFT,VK_LWIN,VK_RWIN})
@@ -696,6 +700,11 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     auto const stream=slot==0 && third::first==1 ? motion_stream::state() : PlaybackState{};
     bool const replay=motion_stream::active(stream);
     bool const writing=motion_stream::recording(stream);
+    // Recording is live. Playing or seeking a recording must not dispatch
+    // local effects from the same pose a second time.
+    bool const liveAudio=!replay && third::first==1 && !third::ui && !screen.isDrawingUI &&
+        !screen.isDrawingPersistentUIElement && !ctx.mIsRenderingOnMap &&
+        !(unsigned(flags)&unsigned(ItemContextFlags::WorldPass));
     motion_stream::Packet observed{};
     if(paddlePass::previous[slot].last.vehicle)paddlePass::previous[slot]={};
     struct PropScope {
@@ -950,7 +959,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     bool customModel = meshBank && (meshBank->contains(item.getTypeName()) ||
         (item.getTypeName()=="minecraft:lodestone_compass" && meshBank->contains("minecraft:compass")));
     auto attachment = allowLocal ? localAttachment(ctx,item,meshBank.get()) : nullptr;
-    auto heldModel = allowLocal && !attachment ? heldWorldModel(ctx,*actor,slot,false,item.getTypeName(),*cfg) : nullptr;
+    auto heldModel = allowLocal && !attachment ? heldWorldModel(ctx,*actor,slot,false,item.getTypeName(),*cfg,liveAudio) : nullptr;
     if (heldModel) attachment=heldModel;
     models::Model const* toolFallback{};
     if (allowLocal && (view.owner==Owner::Build || view.owner==Owner::Idle) &&
@@ -1042,6 +1051,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     Change::Pose change;
     std::string projectile;
     bool finalPull{};
+    int retainedPull=-2;
     TransferModel handoff;
     bool playing{};
     parts::Input partInput{};
@@ -1060,13 +1070,17 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         auto drawState = key != carried || state.equip.mainChanged(carried,Equip::token(actor->getCarriedItem())) ?
                          Gesture::Draw::Lower :
                          state.equip.mainPlaying() ? Gesture::Draw::Raise : Gesture::Draw::Ready;
+        TriggerPress custom{};
+        if ((pressed>>4) && packs && !replay && !blockMain && !blockOff && cfg->showArms && !binding &&
+            (item.isNull() || handItem(item.getTypeName())))
+            custom=inspect_timing::choose(bankForEquip.get(),packs->triggers,pressed>>4,!item.isNull(),!other.isNull());
         inspect = state.inspection.update(view.owner, key, other.isNull() ? -1 : int(other.getId()), tick,
             blockMain ? Grip::Fist : grip, blockOff ? Grip::Fist : offShield ? Grip::General : secondary,
             pressed & ShortcutInput::inspect, pressed & ShortcutInput::classic,
             !busy && !blocking && focused && !actor->mAttackAnim && !actor->mOAttackAnim, pressed & ShortcutInput::rework,
             grip == Grip::General ? item.getTypeName() : "",
             secondary == Grip::General ? other.getTypeName() : "",
-            ctx.mFrameAlpha, motion_detail::tuning(*cfg,false).rate,drawState);
+            ctx.mFrameAlpha, motion_detail::tuning(*cfg,false).rate,drawState,custom);
         if (streamFrame.packet.kind==motion_stream::inspection && animate && key==carried &&
             !busy && !blocking && !blockMain && !blockOff && cfg->showArms) {
             inspect=streamFrame.inspect(key.actor,grip,offShield?Grip::General:secondary,
@@ -1074,10 +1088,10 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
                 packs?bankForEquip.get():nullptr);
         }
         if (inspect.actor && !inspect.offhand && !blockMain && (other.isNull() || !blockOff))
-            inspectClip=inspection::findClip(bankForEquip.get(),inspect.clipName());
+            inspectClip=inspection::findClip(bankForEquip.get(),inspect.clipName(),false,inspect.trigger);
         if (inspect.offhandClip() && !blockMain && !blockOff && !other.isNull() && cfg->showArms &&
             (item.isNull() || (!binding && handItem(item.getTypeName()))))
-            offhandClip=inspection::findClip(bankForEquip.get(),inspect.clipName(),true);
+            offhandClip=inspection::findClip(bankForEquip.get(),inspect.clipName(),true,inspect.trigger);
         if (inspect.actor && !inspect.playable(offhandClip || (inspectClip && cfg->showArms && !item.isNull() &&
                                                 !binding && handItem(item.getTypeName())))) {
             state.inspection.cancel();
@@ -1164,8 +1178,17 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
                 route.loyalty = EnchantUtils::hasEnchant(Enchant::Type::Loyalty,held);
                 route.riptide = EnchantUtils::hasEnchant(Enchant::Type::Riptide,held);
             }
-            special = state.special.update(bankForEquip.get(),route,tick,ctx.mFrameAlpha,
-                                           motion_detail::tuning(*cfg,false).rate);
+            if (streamFrame.packet.kind==motion_stream::bowDraw && id=="minecraft:bow" &&
+                key==carried && !route.blocked && !route.offUse && !offGuard) {
+                state.special.cancel();
+                special=streamFrame.bow(bankForEquip.get());
+                if (special.active) retainedPull=streamFrame.pull();
+            } else {
+                special = state.special.update(bankForEquip.get(),route,tick,ctx.mFrameAlpha,
+                                               motion_detail::tuning(*cfg,false).rate);
+                if(writing && special.active && special.action==SpecialPlayback::Action::Bow)
+                    observed=motion_stream::Access::captureBow(state.special);
+            }
         } else state.special.cancel();
         auto aux=[](ItemStack const& stack) {return stack.isNull()?-1:int(stack.getAuxValue());};
         bool attackingNow=state.swing.actor==key.actor && state.swing.tick>=tick-1 &&
@@ -1803,7 +1826,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     pass.offUseTicks=remaining;
     RangedAttachment ranged;
     if (rangedWeapon && pass.modelsEnabled) {
-        ranged=rangedAttachment(ctx,*actor,item,meshBank.get(),remaining,special.meshStarted,projectile,finalPull);
+        ranged=rangedAttachment(ctx,*actor,item,meshBank.get(),remaining,special.meshStarted,projectile,finalPull,retainedPull);
         attachment=ranged.model;
         // A missing draw stage belongs to the native attachable. The
         // ordinary item path only knows the unloaded standby model.
@@ -1825,6 +1848,10 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             pass.useTicks = remaining;
             pass.elapsedUse = float(use.getUsedDuration(actor->getEntityContext())) + ctx.mFrameAlpha;
         }
+    }
+    if (retainedPull>=-1) {
+        pass.useTicks=retainedPull<0 ? 0 : 1;
+        pass.elapsedUse=float(retainedPull);
     }
     if (consume.active) {
         pass.consumeVisual=consumption.visual.get();
@@ -1943,14 +1970,12 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     }
     // McClipSounds applies 0.25 to file effects. Inspect volume is
     // specific to inspections and does not mute the draw of a bow.
-    if (special.loadBow && hasInspectionAudio.load() && third::first==1 &&
-        !third::ui && !screen.isDrawingUI && !screen.isDrawingPersistentUIElement &&
-        !ctx.mIsRenderingOnMap && !(unsigned(flags)&unsigned(ItemContextFlags::WorldPass))) {
+    if (liveAudio && special.loadBow && hasInspectionAudio.load()) {
         try {
             ctx.mClientInstance.getSoundEngine()->playUI("fabs_punchy.bow.load",.25f,1.f);
         } catch (...) {} // A missing optional sound must not affect use.
     }
-    if (inspectionSounds.count && (pass.inspectMesh || pass.authored)) {
+    if (liveAudio && inspectionSounds.count && (pass.inspectMesh || pass.authored)) {
         inspectionSounds.dispatch([&](char const* sound,float volume,float pitch) {
             try { ctx.mClientInstance.getSoundEngine()->playUI(sound,volume,pitch); }
             catch (...) {} // An absent local resource must leave the hand renderer intact.
@@ -1981,7 +2006,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         }
         if (change.transfer) {
             if (handoff.worldRoute) {
-                handoff.worldMesh=heldWorldModel(ctx,*actor,slot,change.left,handoff.id,*cfg);
+                handoff.worldMesh=heldWorldModel(ctx,*actor,slot,change.left,handoff.id,*cfg,liveAudio);
                 if (handoff.worldMesh) {
                     // Only the transfer owns this mesh until the catch. Keeping the
                     // stationary wrist attachment here would draw it a second time.
@@ -2304,7 +2329,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         !pass.handoff && !pass.hideOff && !pass.transfer && (!pass.prop || pass.propMain) &&
         attachable::flatOwner(view.owner,bool(items::lookup(other.getTypeName())),
                               third::equipped(actor->getOffhandSlot(),other))) {
-        if (auto model=heldWorldModel(ctx,*actor,slot,true,other.getTypeName(),*cfg)) {
+        if (auto model=heldWorldModel(ctx,*actor,slot,true,other.getTypeName(),*cfg,liveAudio)) {
             pass.flatOff=true;
             pass.offAttachment=&other;
             pass.offAttachmentModel=model;
@@ -2905,17 +2930,19 @@ public:
     bool enable() {
         if (enabled) return true;
         std::vector<mix::Row> choices;
+        std::vector<mix::Trigger> controls;
         firstPersonMix.store(nullptr);
         try {
             auto packs=mix::load(ll::mod::NativeMod::current()->getConfigDir()/"first"/"mix");
             if (packs) {
                 choices=std::move(packs->rows);
+                controls=packs->triggers;
                 firstPersonMix.store(std::move(packs));
             }
         } catch (...) {
             ll::mod::NativeMod::current()->getLogger().warn("Cannot load optional animation packs. Using built-in motions.");
         }
-        if (!settings::start(ll::mod::NativeMod::current()->getConfigDir(),std::move(choices)))
+        if (!settings::start(ll::mod::NativeMod::current()->getConfigDir(),std::move(choices),std::move(controls)))
             ll::mod::NativeMod::current()->getLogger().warn("Some settings are unavailable");
         auto& mod = *ll::mod::NativeMod::current();
         try {
