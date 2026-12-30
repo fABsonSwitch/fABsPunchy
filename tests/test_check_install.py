@@ -93,10 +93,19 @@ class InstallChecks(unittest.TestCase):
         events = {"fabs_punchy.inspect." + k: {"category": "ui", "sounds": [ci.SOUND_ROOT+k]}
                   for k in ci.EFFECTS}
         events["fabs_punchy.inspect.move32"] = events["fabs_punchy.inspect.move3"]
+        events["fabs_punchy.bow.load"] = {"category": "ui", "sounds": [ci.BOW_SOUND]}
         files = {p: b"OggS" + bytes(24) + b"\x01vorbis" for p in ci.SOUNDS}
         definition = {"format_version": "1.14.0", "sound_definitions": events}
         files[ci.SOUND_DEFS] = encoded(definition)
         ci.check_sounds(files)
+        older = dict(files)
+        del older[ci.BOW_FILE]
+        legacy = dict(events)
+        del legacy["fabs_punchy.bow.load"]
+        older[ci.SOUND_DEFS] = encoded({**definition, "sound_definitions": legacy})
+        with self.assertRaisesRegex(ValueError, "missing"):
+            ci.check_sounds(older)
+        ci.check_sounds(older, legacy=True)
         events.pop("fabs_punchy.inspect.move32")
         with self.assertRaisesRegex(ValueError, "mapping"):
             ci.check_sounds({**files, ci.SOUND_DEFS: encoded(definition)})

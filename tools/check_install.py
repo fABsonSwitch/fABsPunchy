@@ -21,7 +21,9 @@ SOUND_DEFS = PACK + "sounds/sound_definitions.json"
 SOUND_ROOT = "sounds/fabs_punchy/inspect/"
 EFFECTS = {"diamond", "firstspinv2", "hitrockv2", "lastspinv2", "move1",
            "move2", "move3", "move4", "spin2", "sword_attack2"}
-SOUNDS = {PACK + SOUND_ROOT + name + ".ogg" for name in EFFECTS} | {SOUND_DEFS}
+BOW_SOUND = "sounds/fabs_punchy/bow/load_bow"
+BOW_FILE = PACK + BOW_SOUND + ".ogg"
+SOUNDS = {PACK + SOUND_ROOT + name + ".ogg" for name in EFFECTS} | {SOUND_DEFS, BOW_FILE}
 SETTINGS = {DEST + "config/" + name for name in ("punchy_config.json", "hand_profiles.json")}
 ICONS = {"icon.png", PACK + "pack_icon.png"}
 DLL = MOD + ".dll"
@@ -202,21 +204,34 @@ def models(files):
         required.update(f"minecraft:{key}{i}" for i in range(20))
     # Minimum from the complete held-item export, including the variant keys.
     require(len(held) >= 851 and required <= held, "incomplete held models")
-    require(images == files.keys() - FILES - SOUNDS, "missing or unreferenced item texture")
+    optional = set()
+    if "config/held_glow.json" in files:
+        if __package__:
+            from . import held_glow
+        else:
+            import held_glow
+        data = files[held_glow.NAME]
+        images.update(held_glow.validate(data))
+        require(json.loads(data).keys() <= held, "lights without corresponding models")
+        optional.add(held_glow.NAME)
+    require(images == files.keys() - FILES - SOUNDS - optional, "missing or unreferenced item texture")
     for name in images:
         raw = files[name]
         require(raw.startswith(PNG) and TEXTURES + sha256(raw).hexdigest()[:24] + ".png" == name,
                 "item texture digest mismatch")
 
 
-def check_sounds(files):
-    require(SOUNDS <= files.keys(), "missing inspection sound files")
+def check_sounds(files, legacy=False):
+    required = SOUNDS - {BOW_FILE} if legacy and BOW_FILE not in files else SOUNDS
+    require(required <= files.keys(), "missing animation sound files")
     expected = {"fabs_punchy.inspect." + name: {
         "category": "ui", "sounds": [SOUND_ROOT + ("move3" if name == "move32" else name)]}
         for name in EFFECTS | {"move32"}}
+    if BOW_FILE in required:
+        expected["fabs_punchy.bow.load"] = {"category": "ui", "sounds": [BOW_SOUND]}
     require(json.loads(files[SOUND_DEFS]) == {"format_version": "1.14.0", "sound_definitions": expected},
             "incorrect inspection sound mapping")
-    for path in SOUNDS - {SOUND_DEFS}:
+    for path in required - {SOUND_DEFS}:
         data = files[path]
         require(data.startswith(b"OggS") and b"\x01vorbis" in data[:64], "invalid Vorbis effect " + path)
 
@@ -237,7 +252,8 @@ def read_zip(path, version, previous=False):
                 raw = entry.filename
                 require(raw == entry.orig_filename and raw.startswith(MOD + "/"), "invalid installation root")
                 name = raw[len(MOD)+1:]
-                require(name in FILES or name in SOUNDS or re.fullmatch(TEXTURES + r"[a-f0-9]{24}\.png", name),
+                require(name in FILES or name in SOUNDS or name == "config/held_glow.json" or
+                        re.fullmatch(TEXTURES + r"[a-f0-9]{24}\.png", name),
                         "unexpected or unsafe path " + repr(raw))
                 require(name.casefold() not in seen, "duplicate Windows path")
                 seen.add(name.casefold())
@@ -249,7 +265,7 @@ def read_zip(path, version, previous=False):
                 files[name] = z.read(entry)
     early = re.fullmatch(r"0\.1\.0-dev\.(\d+)", version)
     if SOUNDS.intersection(files) or not (early and int(early[1]) < 83):
-        check_sounds(files)
+        check_sounds(files, legacy=previous)
     # Earlier previews shipped no icons. A new release must include both.
     missing = FILES - files.keys()
     require(not missing or (previous and missing == ICONS), "missing files " + repr(sorted(missing)))

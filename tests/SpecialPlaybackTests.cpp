@@ -361,6 +361,35 @@ void run(clips::Bank& bank) {
     auto at=[&](Name id,int tick,S::Input input={},Selection key=player,float rate=1.f) {
         return state.update(&bank,key,id,tick,0,rate,input);
     };
+    for (bool left:{false,true}) {
+        S::Input held{true,true,left};
+        state.cancel();
+        int heard=0;
+        for (int n=0;n<=300;++n) {
+            int tick=n/4;float partial=float(n%4)*.25f;
+            held.elapsedTicks=tick;
+            auto p=state.update(&bank,player,bow,tick,partial,1.f,held);
+            if (p.loadBow) {
+                ++heard;
+                check(n==90 && close(p.time,1.125f),"bow cue at the exact draw time");
+            }
+        }
+        check(heard==1 && !at(bow,76,{false,false,left}).loadBow,"one cue per complete draw, no release echo");
+        state.cancel();
+        held.elapsedTicks=0;
+        at(bow,0,held);
+        check(!at(bow,22,held).loadBow && !at(bow,23,{false,false,left}).loadBow,
+              "early release does not fire a late bow cue");
+        held.elapsedTicks=2;
+        at(bow,24,held);
+        held.elapsedTicks=27;
+        check(at(bow,49,held).loadBow && !at(bow,49,held).loadBow,"low frame rate and repeated draw pass");
+        held.elapsedTicks=0;
+        at(bow,50,held);
+        held.elapsedTicks=24;
+        check(at(bow,74,held).loadBow,"elapsed-time restart rearms audio");
+        state.cancel();
+    }
     auto start=at(bow,0,use);
     check(start.name=="use_bow_right" && start.dual && start.supportItem=="minecraft:arrow","bow entrance");
     auto draw=at(bow,10,use);

@@ -100,7 +100,7 @@ int check() {
     assert(defaults->enableSwimAnimation && defaults->enableCrawlAnimation);
     assert(defaults->enableElytraFlightAnimation && defaults->enableFreezeShake &&
            defaults->enableFreezeArmOverlay && defaults->enableMud && defaults->enableBurn);
-    assert(defaults->enableParticles && defaults->enableModelPartsGlow);
+    assert(defaults->enableParticles && defaults->enableModelPartsGlow && defaults->enableBlurGlowAtDark);
     assert(!defaults->disableEnhancedFireArmEffects && defaults->enableCameraAnimations && defaults->renderArmorArmsFP);
     assert(defaults->inspectVolume == 1.f);
     assert(defaults->animationSpeed == 5.5f && defaults->sprintArmSwingIntensity == 1.f);
@@ -173,7 +173,7 @@ int check() {
     assert(start(dir) && !registered && stop());
     fixture(*api);
     assert(start(dir) && registered);
-    assert(categories == 4 && flags == 28 && numbers == 5 && keyCount == 4 && saves == 1);
+    assert(categories == 4 && flags == 29 && numbers == 5 && keyCount == 4 && saves == 1);
     assert(getModels(nullptr) == 1.);
     setModels(nullptr, .2);
     setModels(nullptr, std::numeric_limits<double>::quiet_NaN());
@@ -285,7 +285,7 @@ int check() {
     assert(!loaded->showArms && !loaded->enableSway && !loaded->enableCustomWalk && !loaded->enableSprintArmSwing);
     assert(!loaded->enableFallArmAnimation && !loaded->enableClimbAnimation);
     assert(!loaded->enableSwimAnimation && !loaded->enableCrawlAnimation);
-    assert(!loaded->enableParticles && !loaded->enableModelPartsGlow);
+    assert(!loaded->enableParticles && !loaded->enableModelPartsGlow && !loaded->enableBlurGlowAtDark);
     assert(loaded->disableEnhancedFireArmEffects && !loaded->enableCameraAnimations && !loaded->renderArmorArmsFP);
     assert(!loaded->enableElytraFlightAnimation && !loaded->enableFreezeShake &&
            !loaded->enableFreezeArmOverlay && !loaded->enableMud && !loaded->enableBurn);

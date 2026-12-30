@@ -127,6 +127,7 @@
 #include "MapPose.h"
 #include "HandEditor.h"
 #include "ItemParticles.h"
+#include "ItemGlow.h"
 
 #ifndef LL_PLAT_C
 #error fABsPunchy requires the LeviLamina client SDK
@@ -546,6 +547,8 @@ struct Pass {
         Tessellator* own{};
     };
     Cast* cast{};
+    std::shared_ptr<glow::Library const> lights{};
+    bool litGlow{}, darkGlow{}, lightDone[2]{};
 };
 thread_local Pass* current{};
 
@@ -620,6 +623,7 @@ bool supportedInWater(LocalPlayer& player) {
     return false;
 }
 
+#include "ItemGlowClient.inl"
 #include "ThirdPerson.inl"
 #include "BowThird.inl"
 #include "FlameOverlay.inl"
@@ -1785,6 +1789,15 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
                 }
         }
     }
+    // McClipSounds applies 0.25 to file effects. Inspect volume is
+    // specific to inspections and does not mute the draw of a bow.
+    if (special.loadBow && hasInspectionAudio.load() && third::first==1 &&
+        !third::ui && !screen.isDrawingUI && !screen.isDrawingPersistentUIElement &&
+        !ctx.mIsRenderingOnMap && !(unsigned(flags)&unsigned(ItemContextFlags::WorldPass))) {
+        try {
+            ctx.mClientInstance.getSoundEngine()->playUI("fabs_punchy.bow.load",.25f,1.f);
+        } catch (...) {} // A missing optional sound must not affect use.
+    }
     if (inspectionSounds.count && (pass.inspectMesh || pass.authored)) {
         inspectionSounds.dispatch([&](char const* sound,float volume,float pitch) {
             try { ctx.mClientInstance.getSoundEngine()->playUI(sound,volume,pitch); }
@@ -2261,6 +2274,12 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     if (third::first==1 && !third::ui && !screen.isDrawingUI && !screen.isDrawingPersistentUIElement &&
         !ctx.mIsRenderingOnMap && !(unsigned(flags)&unsigned(ItemContextFlags::WorldPass)) &&
         (pass.useArmFrame || pass.authored) && !pass.binding && !actor->getStatusFlag(ActorFlags::Invisible)) {
+        if (cfg->enableParticles && cfg->items3D && cfg->showArms && pass.useArmFrame &&
+            !pass.authored && (view.owner==Owner::Standalone || view.owner==Owner::Build || view.owner==Owner::Idle)) {
+            pass.lights=itemLights.load();
+            pass.litGlow=cfg->enableModelPartsGlow;
+            pass.darkGlow=cfg->enableBlurGlowAtDark;
+        }
         pass.plate=effects::armorLayer(*actor,ctx,*cfg,view.owner,pass.show && !blockMain,!blockOff);
         if (flames::enabled(*cfg,view.owner) && actor->isOnFire() &&
             effects::skinType(*actor)!=ArmEffects::Skin::Unsupported)
@@ -2308,6 +2327,9 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         };
         auto rightKind=heldKind(item,blockMain || pass.hideMain || pass.changingMain);
         auto leftKind=heldKind(other,blockOff || pass.hideOff || pass.changingOff);
+        // An item-specific tuning entry replaces the template emitters.
+        if (pass.lightDone[0]) rightKind=particles::Kind::None;
+        if (pass.lightDone[1]) leftKind=particles::Kind::None;
         particlesView.submit(ctx,*actor,key,pass,rightKind,leftKind,emission,useFrame.left,cfg->enableModelPartsGlow);
     } else if (third::first==1) particlesView.clear();
 }
@@ -2624,6 +2646,7 @@ LL_TYPE_INSTANCE_HOOK(HeldItem, ll::memory::HookPriority::Normal, ItemInHandRend
                         if ((!castModel || (current->cast && it->first==fishing::castModel && lineMaterial(*this))) &&
                             models::draw(ctx,it->second,current->tick,tint,current->player,
                                          id==fishing::rod && item.isEnchanted())) {
+                            drawItemLight(ctx,actor,id,false,frame);
                             if (current->cast && state.cast && it->first==fishing::castModel &&
                                 !ctx.mScreenContext.camera.projectionMatrixStack->stack->empty()) {
                                 auto& cast=*current->cast;
@@ -2742,6 +2765,16 @@ public:
         if (!MapGrip::ready.load()) mod.getLogger().warn("Keeping native map placement");
         loadThird(mod);
         loadLanterns(mod);
+        try {
+            auto path=mod.getConfigDir()/"held_glow.json";
+            if (meshes.load() && std::filesystem::exists(path)) {
+                auto profiles=std::make_shared<glow::Library>(glow::read(path));
+                mod.getLogger().info("Loaded {} held item lights",profiles->size());
+                itemLights.store(std::move(profiles));
+            }
+        } catch (std::exception const& e) {
+            mod.getLogger().warn("Keeping built-in particles. {}",e.what());
+        }
         effects::load(mod);
         if (!flameOverlay::start()) mod.getLogger().warn("Keeping the native fire overlay");
         if (thirdMeshes.load() && !worldItems) {
@@ -2785,6 +2818,7 @@ public:
         if (rodLine && RodLine::unhook()) rodLine=false;
         library.store(nullptr);
         hasInspectionAudio.store(false);
+        itemLights.store(nullptr);
         meshes.store(nullptr);
         thirdMeshes.store(nullptr);
         lanternMeshes.store(nullptr);

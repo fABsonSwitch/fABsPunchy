@@ -93,6 +93,8 @@ Toggle effects[]{
      &Config::enableParticles},
     {"enableModelPartsGlow", "Particle lighting", "Let held-item particles stay bright in dim light.",
      &Config::enableModelPartsGlow},
+    {"enableBlurGlowAtDark", "Glow in the dark", "Show particles that packs mark for low light. Ordinary glows stay visible.",
+     &Config::enableBlurGlowAtDark},
     {"disableEnhancedFireArmEffects", "Arm flames", "Show flames on your arms while you are on fire.",
      &Config::disableEnhancedFireArmEffects, true},
 };

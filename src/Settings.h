@@ -38,6 +38,7 @@ struct Config {
     bool renderArmorArmsFP{true};
     bool enableParticles{true};
     bool enableModelPartsGlow{true};
+    bool enableBlurGlowAtDark{true};
     bool disableEnhancedFireArmEffects{};
     float animationSpeed{5.5f};
     float inspectVolume{1.f};

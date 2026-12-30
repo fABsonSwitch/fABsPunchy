@@ -401,6 +401,8 @@ if __name__=="__main__":
         archery = (bows,punchy) if args.archery else None
         crossbow = (bolts,crossbow_mod) if args.crossbow else None
         report=build(base,patch,args.out,potions=potions,archery=archery,crossbow=crossbow)
+        from held_glow import build as build_glow
+        report["lights"]=build_glow(args.out,base,patch,potions)
         if args.third:
             report["third"]={hand:build(base,None,args.out,third_hand=hand,potions=potions,archery=archery,crossbow=crossbow)
                              for hand in ("right","left")}

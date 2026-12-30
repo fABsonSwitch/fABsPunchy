@@ -31,6 +31,9 @@ if ($LocalClips) {
 }
 if ($LocalModels) {
     $files += "config/held.bin"
+    if (Test-Path -LiteralPath "$LocalModels/config/held_glow.json" -PathType Leaf) {
+        $files += "config/held_glow.json"
+    }
     $pair = @("config/held_third_right.bin", "config/held_third_left.bin")
     $hands = @($pair | Where-Object { Test-Path -LiteralPath "$LocalModels/$_" -PathType Leaf })
     if ($hands.Count -eq 1) { throw 'Expected both third-person held item files' }
@@ -46,6 +49,7 @@ if ($LocalLanterns) {
 if ($LocalEffects) { $files += "config/arm_effects.bin" }
 if ($LocalInspectionSounds) {
     $files += "$pack/sounds/sound_definitions.json"
+    $files += "$pack/sounds/fabs_punchy/bow/load_bow.ogg"
     $files += 'diamond','firstspinv2','hitrockv2','lastspinv2','move1','move2','move3','move4','spin2','sword_attack2' |
         ForEach-Object { "$pack/sounds/fabs_punchy/inspect/$_.ogg" }
 }

@@ -140,6 +140,15 @@ def package(root, local_clips=None, local_models=None, local_lanterns=None, loca
                 raise ValueError("Invalid first-person offhand profiles")
             files[profile] = data
         add_textures(files, folder)
+        if __package__:
+            from . import held_glow
+        else:
+            import held_glow
+        if (folder / held_glow.NAME).exists():
+            data = (folder / held_glow.NAME).read_bytes()
+            if not held_glow.validate(data) <= files.keys():
+                raise ValueError("Missing held glow texture")
+            files[held_glow.NAME] = data
     if local_lanterns is not None:
         folder = Path(local_lanterns)
         for suffix in ("", "_third_left", "_third_right", "_offhand"):

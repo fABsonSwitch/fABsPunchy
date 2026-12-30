@@ -44,6 +44,19 @@ def inspection_files(jar):
             path = "fabs_punchy/inspect/" + source_sound.rsplit("/", 1)[1].replace("-", "_")
             files[PACK + path + ".ogg"] = data
             definitions["fabs_punchy.inspect." + slug] = {"category": "ui", "sounds": ["sounds/" + path]}
+        # Bow audio ships at the JAR root, outside the optional animation
+        # resource pack. The two active draws share the same one-shot cue.
+        for action in ("use_bow_right", "use_bow_left"):
+            if actions[action].get("sound_effects") != {"1.125": {"effect": "load_bow"}}:
+                raise ValueError("Unexpected bow draw cues")
+        core = json.loads(archive.read("assets/punchy/sounds.json"))
+        if core["animationssounds/load_bow"]["sounds"] != ["punchy:animationssounds/load_bow"]:
+            raise ValueError("Unexpected bow sound binding")
+        bow = archive.read("assets/punchy/sounds/animationssounds/load_bow.ogg")
+        if not bow.startswith(b"OggS") or b"\x01vorbis" not in bow[:64]:
+            raise ValueError("Expected Ogg Vorbis for load_bow")
+        files[PACK + "fabs_punchy/bow/load_bow.ogg"] = bow
+        definitions["fabs_punchy.bow.load"] = {"category": "ui", "sounds": ["sounds/fabs_punchy/bow/load_bow"]}
     payload = {"format_version": "1.14.0", "sound_definitions": definitions}
     files[PACK + "sound_definitions.json"] = (json.dumps(payload, indent=2) + "\n").encode()
     return files

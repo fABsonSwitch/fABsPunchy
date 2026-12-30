@@ -1,10 +1,12 @@
 param([Parameter(Mandatory)][string]$GlmInclude,
       [Parameter(Mandatory)][string]$JsonInclude,
-      [Parameter(Mandatory)][string]$Bank)
+      [Parameter(Mandatory)][string]$Bank,
+      [string]$Models)
 $ErrorActionPreference = 'Stop'
 $bankPath = (Resolve-Path -LiteralPath $Bank).Path
 $glm = (Resolve-Path -LiteralPath $GlmInclude).Path
 $json = (Resolve-Path -LiteralPath $JsonInclude).Path
+if ($Models) { $Models = (Resolve-Path -LiteralPath $Models).Path }
 Push-Location "$PSScriptRoot/.."
 try {
     $out = 'build/track-tests'
@@ -14,10 +16,14 @@ try {
     if ($LASTEXITCODE) { throw 'Could not compile the shared test sources' }
     foreach ($name in 'SpearMeshTests','RangedAttachmentTests','SteadyGripTests','HandProfilesTests','BarePunchTests','MiningTests','StrikeSelectionTests','StrikePlaybackTests','SpecialPlaybackTests','LoyaltyTests','InspectionAudioTests',
                       'ChangeTests','PassProfileTests','NativeTransferTests','OffhandInspectionTests','OffhandClipTests','OffhandSpriteTests','RangedLoadTests','UseHookTests','UsePlaybackTests','ConsumeDisplayTests','ConsumePlaybackTests',
-                      'ItemParticlesTests','HeldWorldTests','PackMovementTests','RidePlaybackTests','PaddleTests','MountCameraTests','ArmArmorTests','ArmArmorTrimTests','ArmFlamesTests','FlameOverlayTests','ArmEffectsTests','WaterPlaybackTests','MobilityTests','CrawlTests','SwordInspectionTests','MapPoseTests','ClipBankTests') {
+                      'ItemGlowTests','ItemParticlesTests','HeldWorldTests','PackMovementTests','RidePlaybackTests','PaddleTests','MountCameraTests','ArmArmorTests','ArmArmorTrimTests','ArmFlamesTests','FlameOverlayTests','ArmEffectsTests','WaterPlaybackTests','MobilityTests','CrawlTests','SwordInspectionTests','MapPoseTests','ClipBankTests') {
         & cl.exe @common "/Fe:$out/$name.exe" "tests/$name.cpp" "$out/ClipBank.obj" "$out/HandProfiles.obj"
         if ($LASTEXITCODE) { throw "Could not compile $name" }
-        if ($name -in 'HandProfilesTests','SpearMeshTests','ArmEffectsTests') { & "$out/$name.exe" } else { & "$out/$name.exe" $bankPath }
+        if ($name -eq "ItemGlowTests") {
+            if ($Models) { & "$out/$name.exe" "$Models/held_glow.json" } else { & "$out/$name.exe" }
+        } elseif ($Models -and $name -eq "OffhandClipTests") {
+            & "$out/$name.exe" $bankPath $Models
+        } elseif ($name -in 'HandProfilesTests','SpearMeshTests','ArmEffectsTests') { & "$out/$name.exe" } else { & "$out/$name.exe" $bankPath }
         if ($LASTEXITCODE) { throw "$name failed" }
     }
 } finally {

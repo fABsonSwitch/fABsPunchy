@@ -193,3 +193,4 @@ bool drawOverlay(BaseActorRenderContext& ctx, Model const& model, int tick, floa
 } // namespace punchy::models
 
 #include "ItemParticlesRender.inl"
+#include "ItemGlowRender.inl"

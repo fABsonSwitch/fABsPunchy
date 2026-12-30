@@ -25,6 +25,7 @@ public:
         bool active{}, dual{}, hideItem{}, hideHands{}, meshStarted{}, left{};
         int stage{};
         float rootImpulse{};
+        bool loadBow{};
     };
     struct Profile { float scale; glm::vec3 offset,rotation; };
     static constexpr Profile mapProfile(bool left) {
@@ -56,6 +57,7 @@ private:
         float speed{},entry{};
         bool dual{}, sustain{};
         clips::Hand from{}, other{};
+        float loadCue{-1};
     } track{};
     Selection owner{};
     bool left{}, loaded{}, predicted{}, completed{}, loyalty{}, riptide{}, maxed{};
@@ -134,6 +136,13 @@ private:
             track={};
         } else {
             track={name,action,stage,now,speed,entry,dual,sustain,old.hand,old.support};
+            if (action==A::Bow) {
+                for (auto const& cue:find(bank,name)->cues)
+                    if (cue.kind==clips::Cue::Sound && cue.value=="load_bow") {
+                        track.loadCue=cue.time;
+                        break;
+                    }
+            }
         }
         fading=-1;
     }
@@ -245,6 +254,13 @@ public:
             return {};
         }
         auto p=sample(*bank,double(tick)+partial);
+        // Only the current draw can cross its cue. Sampling old poses for
+        // a blend, or rendering the same tick twice, must stay silent.
+        if (p.active && p.action==A::Bow && usingNow && fading<0 &&
+            track.loadCue>=0 && p.time>=track.loadCue) {
+            p.loadBow=true;
+            track.loadCue=-1;
+        }
         if (!p.active && !sample(*bank,tick).active) {
             track={};
             fading=-1;
