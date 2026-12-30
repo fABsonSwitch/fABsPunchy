@@ -25,7 +25,7 @@ struct Clip {
     bool loop{}, v2{}, renderable{true}, holdLast{}, offscreenGrip{};
     std::vector<Cue> cues;
     std::array<Channels, Count> tracks;
-    bool potionSource{};
+    bool potionSource{}, legacyXYZ{};
     float time(float elapsed) const noexcept;
 };
 struct Side {

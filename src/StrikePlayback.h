@@ -96,12 +96,10 @@ class StrikePlayback {
     Selection owner{};
     int last{-1}, acceptFrom{-1};
 
-    static Bone sample(clips::Channels const& track, float time, bool grip) {
+    static Bone sample(clips::Channels const& track, float time, bool grip, bool xyz) {
         auto p = curve::sampleValidated(track.position,time,glm::vec3{0});
-        // Preserve full turns by sampling authored angles before conversion.
-        auto r = glm::radians(curve::sampleValidated(track.rotation,time,glm::vec3{0}));
         return {grip ? glm::vec3{-p.x,-p.z,p.y} : glm::vec3{p.x,-p.z,-p.y},
-                glm::quat(glm::vec3{r.x,-r.z,r.y})};
+                Traversal::legacyTurn(track,time,xyz)};
     }
     static Bone blend(Bone const& a, Bone const& b, float u) {
         if (u <= 0) return a;
@@ -129,7 +127,7 @@ class StrikePlayback {
         float w = weight(clip,seconds);
         auto side = [&](Local const& from, bool left) -> Local {
             auto at = [&](Bone const& origin, clips::Bone bone, bool grip) {
-                auto value = sample(clip.tracks[bone],t,grip);
+                auto value = sample(clip.tracks[bone],t,grip,clip.legacyXYZ);
                 return blend({},blend(origin,value,u),w);
             };
             return {at(from.arm,left ? clips::LeftArm : clips::RightArm,false),

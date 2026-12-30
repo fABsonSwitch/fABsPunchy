@@ -128,14 +128,17 @@ struct Traversal {
 
     // Legacy traversal keys are in the local axes of the bound shoulder.
     // The held model receives the inverse of the grip rotation.
+    static glm::quat legacyTurn(clips::Channels const& channel, float t, bool xyz) {
+        auto r = glm::radians(curve::sampleValidated(channel.rotation,t,glm::vec3{0},true));
+        if (!xyz) return glm::quat(glm::vec3{r.x,-r.z,r.y});
+        return glm::angleAxis(r.x,glm::vec3{1,0,0}) * glm::angleAxis(-r.z,glm::vec3{0,1,0})
+             * glm::angleAxis(r.y,glm::vec3{0,0,1});
+    }
     static clips::Hand at(clips::Clip const& clip,float t,bool left,bool inspect=false) {
         auto const& track = clip.tracks[left ? clips::LeftArm : clips::RightArm];
         auto p = curve::sampleValidated(track.position,t,glm::vec3{0});
         auto turn = [&](clips::Channels const& c) {
-            auto r = glm::radians(curve::sampleValidated(c.rotation,t,glm::vec3{0},inspect));
-            auto m = glm::rotate(glm::mat4{1},r.y,{0,0,1});
-            m = glm::rotate(m,-r.z,{0,1,0});
-            return glm::rotate(m,r.x,{1,0,0});
+            return glm::mat4_cast(legacyTurn(c,t,clip.legacyXYZ));
         };
         auto const& frame = armFrame(left);
         auto local = glm::translate(frame,{p.x,-p.z,-p.y}) * turn(track);

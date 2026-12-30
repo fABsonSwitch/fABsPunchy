@@ -90,6 +90,9 @@ Bank Bank::read(std::filesystem::path const& root) {
         clip.loop = source.contains("loop") && source.at("loop") == true;
         clip.holdLast = source.contains("loop") && source.at("loop") == "hold_on_last_frame";
         clip.v2 = meta.at("v2").get<bool>();
+        // PoseHandler.quatFromEulerBase picks its default order by clip name.
+        clip.legacyXYZ = !clip.v2 && (nameKey.find("mace") != std::string::npos ||
+            nameKey.find("trident") != std::string::npos || nameKey.find("crossbow") != std::string::npos);
         clip.potionSource = meta.contains("source") &&
             meta.at("source") == "assets/minecraft/punchy/animations/potion.animation.json";
         require(clip.length > 0 && clip.length <= 3600 && clip.speed > 0 && clip.speed <= 100);
@@ -145,6 +148,18 @@ Bank Bank::read(std::filesystem::path const& root) {
                         clip.renderable = false;
                 }
                 result.keys += destination.size();
+            }
+            if (clip.potionSource && !clip.v2) {
+                // 3.2d reads one post vector per legacy key. Its keyframe builder
+                // shares an explicit position spline with rotation at that time.
+                for (auto* channel : {&target.position, &target.rotation, &target.scale})
+                    for (auto& key : *channel) key.pre = key.post;
+                for (auto const& pos : target.position) {
+                    if (pos.mode != curve::Mode::CatmullRom) continue;
+                    auto rot = std::lower_bound(target.rotation.begin(), target.rotation.end(), pos.time,
+                        [](auto const& key, float t) { return key.time < t; });
+                    if (rot != target.rotation.end() && rot->time == pos.time) rot->mode = pos.mode;
+                }
             }
         }
         require(result.clips.emplace(nameKey, std::move(clip)).second);
