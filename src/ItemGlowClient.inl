@@ -2,7 +2,7 @@
 // exact world matrix, hand FOV, and animation transforms remain bound.
 std::atomic<std::shared_ptr<glow::Library const>> itemLights{};
 void drawItemLight(BaseActorRenderContext& ctx,Actor& actor,std::string_view id,bool left,glm::mat4 const& pose) {
-    if (!current || current->player!=&actor || !current->lights || current->lightDone[left]) return;
+    if (!current || current->player!=&actor || !current->lights || !current->glowHands[left] || current->lightDone[left]) return;
     auto entry=current->lights->find(id);
     if (entry==current->lights->end()) return;
     auto const& p=entry->second;

@@ -183,6 +183,8 @@ def package(root, local_clips=None, local_models=None, local_lanterns=None, loca
                 raise ValueError(f"Invalid lantern data in {name}")
             files[name] = data
         add_textures(files, folder)
+        if local_models is not None:
+            held_glow.apply_lanterns(files, folder)
     if local_effects is not None:
         add_effects(files, Path(local_effects))
     if local_inspection_sounds is not None:

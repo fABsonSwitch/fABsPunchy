@@ -33,6 +33,40 @@ def collect(source):
     return result
 
 
+def local_point(emitter):
+    # The script uses blocks relative to the item centre. Meshes use pixels.
+    local = [8+16*v for v in emitter.get("offset", (0,0,0))]
+    if len(local)!=3 or not all(math.isfinite(v) for v in local):
+        raise ValueError("Invalid held light centre")
+    return local
+
+
+def apply_lanterns(files, folder):
+    """Rebind existing lights to the selected lantern bank, leaving material rules intact."""
+    path = folder/"config/lantern_glow.json"
+    if NAME not in files or not path.exists():
+        return
+    if path.stat().st_size > 65536:
+        raise ValueError("Oversized lantern attachment data")
+    data = json.loads(path.read_bytes())
+    banks = files["config/lanterns.bin"]+files["config/lanterns_third_left.bin"]
+    if data["sha256"] != hashlib.sha256(banks).hexdigest():
+        raise ValueError("Lantern lights and meshes belong to different exports")
+    records = json.loads(files[NAME])
+    for key, points in data["points"].items():
+        if (not re.fullmatch(r"minecraft:(?:lantern|soul_lantern|(?:waxed_)?(?:exposed_|weathered_|oxidized_)?copper_lantern)",key)
+                or not isinstance(points,dict) or set(points)!={"right","left"}
+                or not all(isinstance(xyz,list) and len(xyz)==3 and
+                           all(type(v) in (float,int) and abs(v)<=256 for v in xyz)
+                           for xyz in points.values())):
+            raise ValueError("Invalid lantern attachment: "+key)
+        if key in records:
+            records[key].update(points)
+    encoded = json.dumps(records,separators=(",",":"),sort_keys=True,allow_nan=False).encode()
+    validate(encoded)
+    files[NAME] = encoded
+
+
 def validate(data):
     if len(data) > 1024*1024:
         raise ValueError("Oversized held glow cache")
@@ -99,10 +133,7 @@ def build(root, base, patch, potions=None):
                     dark=dark,menu=emitter.get("glow_target_menu",False),
                     bright=emitter.get("fullbright",emitter.get("full_bright",not dark)),
                     additive=target in additive or emitter.get("additive",False))
-        offset = emitter.get("offset", (0,0,0))
-        local = [8+16*v for v in offset]
-        if len(local)!=3 or not all(math.isfinite(v) for v in local):
-            raise ValueError("Invalid held light centre")
+        local = local_point(emitter)
         for side,(standard, bottles) in inventories.items():
             use_bottles = bottles and key in POTION_ITEMS
             pack,info = (potions,bottles) if use_bottles else (base,standard)

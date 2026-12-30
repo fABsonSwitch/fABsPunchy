@@ -14,6 +14,10 @@
 class BaseActorRenderContext;
 
 namespace punchy::glow {
+// Better Lanterns has an independent mesh bank even with 3D Items off.
+constexpr std::array<bool,2> hands(bool items3D,bool lanternMain,bool lanternOff) {
+    return {items3D || lanternMain,items3D || lanternOff};
+}
 struct Profile {
     glm::vec3 point[2]{};
     std::string texture;

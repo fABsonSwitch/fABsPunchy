@@ -7,7 +7,8 @@ from pathlib import Path
 import struct
 from zipfile import ZipFile
 
-from held_models import asset, corners, mesh, rotate, string, third_transform
+import held_glow
+from held_models import asset, corners, mesh, rotate, string, third_transform, transform
 from j3ds_animation import bake_texture
 
 
@@ -107,6 +108,8 @@ def build(pack, punchy, out, *, punched=None):
     caches = {hand: bytearray(b"PHM3"+count) for hand in (None, "right", "left")}
     offhand = bytearray(b"PHL1"+count)
     used = {}
+    emitters = held_glow.collect(punched) if punched else {}
+    points = {}
     quads = 0
     for item, ref in sorted(MODELS.items()):
         model = resolve(pack, ref)
@@ -115,6 +118,11 @@ def build(pack, punchy, out, *, punched=None):
         right = grip_profile(model,profiles["right"],"right")
         left = grip_profile(model,profiles["left"],"left")
         profile_values(right)
+        if item in emitters:
+            point = held_glow.local_point(emitters[item])
+            # The left profile is applied by the offhand renderer at draw time.
+            points[item] = {"right": transform(model,right)(point),
+                            "left": third_transform(model,"left")(point)}
         offhand.extend(string(item)+profile_values(left))
         for hand, buf in caches.items():
             chunks = mesh(model, right if hand is None else {}, third_hand=hand)
@@ -146,6 +154,9 @@ def build(pack, punchy, out, *, punched=None):
     # Keep the arm data and both pivots in this same set. A normal export
     # without a compatibility pack remains byte-identical to the old bank.
     (config/"lanterns_offhand.bin").write_bytes(offhand + trailer)
+    # Build-only metadata. Package with these meshes, never the generic item grip.
+    binding = {"sha256": hashlib.sha256(caches[None]+caches["left"]).hexdigest(), "points": points}
+    (config/"lantern_glow.json").write_bytes(json.dumps(binding,allow_nan=False).encode())
     return {"ids": sorted(MODELS), "textures": len(used), "quads_per_bank": quads}
 
 

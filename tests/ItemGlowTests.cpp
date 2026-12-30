@@ -4,6 +4,11 @@
 using namespace punchy::glow;
 
 int main(int argc,char** argv) {
+    for (bool items3D : {false,true}) for (bool main : {false,true}) for (bool off : {false,true}) {
+        auto allowed=hands(items3D,main,off);
+        assert(allowed[0]==(main || items3D));
+        assert(allowed[1]==(off || items3D));
+    }
     Profile p;
     p.alpha=.6f;
     p.bright=true;

@@ -575,6 +575,7 @@ struct Pass {
     Cast* cast{};
     std::shared_ptr<glow::Library const> lights{};
     bool litGlow{}, darkGlow{}, lightDone[2]{};
+    std::array<bool,2> glowHands{};
     parts::Input partInput{};
     profiles::Values partLine{profiles::identity};
 };
@@ -2494,7 +2495,8 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     if (third::first==1 && !third::ui && !screen.isDrawingUI && !screen.isDrawingPersistentUIElement &&
         !ctx.mIsRenderingOnMap && !(unsigned(flags)&unsigned(ItemContextFlags::WorldPass)) &&
         (pass.useArmFrame || pass.authored) && !pass.binding && !actor->getStatusFlag(ActorFlags::Invisible)) {
-        if (cfg->enableParticles && cfg->items3D && cfg->showArms && pass.useArmFrame &&
+        pass.glowHands=glow::hands(cfg->items3D,lanternMain,lanternOff);
+        if (cfg->enableParticles && (pass.glowHands[0] || pass.glowHands[1]) && cfg->showArms && pass.useArmFrame &&
             !pass.authored && (view.owner==Owner::Standalone || view.owner==Owner::Build || view.owner==Owner::Idle)) {
             pass.lights=itemLights.load();
             pass.litGlow=cfg->enableModelPartsGlow;
