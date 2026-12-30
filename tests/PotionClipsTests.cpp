@@ -434,6 +434,22 @@ int main(int argc,char** argv) {
     if (argc!=4) return 2;
     auto bank=clips::Bank::read(argv[1]);
     auto stock=clips::Bank::read(argv[2]);
+    // 3.2d interpolates legacy post vectors across the short bottle transition.
+    auto localGrip=[&](char const* name,float time,bool left) {
+        auto hand=Traversal::at(bank.clips.at(name),time,left);
+        auto const& frame=Traversal::gripFrame(left);
+        return glm::inverse(frame)*glm::inverse(hand.arm)*hand.item*frame;
+    };
+    auto honey=localGrip("drink_honey_left",.4375f,true);
+    assert(glm::length(glm::vec3(honey[3])-glm::vec3{1.2f,-.25f,-1.75f})<.0001f);
+    auto const& ready=bank.clips.at("throwing_pose_experience_bottle_right");
+    auto bottle=localGrip("throwing_pose_experience_bottle_right",.43015f,false);
+    assert(glm::length(glm::vec3(bottle[3])-glm::vec3{.25f,1.4f,2.5f})<.0001f);
+    assert(glm::length(potions::gripScale(ready,.43015f,false)-glm::vec3{.5f})<.0001f);
+    // The position spline at .75 also changes the shared rotation key.
+    auto toss=Traversal::at(bank.clips.at("throw_potions_right"),.72915f,false);
+    auto arm=glm::inverse(armFrame(false))*toss.arm*armFrame(false);
+    assert(glm::length(glm::vec3(arm[0])-glm::vec3{-.99224162f,.07702145f,.09759083f})<.0001f);
     foodAndBottle(bank);
     retainedThrows(bank);
     std::filesystem::path config(argv[3]);

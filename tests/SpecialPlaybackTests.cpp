@@ -349,7 +349,32 @@ void chargeRelease(clips::Bank& bank) {
         check(!frame(13).active,"slot cancellation clears any pending throw");
     }
 }
+// Shoulder and grip axes from 3.2d PoseHandler.sampleClipPoseClamped.
+// Compare in local space so a common mistake in two playback paths cannot cancel.
+void legacyAxes(clips::Bank const& bank) {
+    auto axis = [&](char const* name,float time,bool left,bool grip,int column,glm::vec3 expected) {
+        auto hand=Traversal::at(bank.clips.at(name),time,left,Name{name}=="sword_inspect_old");
+        auto const& frame=grip ? Traversal::gripFrame(left) : armFrame(left);
+        auto local=glm::inverse(frame)*(grip ? glm::inverse(hand.arm)*hand.item : hand.arm)*frame;
+        auto rotation=glm::mat3(local);
+        if (grip) rotation=glm::transpose(rotation);
+        check(glm::length(rotation[column]-expected)<.0001f,name);
+    };
+    axis("attack_mace",.1667f,false,false,0,{.99619466f,.07309495f,-.04746841f});
+    axis("use_crossbow_right",1.5833f,true,false,0,{.62181360f,.58759087f,.51776940f});
+    axis("use_crossbow_shot",.5f,true,true,0,{.99904841f,.04324622f,-.00569347f});
+    axis("use_trident",.5417f,false,false,1,{.28551668f,.73727745f,.61229271f});
+    // Shorten the 230 degree throw and the ordinary projectile's 183 degree turn.
+    axis("use_trident_throw_loyalty",.125f,false,false,1,{.04361939f,-.98387057f,-.17348237f});
+    // The rigid arm uses the unit axis, before the Java throw's uniform scale.
+    axis("throw_item",.39585f,false,false,1,glm::vec3{-.02128563f,-.61190140f,-.40302277f}/.73301005f);
+    // Full spins remain authored, including the classic inspection's multi-turn sweep.
+    axis("use_trident",.33335f,false,true,0,{-1,0,0});
+    axis("attack_critical",.97220838f,false,true,1,{-.02424234f,-.75848132f,-.65124363f});
+    axis("sword_inspect_old",5.77085018f,false,true,1,{.03344620f,.95777380f,-.28557107f});
+}
 void run(clips::Bank& bank) {
+    legacyAxes(bank);
     chargeRelease(bank);
     integration(bank);
     shieldAndView(bank);

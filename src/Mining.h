@@ -59,11 +59,10 @@ private:
     float speed{1}, boost{1};
     Local source{};
 
-    static Bone bone(clips::Channels const& track, float t, bool grip) {
+    static Bone bone(clips::Channels const& track, float t, bool grip, bool xyz) {
         auto p = curve::sampleValidated(track.position,t,glm::vec3{0});
-        auto r = glm::radians(curve::sampleValidated(track.rotation,t,glm::vec3{0}));
         return {grip ? glm::vec3{-p.x,-p.z,p.y} : glm::vec3{p.x,-p.z,-p.y},
-                glm::quat(glm::vec3{r.x,-r.z,r.y})};
+                Traversal::legacyTurn(track,t,xyz)};
     }
     // A custom mining clip plays as a single loop in 3.2d. Release
     // requests the end of the current cycle rather than a mining_v2 outro.
@@ -105,7 +104,7 @@ private:
         }
         auto pose = [&](bool left) {
             auto part = [&](clips::Bone side, bool grip) {
-                auto b = bone(clip.tracks[side],float(t),grip);
+                auto b = bone(clip.tracks[side],float(t),grip,clip.legacyXYZ);
                 if (u >= 1) return b;
                 return Bone{b.position*u, glm::normalize(glm::slerp(glm::quat{1,0,0,0},b.rotation,u))};
             };
@@ -118,7 +117,8 @@ private:
         return {pose(false),phase,float(t),true,pose(true),u};
     }
     static Local sample(clips::Clip const& clip, float t) {
-        return {bone(clip.tracks[clips::RightArm],t,false),bone(clip.tracks[clips::RightGrip],t,true)};
+        return {bone(clip.tracks[clips::RightArm],t,false,clip.legacyXYZ),
+                bone(clip.tracks[clips::RightGrip],t,true,clip.legacyXYZ)};
     }
     static clips::Hand travel(Local const& p, bool left = false) {
         static auto const armInverse = std::array{glm::inverse(armFrame()),glm::inverse(armFrame(true))};

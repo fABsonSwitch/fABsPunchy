@@ -1,6 +1,6 @@
 #pragma once
 #include "ArmFrame.h"
-#include "ClipBank.h"
+#include "Traversal.h"
 #include <glm/gtc/quaternion.hpp>
 
 namespace punchy {
@@ -28,8 +28,7 @@ class BarePunch {
         // has no grip, scale or camera keys. Rotate in shoulder-local axes.
         auto const& track = clip.tracks[clips::RightArm];
         auto p = curve::sampleValidated(track.position,t,glm::vec3{0});
-        auto r = glm::radians(curve::sampleValidated(track.rotation,t,glm::vec3{0}));
-        return {{p.x,-p.z,-p.y},glm::quat(glm::vec3{r.x,-r.z,r.y})};
+        return {{p.x,-p.z,-p.y},Traversal::legacyTurn(track,t,clip.legacyXYZ)};
     }
     Local local(clips::Clip const& clip, double tick) const {
         float elapsed = float((tick-start)/20.);
