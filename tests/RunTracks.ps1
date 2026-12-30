@@ -17,7 +17,7 @@ try {
     if ($LASTEXITCODE) { throw 'Could not compile the shared test sources' }
     foreach ($name in 'SpearMeshTests','RangedAttachmentTests','SteadyGripTests','HandProfilesTests','BarePunchTests','MiningTests','StrikeSelectionTests','StrikePlaybackTests','SpecialPlaybackTests','LoyaltyTests','InspectionAudioTests',
                       'ChangeTests','PassProfileTests','NativeTransferTests','OffhandInspectionTests','OffhandClipTests','OffhandSpriteTests','RangedLoadTests','UseHookTests','UsePlaybackTests','ConsumeDisplayTests','ConsumePlaybackTests',
-                      'HeldMaterialMotionTests','AnimationMixTests','AnimationMixSettingsTests','ItemGlowTests','ItemParticlesTests','HeldWorldTests','PackMovementTests','RidePlaybackTests','PaddleTests','MountCameraTests','ArmArmorTests','ArmArmorTrimTests','ArmFlamesTests','FlameOverlayTests','ArmEffectsTests','WaterPlaybackTests','MobilityTests','CrawlTests','SwordInspectionTests','MapPoseTests','ClipBankTests') {
+                      'HeldMaterialMotionTests','AnimationMixTests','AnimationMixSettingsTests','CreatureMotionTests','ItemGlowTests','ItemParticlesTests','HeldWorldTests','PackMovementTests','RidePlaybackTests','PaddleTests','MountCameraTests','ArmArmorTests','ArmArmorTrimTests','ArmFlamesTests','FlameOverlayTests','ArmEffectsTests','WaterPlaybackTests','MobilityTests','CrawlTests','SwordInspectionTests','MapPoseTests','ClipBankTests') {
         & cl.exe @common "/Fe:$out/$name.exe" "tests/$name.cpp" "$out/ClipBank.obj" "$out/HandProfiles.obj"
         if ($LASTEXITCODE) { throw "Could not compile $name" }
         if ($name -eq "AnimationMixTests") {
@@ -25,7 +25,10 @@ try {
             & $Python -B tests/test_animation_mix.py $bankPath $fixture
             if ($LASTEXITCODE) { throw 'Could not prepare alternate animation packs' }
             & "$out/$name.exe" $bankPath "$fixture/mix"
-        } elseif ($name -in 'AnimationMixSettingsTests','HeldMaterialMotionTests') { & "$out/$name.exe" } elseif ($name -eq "ItemGlowTests") {
+        } elseif ($name -in 'AnimationMixSettingsTests','HeldMaterialMotionTests') { & "$out/$name.exe" }
+        elseif ($name -eq "CreatureMotionTests") {
+            if ($Models) { & "$out/$name.exe" $Models } else { & "$out/$name.exe" }
+        } elseif ($name -eq "ItemGlowTests") {
             if ($Models) { & "$out/$name.exe" "$Models/held_glow.json" } else { & "$out/$name.exe" }
         } elseif ($Models -and $name -eq "OffhandClipTests") {
             & "$out/$name.exe" $bankPath $Models

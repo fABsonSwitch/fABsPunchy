@@ -1,4 +1,7 @@
 #include "HeldModels.h"
+#include "CreatureMotion.h"
+#include "mc/legacy/ActorRuntimeID.h"
+#include <chrono>
 #include "mc/client/game/IClientInstance.h"
 #include "mc/client/gui/screens/ScreenContext.h"
 #include "mc/client/player/LocalPlayer.h"
@@ -55,8 +58,20 @@ void requestTextures(BaseActorRenderContext& ctx, Model const& model) {
     }
 }
 
+static creature::Pose creaturePose(BaseActorRenderContext& ctx,creature::Hand hand) {
+    auto* viewer=ctx.mClientInstance.getLocalPlayer();
+    if (!viewer || !viewer->hasRuntimeID()) return {};
+    static thread_local std::array<std::array<creature::Frame,2>,4> frames;
+    auto slot=static_cast<unsigned>(viewer->getClientSubId());
+    if (slot>=frames.size()) return {};
+    double now=std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    auto& frame=frames[slot][hand==creature::Hand::Left ? 1 : 0];
+    return frame.sample(std::uint64_t(viewer->getRuntimeID().rawID),viewer->mTickCount,ctx.mFrameAlpha,
+                        now,viewer->getRotation().y,viewer->getPosDelta().y,viewer->isOnGround());
+}
+
 static bool drawLayers(BaseActorRenderContext& ctx, Model const& model, int tick, uint32_t tint,
-                       Actor* holder, bool enchanted, float opacity) {
+                       Actor* holder, bool enchanted, float opacity, creature::Hand hand=creature::Hand::None) {
     bool overlay=opacity>=0;
     auto& screen=ctx.mScreenContext;
     auto group=ctx.mClientInstance.getTextureGroup();
@@ -107,13 +122,15 @@ static bool drawLayers(BaseActorRenderContext& ctx, Model const& model, int tick
         if (!info || !info->mPtr || info->mHashedName->getString()!=name) glint.reset();
         else prepared.reserve(model.size());
     }
+    auto pose=hand==creature::Hand::None ? creature::Pose{} : creaturePose(ctx,hand);
     for (size_t i=0; i<model.size(); ++i) {
         auto const& quads=model[i].quads;
+        auto layer=creature::layerMotion(hand,model[i].texture,model.front().display,pose);
         auto uv=model[i].frames.at(tick);
         auto submit=[&](mce::MaterialPtr const& material) {
             Tessellator local(service);
             local.begin({},mce::PrimitiveMode::TriangleList,int(quads.size()*6),false);
-            for (auto const& q:quads) {
+            auto submitQuad=[&](Quad const& q) {
                 auto p = [&](int j) { return glm::vec3{q[j].x,q[j].y,q[j].z}; };
                 auto normal = glm::cross(p(1)-p(0),p(2)-p(0));
                 float len = glm::length(normal);
@@ -127,6 +144,11 @@ static bool drawLayers(BaseActorRenderContext& ctx, Model const& model, int tick
                         local.color(((tint>>16)&255)/255.f,((tint>>8)&255)/255.f,(tint&255)/255.f,1.f);
                     local.vertex(v.x,v.y,v.z);
                 }
+            };
+            if (layer) {
+                for (auto const& q:quads) submitQuad(creature::move(q,*layer));
+            } else {
+                for (auto const& q:quads) submitQuad(q);
             }
             if (glint) {
                 prepared.emplace_back(local.end(Tessellator::UploadMode::Buffered,"Punchy archery",
@@ -181,8 +203,9 @@ static bool drawLayers(BaseActorRenderContext& ctx, Model const& model, int tick
     return true;
 }
 
-bool draw(BaseActorRenderContext& ctx, Model const& model, int tick, uint32_t tint, Actor* holder, bool enchanted) {
-    return drawLayers(ctx,model,tick,tint,holder,enchanted,-1.f);
+bool draw(BaseActorRenderContext& ctx, Model const& model, int tick, uint32_t tint, Actor* holder, bool enchanted,
+          creature::Hand hand) {
+    return drawLayers(ctx,model,tick,tint,holder,enchanted,-1.f,hand);
 }
 
 bool drawOverlay(BaseActorRenderContext& ctx, Model const& model, int tick, float alpha) {

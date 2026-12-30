@@ -14,6 +14,18 @@ class BaseActorRenderContext;
 class Actor;
 
 namespace punchy::models {
+namespace creature {
+enum class Hand {None, FirstRight, ThirdRight, Left};
+inline constexpr Hand handFor(std::string_view id,bool main,bool world) noexcept {
+    if (!id.ends_with("_bucket")) return Hand::None;
+    if (id=="minecraft:axolotl_bucket" || id=="minecraft:cod_bucket" ||
+        id=="minecraft:pufferfish_bucket" || id=="minecraft:salmon_bucket" ||
+        id=="minecraft:tropical_fish_bucket" || id=="minecraft:tadpole_bucket")
+        return !main ? Hand::Left : world ? Hand::ThirdRight : Hand::FirstRight;
+    return Hand::None;
+}
+} // namespace creature
+
 struct Vertex {
     float x,y,z,u,v;
 };
@@ -114,5 +126,5 @@ bool requestTextures(BaseActorRenderContext& ctx, Library const& library);
 bool drawOverlay(BaseActorRenderContext& ctx, Model const& model, int tick, float alpha);
 void requestTextures(BaseActorRenderContext& ctx, Model const& model);
 bool draw(BaseActorRenderContext& ctx, Model const& model, int tick, uint32_t tint=0x385dc6,
-          Actor* holder=nullptr, bool enchanted=false);
+          Actor* holder=nullptr, bool enchanted=false, creature::Hand hand=creature::Hand::None);
 } // namespace punchy::models

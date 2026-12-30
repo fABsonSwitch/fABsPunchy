@@ -2710,7 +2710,8 @@ LL_TYPE_INSTANCE_HOOK(HeldItem, ll::memory::HookPriority::Normal, ItemInHandRend
                         bool castModel=id==fishing::rod && state.cast;
                         if ((!castModel || (current->cast && it->first==fishing::castModel && lineMaterial(*this))) &&
                             models::draw(ctx,it->second,current->tick,tint,current->player,
-                                         id==fishing::rod && item.isEnchanted())) {
+                                         id==fishing::rod && item.isEnchanted(),
+                                         models::creature::handFor(id,true,false))) {
                             recordBreakPose(actor,item,true,it->second,frame);
                             drawItemLight(ctx,actor,id,false,frame);
                             if (current->cast && state.cast && it->first==fishing::castModel &&
