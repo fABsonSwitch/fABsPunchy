@@ -18,6 +18,10 @@ struct Config {
     bool disableArmPhysics{};
     bool disableNativeItemPhysics{};
     bool disableBoatFirstPersonAnimations{};
+    bool disableBoatMinecartRaftModels{};
+    bool disableChestModels{};
+    bool disablePistonModels{};
+    bool disableEnchantingTableModels{};
     bool disableNewKeyframeMoves{true};
     bool enableCustomWalk{true};
     bool enableSprintArmSwing{true};

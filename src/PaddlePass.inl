@@ -137,6 +137,20 @@ LL_TYPE_INSTANCE_HOOK(PaddleBones,ll::memory::HookPriority::Normal,::SkinnedMesh
     LastPose last, UniformOpt uniforms, ::ShadowContext shadow,bool dither){
     auto* pass=Draw::active;
     auto native=[&]{origin(screen,meta,controller,idx,mat,texture,queue,last,uniforms,shadow,dither);};
+    if(current && current->applied && current->rowing && current->useArmFrame && current->brace>=.999f &&
+       !queue && mUseBones && mTotalVertices==72 && mSkinnedParts->size()==2 && mBoneMatrices->size()==2){
+        auto stock=[&](size_t slot,std::string_view name){
+            auto* p=(*mSkinnedParts)[slot];
+            return p && p->mVisible && !p->mNeverRender && size_t(p->mPartIndex)==slot && p->mName->getString()==name;
+        };
+        if(stock(0,"leftarm") && stock(1,"leftsleeve")){
+            auto const& arm=current->sleeve;
+            auto shoulder=glm::vec3{5,2,0}+arm.shift*glm::vec3{1,-1,1};
+            SupportHeight pose{*mBoneMatrices},prior{*mPreviousBoneMatrices};
+            if(pose.align(shoulder) && !last)prior.align(shoulder);
+            return native();
+        }
+    }
     if(!pass || pass->screen!=&screen || queue || idx || !mUseBones ||
        screen.camera.worldMatrixStack->stack->empty())return native();
     auto const& nodes=*mSkinnedParts;

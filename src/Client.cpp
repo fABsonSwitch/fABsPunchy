@@ -59,6 +59,8 @@
 #include "Mining.h"
 #include "ItemBridge.h"
 #include "HeldModels.h"
+#include "HeldWorldModels.h"
+#include "HeldGlyphs.h"
 #include "AttachableLoader.h"
 
 #include "ThirdPerson.h"
@@ -494,7 +496,7 @@ struct Pass {
     MatrixStack* view{};
     glm::mat4 cameraFrame{1};
     items::Handle binding{};
-    bool modelsEnabled{};
+    bool modelsEnabled{}, heldWorld{};
     ItemStack const* attachment{};
     models::Model const* attachmentModel{};
     models::Model const* attachmentFallback{};
@@ -623,6 +625,7 @@ bool supportedInWater(LocalPlayer& player) {
 #include "ArmEffects.inl"
 #include "MountCamera.inl"
 #include "WorldMotion.inl"
+#include "HeldWorldClient.inl"
 
 bool potionModel(std::string_view id,bool left) {
     if (items::lookup(id)) return false;
@@ -861,6 +864,8 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     bool customModel = meshBank && (meshBank->contains(item.getTypeName()) ||
         (item.getTypeName()=="minecraft:lodestone_compass" && meshBank->contains("minecraft:compass")));
     auto attachment = allowLocal ? localAttachment(ctx,item,meshBank.get()) : nullptr;
+    auto heldModel = allowLocal && !attachment ? heldWorldModel(ctx,*actor,slot,false,item.getTypeName(),*cfg) : nullptr;
+    if (heldModel) attachment=heldModel;
     models::Model const* toolFallback{};
     if (allowLocal && (view.owner==Owner::Build || view.owner==Owner::Idle) &&
         (attachable::handheld(item.getTypeName()) ||
@@ -1336,7 +1341,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             !binding && !riding && !input.swimming && !input.climbing &&
             !input.crawling && !immersed && !actor->isGliding() && !stroke[0].weight && !stroke[1].weight &&
             !low[0].active && !low[1].active && !cfg->blockedHand(selected.getTypeName(),secondaryStack.getTypeName()) &&
-            handoff.prepare(selected,secondaryStack,item,other,cfg->items3D,
+            handoff.prepare(selected,secondaryStack,item,other,*cfg,
                 !screen.isDrawingUI && !screen.isDrawingPersistentUIElement && !ctx.mIsRenderingOnMap &&
                 !screen.camera.worldMatrixStack->stack->empty() && !screen.camera.viewMatrixStack->stack->empty() &&
                 state.nativeTransfer.accepts(carried,actor->mLevel,held,tick));
@@ -1629,7 +1634,10 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     if (attachment && pass.modelsEnabled) {
         pass.attachment = &item;
         pass.attachmentModel = attachment;
+        pass.heldWorld=heldModel && heldModel==attachment;
         pass.attachmentFallback = toolFallback ? toolFallback : ranged.fallback;
+        if (pass.heldWorld && meshBank && meshBank->contains(item.getTypeName()))
+            pass.attachmentFallback=&meshBank->at(item.getTypeName());
         pass.context = &ctx;
     }
     if (remaining > 0 && !item.isNull()) {
@@ -1782,7 +1790,18 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             offArm=offTravel*change.off.arm;
             pass.offTravel=offTravel*change.off.item;
         }
-        if (change.transfer) pass.handoff=&handoff;
+        if (change.transfer) {
+            if (handoff.worldRoute) {
+                handoff.worldMesh=heldWorldModel(ctx,*actor,slot,change.left,handoff.id,*cfg);
+                if (handoff.worldMesh) {
+                    // Only the transfer owns this mesh until the catch. Keeping the
+                    // stationary wrist attachment here would draw it a second time.
+                    pass.attachment=nullptr;
+                    pass.switchVisual=nullptr;
+                }
+            }
+            if (!handoff.worldRoute || handoff.worldMesh) pass.handoff=&handoff;
+        }
     }
     if (pass.useArmFrame && special.active) {
         pass.special = special;
@@ -2083,6 +2102,20 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         (special.active && !special.left && !special.dual &&
          special.action==SpecialPlayback::Action::Aim && !other.isNull() &&
          third::equipped(actor->getOffhandSlot(),other));
+    if (pass.useArmFrame && !other.isNull() && independentLeft && (!inspect.actor || pass.inspectMesh) &&
+        !blockOff && cfg->showArms && !pass.authored && !pass.binding && !pass.brace && !pass.offAttachment &&
+        !pass.handoff && !pass.hideOff && !pass.transfer && (!pass.prop || pass.propMain) &&
+        attachable::flatOwner(view.owner,bool(items::lookup(other.getTypeName())),
+                              third::equipped(actor->getOffhandSlot(),other))) {
+        if (auto model=heldWorldModel(ctx,*actor,slot,true,other.getTypeName(),*cfg)) {
+            pass.flatOff=true;
+            pass.offAttachment=&other;
+            pass.offAttachmentModel=model;
+            pass.context=&ctx;
+            pass.sleeve=travelSleeve(wristMatrix(pass.motion)*pass.travel,wristMatrix(pass.other,true)*offArm);
+            pass.brace=brace=1.f;
+        }
+    }
     if (pass.useArmFrame && !other.isNull() && (independentLeft || consume.active) && (!inspect.actor || pass.inspectMesh) && !blockOff &&
         cfg->showArms && !pass.authored && !pass.binding && !pass.brace) {
         auto id = other.getTypeName();
@@ -2422,7 +2455,7 @@ LL_TYPE_INSTANCE_HOOK(HeldItem, ll::memory::HookPriority::Normal, ItemInHandRend
         !(unsigned(flags)&(unsigned(ItemContextFlags::UIPass)|unsigned(ItemContextFlags::WorldPass))) &&
         &*ctx.mScreenContext.camera.worldMatrixStack==&current->stack && !current->handoff &&
         ((main && current->switchVisual) || (!incoming.isNull() && incoming.getId()==attached->getId())) &&
-        ((main && (attachable::ranged(attached->getTypeName()) || attachable::handheld(attached->getTypeName()))) ||
+        ((main && (current->heldWorld || attachable::ranged(attached->getTypeName()) || attachable::handheld(attached->getTypeName()))) ||
          (!main && (current->offBank || current->flatOff) && third::equipped(*attached,incoming)) ||
          editor::nativeWeapon(attached->getTypeName(),!main))) {
         // The item callback can arrive before the player model during a

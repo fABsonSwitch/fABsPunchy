@@ -193,6 +193,25 @@ static void binding(){
 
 int main(int argc,char** argv){
     if(argc<2 || argc>3)return 2;
+    {
+        const vec3 target{8.562352f,24.053263f,19.438656f};
+        auto native=glm::translate(mat4{1},target+vec3{0,.296829f,0});
+        std::vector<mat4> arm{native,native};
+        {
+            SupportHeight height{arm};
+            assert(height.align(target));
+            for(auto const& m:arm)close(m[3],vec4(target,1));
+            assert(!height.align(target));
+        }
+        assert(arm[0]==native && arm[1]==native);
+        SupportHeight other{arm};
+        assert(!other.align(target+vec3{1,0,0}));
+        assert(!other.align(target-vec3{0,2,0}));
+        arm[1][3].y+=.1f;
+        assert(!other.align(target) && arm[0]==native);
+        arm.pop_back();
+        assert(!other.align(target));
+    }
     routing(clips::Bank::read(argv[1]));
     binding();
     // An optional local dump of the Java placement matrices exercises both

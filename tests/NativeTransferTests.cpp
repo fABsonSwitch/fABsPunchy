@@ -1,6 +1,7 @@
 #include "NativeTransfer.h"
 #include "InspectionFrame.h"
 #include "LanternMotion.h"
+#include "HeldWorldMotion.h"
 #include <cassert>
 #include <iostream>
 #include <map>
@@ -38,7 +39,17 @@ struct BaseActorRenderContext {
 struct Actor {int mTickCount{};};
 namespace offhand {using LanternArms=std::array<LanternMotion::Profile,2>;}
 namespace items {bool custom{};bool lookup(std::string const&){return custom;}}
-namespace models {using Library=std::map<std::string,int>;}
+namespace models {
+using Library=std::map<std::string,int>;
+struct Model {};
+int worldSubmits{};
+bool draw(BaseActorRenderContext&,Model const&,int,unsigned,Actor*,bool){++worldSubmits;return true;}
+}
+settings::Config options(bool enabled) {
+    settings::Config result;
+    result.items3D=enabled;
+    return result;
+}
 struct ThirdBanks {
     models::Library left;
     std::map<std::string,glm::mat4> profiles;
@@ -73,7 +84,7 @@ void checkReadiness() {
     other.data=3;
     auto prepare=[](ItemStack const& item,bool models,bool ready,const ItemStack& visible){
         TransferModel m;
-        return m.prepare(item,{},visible,{},models,ready);
+        return m.prepare(item,{},visible,{},options(models),ready);
     };
     assert(!prepare(a,false,false,a));
     assert(!prepare(a,true,false,a));
@@ -88,14 +99,28 @@ void checkReadiness() {
     primary->emplace(a.id,10);both->left.emplace(a.id,11);
     assert(!prepare(a,true,false,a));
     both->profiles.emplace(a.id,glm::mat4{1});
-    assert(pair.prepare(a,{},{},a,true,true) && !pair.native());
+    assert(pair.prepare(a,{},{},a,options(true),true) && !pair.native());
     Stack stack;
     Actor actor;
     BaseActorRenderContext ctx{{{&stack}}};
     assert(pair.draw(ctx,actor,glm::mat4(1)) && pair.draw(ctx,actor,glm::mat4(1)) && pairedSubmits==1);
     TransferModel normal;
-    assert(normal.prepare(a,{},{},a,false,true)&&normal.native());
+    assert(normal.prepare(a,{},{},a,options(false),true)&&normal.native());
     assert(!normal.draw(ctx,actor,glm::mat4(1)) && pairedSubmits==1);
+    ItemStack chest{"minecraft:chest",&plain,true};
+    models::Model mini;
+    for(bool enabled:{true,false}){
+        TransferModel transfer;
+        auto cfg=options(enabled);
+        assert(transfer.prepare(chest,{},{},chest,cfg,false) && transfer.worldRoute && !transfer.native());
+        transfer.worldMesh=&mini;
+        int count=models::worldSubmits;
+        for(int i=0;i<2;++i)assert(transfer.draw(ctx,actor,glm::mat4(1)));
+        assert(models::worldSubmits==count+1 && pairedSubmits==1 && stack.values.size()==1);
+        cfg.disableChestModels=true;
+        TransferModel fallback;
+        assert(fallback.prepare(chest,{},{},chest,cfg,true) && !fallback.worldRoute && fallback.native());
+    }
     primary->clear();both->left.clear();both->profiles.clear();
     std::cout<<"PASS renderer evidence, no provider or glint conflicts and matching model precedence\n";
 }
@@ -169,7 +194,7 @@ int sample(clips::Bank const& bank,ItemStack const& stack,Mount expected,bool to
         now=hands(left);
         TransferModel m;
         ItemStack empty;
-        assert(m.prepare(left?empty:stack,left?stack:empty,i%3==1?stack:empty,i%3==2?stack:empty,enabled,true));
+        assert(m.prepare(left?empty:stack,left?stack:empty,i%3==1?stack:empty,i%3==2?stack:empty,options(enabled),true));
         assert(m.native() && m.nativeMount==expected);
         auto p=change.update(&bank,{5,0,1,int(now.main)},&bank,Owner::Standalone,tick,part,rate,now,now,true,change.wantsPass(now));
         if(!p.transfer)break;

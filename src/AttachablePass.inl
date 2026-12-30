@@ -132,13 +132,15 @@ bool drawAttachment(Pass& pass,bool left) {
     *pass.stack.getTop()._m=camera*motion*local;
     // Replacing the native surface also replaces its enchantment pass.
     // Decorated shields and Riptide stay with the native renderer above.
-    bool enchanted=(attachable::ranged(id) || attachable::handheld(id) ||
+    bool enchanted=((!left && pass.heldWorld) || attachable::ranged(id) || attachable::handheld(id) ||
                     third::spear(id) || id=="minecraft:trident" ||
                     (left && pass.flatOff) || editor::nativeWeapon(id,left)) && item->isEnchanted();
     drawn=models::draw(*pass.context,*model,pass.tick,0x385dc6,pass.player,enchanted);
+    if (drawn && id=="minecraft:enchanting_table")
+        heldBookGlyphs(*pass.context,*pass.player,model,left);
     if (!drawn && !left && pass.attachmentFallback)
         drawn=models::draw(*pass.context,*pass.attachmentFallback,pass.tick,0x385dc6,pass.player,enchanted);
-    if (!drawn && ((left && pass.flatOff) || attachable::ranged(id) || editor::nativeWeapon(id,left)))
+    if (!drawn && ((left && pass.flatOff) || (!left && pass.heldWorld) || attachable::ranged(id) || editor::nativeWeapon(id,left)))
         (left ? pass.offAttachmentNative : pass.rangedNative)=true;
     if (left && drawn) maskOffhand(pass);
     return drawn;

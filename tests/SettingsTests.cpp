@@ -90,6 +90,8 @@ int check() {
     assert(fs::is_regular_file(file) && !registered);
     auto defaults = read();
     assert(defaults->disableNewKeyframeMoves);
+    assert(!defaults->disableBoatMinecartRaftModels && !defaults->disableChestModels &&
+           !defaults->disablePistonModels && !defaults->disableEnchantingTableModels);
     assert(defaults->enableMod && defaults->showArms && !defaults->disableArmPhysics);
     assert(!defaults->showEmptyOffhand && !defaults->disableNativeItemPhysics &&
            !defaults->disableBoatFirstPersonAnimations);
@@ -170,7 +172,7 @@ int check() {
     assert(start(dir) && !registered && stop());
     fixture(*api);
     assert(start(dir) && registered);
-    assert(categories == 4 && flags == 22 && numbers == 5 && keyCount == 4 && saves == 1);
+    assert(categories == 4 && flags == 26 && numbers == 5 && keyCount == 4 && saves == 1);
     assert(getModels(nullptr) == 1.);
     setModels(nullptr, .2);
     setModels(nullptr, std::numeric_limits<double>::quiet_NaN());
@@ -277,6 +279,8 @@ int check() {
     assert(read()->inspectKey == 'J' && !read()->inspectOldKey && read()->inspectReworkKey == 'U');
     auto loaded = read();
     assert(loaded->showEmptyOffhand && loaded->disableNativeItemPhysics && loaded->disableBoatFirstPersonAnimations);
+    assert(loaded->disableBoatMinecartRaftModels && loaded->disableChestModels &&
+           loaded->disablePistonModels && loaded->disableEnchantingTableModels);
     assert(!loaded->showArms && !loaded->enableSway && !loaded->enableCustomWalk && !loaded->enableSprintArmSwing);
     assert(!loaded->enableFallArmAnimation && !loaded->enableClimbAnimation);
     assert(!loaded->enableSwimAnimation && !loaded->enableCrawlAnimation);

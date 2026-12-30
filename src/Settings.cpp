@@ -62,6 +62,13 @@ Toggle general[]{
     {"disableArmPhysics", "Arm physics", "Let arms lag and settle when you move.", &Config::disableArmPhysics, true},
     {"disableNativeItemPhysics", "Item physics", "Allow lanterns to swing and shields to react to hits.", &Config::disableNativeItemPhysics, true},
     {"showEmptyOffhand", "Show empty offhand", "Show your free left hand alongside the main hand.", &Config::showEmptyOffhand},
+    {"disableBoatMinecartRaftModels", "Held vehicles", "Show boats, rafts and minecarts with their cargo in first person.",
+     &Config::disableBoatMinecartRaftModels, true},
+    {"disableChestModels", "Held chests", "Open the lid of a held chest when you fall.", &Config::disableChestModels, true},
+    {"disablePistonModels", "Held pistons", "Extend pistons while falling or standing on redstone components.",
+     &Config::disablePistonModels, true},
+    {"disableEnchantingTableModels", "Held enchanting tables", "Show the floating book and its moving pages.",
+     &Config::disableEnchantingTableModels, true},
 };
 Toggle movement[]{
     {"disableNewKeyframeMoves", "Resource pack movement", "Use the pack's first-person sprint, jump and landing animations. Off uses built-in motion.",

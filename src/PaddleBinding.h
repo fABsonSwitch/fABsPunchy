@@ -26,6 +26,34 @@ inline bool stockMatrix(bool left,glm::mat4 const& m) {
     for(int j=0;j<3;++j)if(std::abs(glm::dot(r[j],r[j])-1.f)>.002f || std::abs(m[j].w)>.0001f)return false;
     return std::abs(glm::determinant(r)-1.f)<.002f && std::abs(m[3].w-1.f)<.0001f;
 }
+// Bedrock can still add a vertical idle offset to the support arm after
+// the paddle grip was solved. Only align the matching arm/sleeve pair.
+class SupportHeight {
+    std::vector<glm::mat4>& bones;
+    float before[2]{};
+    bool changed{};
+public:
+    explicit SupportHeight(std::vector<glm::mat4>& target):bones(target){}
+    SupportHeight(SupportHeight const&)=delete;
+    SupportHeight& operator=(SupportHeight const&)=delete;
+    bool align(glm::vec3 shoulder){
+        if(changed || bones.size()!=2 || !finite(bones[0]) || !finite(bones[1]))return false;
+        for(auto const& m:bones){
+            auto d=glm::vec3(m[3])-shoulder;
+            if(!(std::abs(d.x)<.001f && std::abs(d.z)<.001f && std::abs(d.y)<1.f) ||
+               std::abs(m[3].w-1.f)>.0001f || glm::length(m[0])<.01f)return false;
+        }
+        if(!nearPivot(glm::vec3(bones[0][3]),glm::vec3(bones[1][3])))return false;
+        for(int i=0;i<2;++i){
+            before[i]=bones[i][3].y;
+            bones[i][3].y=shoulder.y;
+        }
+        return changed=true;
+    }
+    ~SupportHeight(){
+        if(changed)for(int i=0;i<2;++i)bones[i][3].y=before[i];
+    }
+};
 // The actor pass has already supplied a stock pair in one skinned batch.
 // Preserve the renderer, texture, material and all other submitted bones.
 class BoneScope {
