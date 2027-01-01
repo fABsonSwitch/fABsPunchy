@@ -85,9 +85,7 @@ int main(int argc,char** argv) try {
     }
     auto dir=std::filesystem::path(argv[1]);
     Pair banks{models::read(dir/"held_third_right.bin"),models::read(dir/"held_third_left.bin")};
-    CHECK(bow::complete(banks,false));
     for(bool crossbow:{false,true}) {
-        if(crossbow && !banks.right.contains("minecraft:crossbow"))continue;
         CHECK(bow::complete(banks,crossbow));
         for(int i=crossbow?4:0;i<(crossbow?10:4);++i)for(auto bank:{&banks.right,&banks.left}){
             auto entry=bank->extract(std::string(attachable::rangedFrames[i].key));
@@ -163,15 +161,19 @@ int main(int argc,char** argv) try {
     CHECK(bow::pull(13,0)==2 && bow::pull(17,.999f)==2 && bow::pull(17,1)==3);
     CHECK(bow::pull(18,0)==3 && bow::pull(145,0)==3);
     CHECK(bow::pull(-1,0)==-1 && bow::pull(0,std::numeric_limits<float>::quiet_NaN())==-1);
-    for(int i=0;i<=3;++i)CHECK(bow::replicated(i,i!=0,false)==i);
-    CHECK(bow::replicated(0,true,false)==-1 && bow::replicated(1,true,true)==-1);
-    CHECK(bow::replicated(4,false,false)==-1 && bow::replicated(-1,false,false)==-1);
+    // Frame zero remains 3D even on the first/last tick of a use action.
+    constexpr int expectedModels[2][2][8]={
+        {{-1,0,1,2,3,-1,-1,-1},{-1,0,-1,-1,-1,-1,-1,-1}},
+        {{-1,4,5,6,7,8,9,-1},{-1,4,-1,-1,-1,-1,-1,-1}}
+    };
+    for(bool cross:{false,true})for(bool same:{false,true})for(int i=-1;i<=6;++i)
+        CHECK(bow::replicated(i,same,cross)==expectedModels[cross][same][i+1]);
+    CHECK(attachable::rangedFrames[bow::replicated(0,true,false)].key=="minecraft:bow");
+    CHECK(attachable::rangedFrames[bow::replicated(0,true,true)].key=="minecraft:crossbow");
     for(auto owner:{Owner::Standalone,Owner::Build,Owner::Idle,Owner::Combat,Owner::Legacy,Owner::Moves}) {
         bool free=owner==Owner::Standalone || owner==Owner::Build || owner==Owner::Idle;
         for(int m=0;m<4;++m)CHECK(bow::enabled(owner,m&1,m&2)==(free && !m));
     }
-    for(int i=0;i<6;++i)CHECK(bow::replicated(i,i>0,false,true)==4+i);
-    CHECK(bow::replicated(6,false,false,true)==-1 && bow::replicated(5,true,true,true)==-1);
     CHECK(bow::ammo("minecraft:arrow")==8 && bow::ammo("minecraft:tipped_arrow")==8);
     CHECK(bow::ammo("minecraft:fireworks")==9 && bow::ammo("minecraft:firework_rocket")==9);
     CHECK(bow::ammo("minecraft:air")==0 && bow::ammo("")==0 && bow::ammo("other:rocket")==-1);

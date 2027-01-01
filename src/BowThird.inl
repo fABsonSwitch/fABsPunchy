@@ -125,10 +125,9 @@ bool drawWorldAttachable(ItemStack const& item,AttachableSlotIndex slot,RenderPa
     }
     bool emptyIcon=false;
     if(frame<0) {
-        bool charging=actor.getStatusFlag(ActorFlags::Usingitem) || actor.getStatusFlag(ActorFlags::Charging);
         int atlasFrame=item.mItem->getAnimationFrameFor(static_cast<Mob*>(&actor),false,&held,true);
         emptyIcon=atlasFrame==0;
-        frame=third::bow::replicated(atlasFrame,charging,opposite==id,crossbow);
+        frame=third::bow::replicated(atlasFrame,opposite==id,crossbow);
     }
     auto& stack=*screen.camera.worldMatrixStack;
     if(stack.stack->empty())return false;

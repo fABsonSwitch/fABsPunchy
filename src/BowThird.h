@@ -131,10 +131,12 @@ template<class Stack> int chargedFrame(Stack const& held,Stack const& submitted)
     auto loaded=frame(held);
     return loaded==frame(submitted)?loaded:-1;
 }
-constexpr int replicated(int frame,bool charging,bool secondBow,bool crossbow=false) {
-    // Stock controllers select default and pulling_0..2 with
-    // query.get_animation_frame. Crossbow frames 4/5 are arrow/rocket.
-    if (frame<0 || frame>(crossbow?5:3) || (!frame && charging) || (frame && secondBow))return -1;
+constexpr int replicated(int frame,bool secondBow,bool crossbow) {
+    // Stock controllers index the item frame directly. Usingitem and
+    // Charging describe the actor, including actions in the other hand.
+    // Frame zero always has an unambiguous resting model. A nonzero draw
+    // shared by two identical weapons still needs per-hand use data.
+    if (frame<0 || frame>(crossbow?5:3) || (frame && secondBow))return -1;
     return frame+(crossbow?4:0);
 }
 
