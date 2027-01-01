@@ -11,6 +11,16 @@ from held_models import FACES, corners, mesh, rotate, uv
 
 
 class HeldGeometry(unittest.TestCase):
+    def test_wing_fold_crosses_world_grip_only(self):
+        from held_models import folded_wings, third_transform
+        model = {"display": {"gui": {"rotation": [11,-30,0]}}}
+        for hand in ("left", "right"):
+            place = third_transform(folded_wings(model, False, world_hand=True), hand)
+            self.assertLess(place((4,3.25,8))[1], 0)
+            self.assertGreater(place((6,7.25,8))[1], 0)
+            self.assertEqual(third_transform(folded_wings(model, False),hand)((8,8,8))[1],4)
+            self.assertEqual(folded_wings(model, True, world_hand=True),folded_wings(model, True))
+
     def test_inventory_depth_and_rgb(self):
         import io, struct, zipfile, zlib
         from held_models import project_icon

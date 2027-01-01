@@ -453,7 +453,7 @@ def project_icon(chunks, source, target):
     target.write_bytes(_MAGIC+_chunk(b"IHDR",header)+_chunk(b"IDAT",zlib.compress(scan))+_chunk(b"IEND",b""))
 
 
-def folded_wings(model, gui):
+def folded_wings(model, gui, *, world_hand=False):
     # This optional pack supplies an item only. Keep the wearable and
     # world-drop renderers on the game's own geometry and skin.
     displays=model["display"]
@@ -462,7 +462,9 @@ def folded_wings(model, gui):
     else:
         # The wrist already turns the item towards the camera. Keep the
         # folded wing's broad surface visible from either hand.
-        view=dict(rotation=[0,30,0],translation=[0,4,1.4],scale=[.60]*3)
+        # The world socket sits on the front face of the fist. Keep the
+        # bottom fold inside it without changing the first-person wrist.
+        view=dict(rotation=[0,30,0],translation=[0,1.3 if world_hand else 4,1.4],scale=[.60]*3)
     return {**model,"display":dict(thirdperson_righthand=view,thirdperson_lefthand=view)}
 
 
@@ -526,7 +528,7 @@ def build(base,patch,root,*,third_hand=None,potions=None,archery=None,crossbow=N
             continue
         model = json.loads(source.read(path))
         if source is elytra:
-            model=folded_wings(model,item.endswith("#gui"))
+            model=folded_wings(model,item.endswith("#gui"),world_hand=third_hand is not None)
             if item.endswith("#gui") and third_hand is None:
                 project_icon(mesh_batches(model,{},third_hand="right"),source,textures.parent/"folded_wings.png")
         if java_id == "minecraft:firework_rocket":
