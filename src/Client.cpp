@@ -1079,6 +1079,13 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     // Zoom, charged attacks and all other special uses keep the native pass.
     if (customModel && grip == Grip::Reserved && !busy) grip = Grip::General;
     auto secondary = other.isNull() ? Grip::Fist : gripFor(other.getTypeName());
+    bool const leftHook=!other.isNull() && other.getTypeName()==attachable::grappleId && !busy && !binding &&
+        cfg->showArms && !blockMain && !blockOff && !actor->isBlocking() &&
+        attachable::flatOwner(view.owner,bool(items::lookup(other.getTypeName())),
+                              third::equipped(actor->getOffhandSlot(),other)) &&
+        attachable::nativeModel(ctx.mClientInstance,attachable::grappleId);
+    if (leftHook) secondary=Grip::General;
+    bool const rightHook=heldModel && item.getTypeName()==attachable::grappleId;
     // A scoped spyglass and maps with live pixels keep Bedrock's camera
     // and map renderer. At rest only admit a paired, equipped left model.
     std::shared_ptr<ThirdBanks const> idleOff;
@@ -1618,7 +1625,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             !blockMain && !blockOff &&
             (grip!=Grip::Reserved || weapon!=Change::Kind::Ordinary) &&
             (secondary!=Grip::Reserved || offWeapon==Change::Kind::Shield) &&
-            (item.isNull() || binding || handItem(item.getTypeName()));
+            (item.isNull() || binding || rightHook || handItem(item.getTypeName()));
         Change::Hands held{Equip::token(selected),Equip::token(secondaryStack)};
         bool canPass=changesAllowed && hold==Change::Hold::Free && state.equip.wantsPass(held) &&
             !binding && !riding && !input.swimming && !input.climbing &&
@@ -1919,7 +1926,7 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
     Pass pass{actor, *screen.camera.worldMatrixStack, motion, item.isNull() ? -1 : int(item.getId()), !blockMain && cfg->showArms && !item.isNull(), offMotion, brace,
         {{}, brace > 0 ? supportOffset(motion, brace) : glm::vec3{0.f}},
         grip == Grip::Blade || grip == Grip::Pick || grip == Grip::Hammer || grip == Grip::Shovel};
-    if (pass.show && item.mItem && (binding || handItem(item.getTypeName()))) {
+    if (pass.show && item.mItem && (binding || rightHook || handItem(item.getTypeName()))) {
         pass.mount = grip == Grip::Blade ? Mount::Sword :
                     pass.sprite || item.mItem->isHandEquipped() ? Mount::Handle :
                     item.mBlock ? Mount::Block : Mount::Flat;
@@ -2402,6 +2409,14 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
         if (pass.brace && (materialPose[0].kind==heldMaterial::Kind::Mace ||
                            materialPose[1].kind==heldMaterial::Kind::Mace))
             pass.sleeve=travelSleeve(wristMatrix(pass.motion)*pass.travel,wristMatrix(pass.other,true)*offArm);
+    }
+    // The flukes hang below the handle. Lift the entire wrist before
+    // player edits so the hook stays seated through equip and motion.
+    if ((rightHook || leftHook) && pass.useArmFrame && !pass.authored && !pass.handoff &&
+        !pass.transfer && !pass.brace && !inspect.actor) {
+        constexpr float rise=3.f/16.f;
+        if (rightHook) pass.motion.y+=rise;
+        if (leftHook) pass.other.y+=rise;
     }
     if (tuned != profiles::Pose{}) {
         auto arm = editor::delta(tuned.arm,glm::vec3{armFrame()[3]});

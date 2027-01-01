@@ -108,6 +108,8 @@ void heldBookGlyphs(BaseActorRenderContext& ctx,LocalPlayer& actor,models::Model
 }
 models::Model const* heldWorldModel(BaseActorRenderContext& ctx,LocalPlayer& actor,unsigned slot,
                                    bool left,std::string_view id,settings::Config const& cfg,bool liveAudio) {
+    if (id==attachable::grappleId && !items::lookup(id))
+        return attachable::nativeModel(ctx.mClientInstance,id);
     auto entry=held::resolve(id,cfg);
     if (!entry || items::lookup(id)) return nullptr;
     return heldCache(slot,left).prepare(ctx,actor,*entry,left,!cfg.disableBoatFirstPersonAnimations,liveAudio);

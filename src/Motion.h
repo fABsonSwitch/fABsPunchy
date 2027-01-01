@@ -26,6 +26,7 @@ constexpr Grip gripFor(std::string_view id) {
         if (family == "dagger" || family == "spear") return Grip::General;
         return Grip::Reserved;
     }
+    if (id=="parcool:hook") return Grip::General;
     if (!id.starts_with("minecraft:")) return Grip::Reserved;
     id.remove_prefix(10);
     if (id == "filled_map" || id == "map" || id == "empty_map" || id == "spyglass" ||
@@ -42,7 +43,8 @@ constexpr Grip gripFor(std::string_view id) {
 // When it releases a recognised weapon, including an Epic Fight spear,
 // the normal Punchy slot animation applies. Only vanilla spears override it.
 constexpr bool handItem(std::string_view id) {
-    return id.starts_with("minecraft:") || (id.starts_with("epicfight:") && gripFor(id)!=Grip::Reserved);
+    return id.starts_with("minecraft:") || id=="parcool:hook" ||
+           (id.starts_with("epicfight:") && gripFor(id)!=Grip::Reserved);
 }
 
 struct Swing {

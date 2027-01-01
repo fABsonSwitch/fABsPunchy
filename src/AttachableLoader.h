@@ -1,5 +1,6 @@
 #pragma once
 #include "AttachableMesh.h"
+#include "GrappleModel.h"
 #include "NativeToolPose.h"
 #include "FishingLine.h"
 #include "OffhandSprite.h"
@@ -61,7 +62,14 @@ inline models::Library loadNative(IClientInstance& client,std::string_view only=
             library.emplace(std::string{key},spriteMesh(path,display,int(n),alpha));
     };
     try {
-        if (only==fishing::rod) {
+        if (only==grappleId) {
+            std::string geo,entity;
+            if (load("models/entity/parcool.grappling_hook.geo.json",geo) &&
+                load("attachables/parcool.grappling_hook.json",entity)) {
+                auto model=grappleModel(entity,geo);
+                if (!model.empty()) library.emplace(grappleId,std::move(model));
+            }
+        } else if (only==fishing::rod) {
             std::string source;
             if (load("attachables/fishing_rod.json",source) ||
                 load("attachables/fishing_rod.entity.json",source) ||
