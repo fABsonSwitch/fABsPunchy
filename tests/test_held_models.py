@@ -11,6 +11,25 @@ from held_models import FACES, corners, mesh, rotate, uv
 
 
 class HeldGeometry(unittest.TestCase):
+    def test_fragment_grip_is_mirrored_and_does_not_move_complete_discs(self):
+        import io
+        import zipfile
+        from held_models import profiles
+        fragment, disc = "minecraft:disc_fragment_5", "minecraft:music_disc_5"
+        group = {"right": {"rotZ": 92}, "left": {"rotZ": -92}}
+        rules = {"customGroups": [{"name": "disc", "items": [fragment, disc]}],
+                 "item": {"disc": {"transforms": group}}}
+        with zipfile.ZipFile(io.BytesIO(), "w") as pack:
+            pack.writestr("assets/punchy/compat/discs.json", json.dumps(rules))
+            for hand, angle in (("right", 60), ("left", -60)):
+                result = profiles(pack, hand)
+                self.assertEqual(result[disc], group[hand])
+                self.assertEqual(result[fragment], {"rotZ": angle, "pivotY": .09375, "pivotZ": -.09375})
+            explicit = {"right": {"offZ": 0.2}}
+            pack.writestr("assets/punchy/compat/override.json", json.dumps({
+                "itemSpecific": {fragment: {"transforms": explicit}}}))
+            self.assertEqual(profiles(pack)[fragment], explicit["right"])
+
     def test_wing_fold_crosses_world_grip_only(self):
         from held_models import folded_wings, third_transform
         model = {"display": {"gui": {"rotation": [11,-30,0]}}}

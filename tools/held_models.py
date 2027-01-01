@@ -82,6 +82,15 @@ def profiles(patch,hand="right"):
         },
     }[hand]
     result = {**defaults, **{i:groups[g] for i,g in members.items() if g in groups}, **specific}
+    # The fragment inherits the grip of a full disc. Its smaller face ends
+    # below the knuckles, edge-on to the camera. Tilt it into the palm and
+    # raise it after rotation. Keep explicit per-item replacements intact.
+    fragment = "minecraft:disc_fragment_5"
+    if fragment in result and fragment not in specific:
+        grip = result[fragment]
+        result[fragment] = {**grip, "rotZ": 60 if hand == "right" else -60,
+                            "pivotY": grip.get("pivotY", 0) + 1.5 / 16,
+                            "pivotZ": grip.get("pivotZ", 0) - 1.5 / 16}
     for item in result:
         if palm_item(item):
             # These are already oriented to the palm. The additional sprite
