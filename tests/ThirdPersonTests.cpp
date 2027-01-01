@@ -13,6 +13,11 @@ int main() {
     static_assert(!toolAttachment("other:diamond_sword"));
     static_assert(!toolAttachment("minecraft:iron_spear"));
     static_assert(!toolAttachment("minecraft:diamond_pickaxe_extra"));
+    static_assert(holsterRocket("tacz:modern_kinetic_gun","minecraft:firework_rocket"));
+    static_assert(holsterRocket("tacz:modern_kinetic_gun","minecraft:fireworks"));
+    static_assert(!holsterRocket("minecraft:crossbow","minecraft:fireworks"));
+    static_assert(!holsterRocket("other:modern_kinetic_gun","minecraft:fireworks"));
+    static_assert(!holsterRocket("tacz:modern_kinetic_gun","minecraft:shield"));
     static_assert(directOffhand(true,false,true,"minecraft:firework_rocket"));
     static_assert(directOffhand(true,false,true,"minecraft:fireworks"));
     static_assert(!directOffhand(true,true,true,"minecraft:firework_rocket"));

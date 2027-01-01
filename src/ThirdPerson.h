@@ -34,6 +34,11 @@ constexpr bool directOffhand(bool plainInHand,bool changing,bool distinct,std::s
         (id=="minecraft:firework_rocket" || id=="minecraft:fireworks");
 }
 
+constexpr bool holsterRocket(std::string_view held, std::string_view off) noexcept {
+    return held=="tacz:modern_kinetic_gun" &&
+           (off=="minecraft:firework_rocket" || off=="minecraft:fireworks");
+}
+
 constexpr Hand select(bool main, bool matchesMain, bool matchesOff) noexcept {
     return main ? (matchesMain ? Hand::Main : Hand::None)
                 : (matchesOff ? Hand::Off : Hand::None);

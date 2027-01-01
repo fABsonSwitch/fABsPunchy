@@ -396,14 +396,19 @@ bool drawThird(BaseActorRenderContext& ctx, Actor& actor, ItemStack const& item,
         actor.getStatusFlag(ActorFlags::IsInUi)) return false;
     auto cfg = settings::read();
     if (!cfg->enableMod) return false;
-    auto banks = thirdBank(item.getTypeName(),cfg->items3D);
-    if (!banks || actor.mRemoved || !actor.hasRuntimeID() || !actor.isAlive() ||
+    if (actor.mRemoved || !actor.hasRuntimeID() || !actor.isAlive() ||
         actor.isInvisible() || actor.isSleeping() || actor.isSpectator()) return false;
     auto* viewer = ctx.mClientInstance.getLocalPlayer();
     if (!viewer || viewer->mRemoved || !viewer->mLevel || viewer->mLevel!=actor.mLevel ||
         viewer->getDimensionId() != actor.getDimensionId()) return false;
     auto slot = unsigned(screen.subClientId);
     if (slot >= slots.size()) return false;
+    // TaCZ puts the support hand at the sights. Stow its rocket in both
+    // display modes until the gun is put away, leaving the inventory intact.
+    if (!main && actor.isPlayer() && third::holsterRocket(actor.getCarriedItem().getTypeName(),item.getTypeName()) &&
+        third::equipped(actor.getOffhandSlot(),item)) return true;
+    auto banks = thirdBank(item.getTypeName(),cfg->items3D);
+    if (!banks) return false;
     // Only a successful replacement owns a later vanilla pass. Reject stale
     // charge changes, mismatched slots and different draws of the same actor.
     bool ranged=attachable::ranged(item.getTypeName());
