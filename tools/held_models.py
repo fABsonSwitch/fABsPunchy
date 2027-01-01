@@ -81,14 +81,48 @@ def profiles(patch,hand="right"):
             "minecraft:flint": dict(scale=.72000027,offY=-.18,pivotX=.13999999,pivotZ=.01),
         },
     }[hand]
-    return {**defaults, **{i:groups[g] for i,g in members.items() if g in groups}, **specific}
+    result = {**defaults, **{i:groups[g] for i,g in members.items() if g in groups}, **specific}
+    for item in result:
+        if palm_item(item):
+            # These are already oriented to the palm. The additional sprite
+            # rotation swings long models across the camera. Keep this shared
+            # with the articulated paper and banner pattern renderer.
+            result[item] = {"scale":.68} if item.endswith("_banner_pattern") else {}
+    return result
 
 
-def offhand_profiles(base,patch,root,*,archery=None,crossbow=None):
+def palm_item(item):
+    if not item.startswith("minecraft:"):
+        return False
+    name = item[10:]
+    return name.endswith(("_chain","_sapling","_tulip","_banner_pattern","_candle","_hanging_sign",
+                          "_smithing_template","_eyeblossom","_vines")) or name in {
+        "armor_stand","painting","item_frame","glow_item_frame","name_tag",
+        "candle","vine","hanging_roots","glow_lichen","pale_hanging_moss","mangrove_propagule",
+        "poppy","dandelion","blue_orchid","allium","azure_bluet","oxeye_daisy","cornflower",
+        "lily_of_the_valley","torchflower","wither_rose","sunflower","rose_bush","peony","lilac",
+        "cactus_flower","pitcher_plant","flower_pot","azalea","flowering_azalea","bamboo"}
+
+
+def rocket_model(model):
+    # The tip of this rocket uses intersecting single planes. Keep its skin
+    # and rim, closing the tip in steps so it reads from either side.
+    elements = model["elements"]
+    if (len(elements)!=15 or elements[2]["from"]!=[5,9,5] or elements[2]["to"]!=[10,10,10]
+            or any(all(x!=y for x,y in zip(e["from"],e["to"])) for e in elements[3:])):
+        return model
+    tip = [{**elements[2], "from":[7.5-r,y,7.5-r], "to":[7.5+r,top,7.5+r]}
+           for r,y,top in ((2,10,11.5),(1.5,11.5,13),(1,13,14),(.5,14,15))]
+    return {**model, "elements":elements[:3]+tip}
+
+
+def offhand_profiles(base,patch,root,*,archery=None,crossbow=None,elytra=None):
     """Reuse left display geometry in first person, with the left profile."""
     from j3ds_rules import inspect_items
     transforms = profiles(patch,"left")
     rules = inspect_items(base,"thirdperson_lefthand")
+    if elytra is not None:
+        rules.java_ids["minecraft:elytra"]="minecraft:elytra"
     for name, packs in (("bow",archery),("crossbow",crossbow)):
         if packs is None:
             continue
@@ -112,7 +146,7 @@ def offhand_profiles(base,patch,root,*,archery=None,crossbow=None):
     poses = []
     for key, variants in rules.variants.items():
         item = rules.java_ids[key]
-        if not alternate_family(item):
+        if not (alternate_family(item) or palm_item(item)):
             continue
         for ref in variants:
             model = json.loads(base.read(asset(ref,"models","json")))
@@ -140,6 +174,23 @@ def alternate_family(java_id):
 
 def idle_model(model, java_id, hand="right"):
     """Punchy 3.2d resolveHeldItemDisplayContextBase, before hand mirroring."""
+    if palm_item(java_id):
+        displays = model.get("display", {})
+        if java_id.endswith("_chain"):
+            view = dict(rotation=[0,23,0],translation=[0,0,1.5],scale=[.65]*3)
+        elif java_id in ("minecraft:glow_item_frame","minecraft:item_frame"):
+            view = dict(translation=[-1.6,11.6,2],scale=[.65]*3)
+        elif java_id == "minecraft:name_tag":
+            view = dict(translation=[0,8,2.5],scale=[.58]*3)
+        elif java_id == "minecraft:painting" or java_id.endswith("_hanging_sign"):
+            view = dict(translation=[0,4.5,1.8],scale=[.6]*3)
+        elif java_id.endswith("_banner_pattern"):
+            view = dict(translation=[0,5,2],scale=[.8]*3)
+        elif alternate_family(java_id):
+            view = dict(translation=[0,4,1.5],scale=[.55]*3)
+        else:
+            return model
+        return {**model, "display":{**displays,"thirdperson_"+hand+"hand":view}}
     if not alternate_family(java_id):
         return model
     if hand not in ("left","right"):
@@ -357,7 +408,65 @@ def potion_rules(pack, context):
     return rules
 
 
-def build(base,patch,root,*,third_hand=None,potions=None,archery=None,crossbow=None):
+def project_icon(chunks, source, target):
+    """Orthographic Java GUI projection. Use per-pixel depth at export only."""
+    from j3ds_animation import _size, _chunk, _rgba_rows, _MAGIC
+    import zlib
+    side = 128
+    pixels = bytearray(side*side*4)
+    depth = [-math.inf]*(side*side)
+    for (name, _), data in chunks.items():
+        raw = source.read(name)
+        w,h = _size(raw)
+        rows = list(_rgba_rows(raw,w,h,rgb=raw[25]==2))
+        for start in range(0,len(data),80):
+            a,b,_,d = struct.iter_unpack("<5f",data[start:start+80])
+            ab = [v-u for u,v in zip(a,b)]
+            ad = [v-u for u,v in zip(a,d)]
+            normal = [ab[i-2]*ad[i-1]-ab[i-1]*ad[i-2] for i in range(3)]
+            det = normal[2]
+            if det < 1e-8:
+                continue
+            lit = .72+.28*max(0,sum(x*y for x,y in zip(normal,(-.4,.7,.58)))/math.hypot(*normal))
+            for y in range(side):
+                dy = 8-(y+.5)*16/side-a[1]
+                for x in range(side):
+                    dx = (x+.5)*16/side-8-a[0]
+                    s = (dx*ad[1]-dy*ad[0])/det
+                    t = (ab[0]*dy-ab[1]*dx)/det
+                    if not (0<=s<=1 and 0<=t<=1):
+                        continue
+                    z,u,v = (a[i]+ab[i]*s+ad[i]*t for i in (2,3,4))
+                    p = y*side+x
+                    if z<=depth[p]:
+                        continue
+                    col = max(0,min(w-1,int(u*w)))*4
+                    color = rows[max(0,min(h-1,int(v*h)))][col:col+4]
+                    if color[3]:
+                        depth[p] = z
+                        pixels[p*4:p*4+3] = bytes(round(c*lit) for c in color[:3])
+                        pixels[p*4+3] = color[3]
+    if not any(pixels[3::4]):
+        raise ValueError("Empty item icon")
+    header = struct.pack(">IIBBBBB",side,side,8,6,0,0,0)
+    scan = b"".join(b"\0"+pixels[i:i+4*side] for i in range(0,len(pixels),4*side))
+    target.write_bytes(_MAGIC+_chunk(b"IHDR",header)+_chunk(b"IDAT",zlib.compress(scan))+_chunk(b"IEND",b""))
+
+
+def folded_wings(model, gui):
+    # This optional pack supplies an item only. Keep the wearable and
+    # world-drop renderers on the game's own geometry and skin.
+    displays=model["display"]
+    if gui:
+        view=displays["gui"]
+    else:
+        # The wrist already turns the item towards the camera. Keep the
+        # folded wing's broad surface visible from either hand.
+        view=dict(rotation=[0,30,0],translation=[0,4,1.4],scale=[.60]*3)
+    return {**model,"display":dict(thirdperson_righthand=view,thirdperson_lefthand=view)}
+
+
+def build(base,patch,root,*,third_hand=None,potions=None,archery=None,crossbow=None,elytra=None):
     from j3ds_rules import inspect_items
     from j3ds_animation import bake_texture
     texture_keys = set()
@@ -405,12 +514,23 @@ def build(base,patch,root,*,third_hand=None,potions=None,archery=None,crossbow=N
             if key in jobs:
                 raise ValueError("Duplicate crossbow entry: " + key)
             jobs[key] = (ref, "minecraft:crossbow", crossbow[0], False)
+    if elytra is not None:
+        for name in ("minecraft:elytra","minecraft:elytra#gui"):
+            if name in jobs:
+                raise ValueError("Duplicate folded wing model")
+            jobs[name]=("minecraft:item/elytra","minecraft:elytra",elytra,False)
     for item, (ref, java_id, source, tint) in sorted(jobs.items()):
         path = asset(ref,"models","json")
         if path not in source.namelist():
             missing[item] = path
             continue
         model = json.loads(source.read(path))
+        if source is elytra:
+            model=folded_wings(model,item.endswith("#gui"))
+            if item.endswith("#gui") and third_hand is None:
+                project_icon(mesh_batches(model,{},third_hand="right"),source,textures.parent/"folded_wings.png")
+        if java_id == "minecraft:firework_rocket":
+            model = rocket_model(model)
         profile = transforms.get(java_id,{})
         if third_hand is None:
             model = idle_model(model,java_id)
@@ -478,6 +598,7 @@ if __name__=="__main__":
     parser.add_argument("out",type=Path)
     parser.add_argument("--third",action="store_true",help="Also bake right and left third-person held models")
     parser.add_argument("--potions",type=Path,help="Replace the eight bottles with Just 3D Potions 1.2")
+    parser.add_argument("--elytra",type=Path,help="Folded wing model for hands and inventory")
     parser.add_argument("--archery",type=Path,nargs=2,metavar=("ARCHERY_ZIP","PUNCHY_JAR"),
                         help="Include Universal 3D Archery Legacy and the matching bow tuning")
     parser.add_argument("--crossbow",type=Path,nargs=2,metavar=("CROSSBOW_ZIP","PUNCHY_JAR"),
@@ -488,14 +609,15 @@ if __name__=="__main__":
             (ZipFile(args.archery[0]) if args.archery else nullcontext()) as bows, \
             (ZipFile(args.archery[1]) if args.archery else nullcontext()) as punchy, \
             (ZipFile(args.crossbow[0]) if args.crossbow else nullcontext()) as bolts, \
-            (ZipFile(args.crossbow[1]) if args.crossbow else nullcontext()) as crossbow_mod:
+            (ZipFile(args.crossbow[1]) if args.crossbow else nullcontext()) as crossbow_mod, \
+            (ZipFile(args.elytra) if args.elytra else nullcontext()) as elytra:
         archery = (bows,punchy) if args.archery else None
         crossbow = (bolts,crossbow_mod) if args.crossbow else None
-        report=build(base,patch,args.out,potions=potions,archery=archery,crossbow=crossbow)
+        report=build(base,patch,args.out,potions=potions,archery=archery,crossbow=crossbow,elytra=elytra)
         from held_glow import build as build_glow
         report["lights"]=build_glow(args.out,base,patch,potions)
         if args.third:
-            report["third"]={hand:build(base,None,args.out,third_hand=hand,potions=potions,archery=archery,crossbow=crossbow)
+            report["third"]={hand:build(base,None,args.out,third_hand=hand,potions=potions,archery=archery,crossbow=crossbow,elytra=elytra)
                              for hand in ("right","left")}
-            report["offhand"]=offhand_profiles(base,patch,args.out,archery=archery,crossbow=crossbow)
+            report["offhand"]=offhand_profiles(base,patch,args.out,archery=archery,crossbow=crossbow,elytra=elytra)
         print(json.dumps(report,indent=2))

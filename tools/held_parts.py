@@ -8,7 +8,7 @@ import re
 import struct
 from zipfile import ZipFile
 
-from held_models import lighting_layers, move, profiles, rotate, string, transform
+from held_models import idle_model, lighting_layers, move, profiles, rotate, string, third_transform, transform
 from j3ds_animation import _size
 
 PARTS = "assets/minecraft/punchy/model_parts_items/"
@@ -96,7 +96,7 @@ def physics(definition):
     return result
 
 
-def display(source, profile, hand):
+def display(source, profile, hand, item=""):
     # ItemTransform.Deserializer scales translation by 1/16. The first-person
     # BedrockItemRenderer applies another 1/16 to that translation, then an
     # X mirror for the left hand. The caller's socket already converts pixels.
@@ -110,8 +110,17 @@ def display(source, profile, hand):
     # Left profiles are already in pass.offModel. Main hand profiles are
     # normally baked into held.bin and therefore included in this matrix.
     right = transform({}, profile)
+    # Pattern poles and cloth use the static model's 16-pixel coordinates.
+    # Keep the pole on the same grip when the animated pass takes over.
+    pattern = None
+    if item.endswith("_banner_pattern"):
+        idle = idle_model(source, item, hand)
+        pattern = third_transform(idle, hand) if hand == "left" else transform(idle, profile)
 
     def apply(point):
+        if pattern:
+            x, y, z = pattern(point)
+            return (-x if hand == "left" else x, y, z)
         x, y, z = move(point, (-.5, -.5, -.5))
         value = (-x if hand == "left" else x, y, z)
         value = move(rotate([a * b for a, b in zip(value, size)], orient), shift)
@@ -185,7 +194,7 @@ def compile_models(models, pack):
             ref = item[10:] + ("_cast" if state else "") + "_3d.json"
             source = json.loads(models.read("assets/minecraft/models/item/" + ref))
             profile = styles[item]
-            index["display"][key] = {h: display(source, profile, h) for h in ("right", "left")}
+            index["display"][key] = {h: display(source, profile, h, item) for h in ("right", "left")}
             geometry, = json.loads(asset(pack, desc["geo"], "geo", ""))["minecraft:geometry"]
             info = geometry["description"]
             if (info["texture_width"], info["texture_height"]) != (width, height):

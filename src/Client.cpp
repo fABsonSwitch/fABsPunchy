@@ -107,6 +107,10 @@
 #include "mc/client/renderer/actor/v2/RequestedDataDrivenRender.h"
 #include "mc/client/renderer/actor/v2/DataDrivenRendererV2.h"
 #include "mc/client/renderer/game/ItemInHandRenderer.h"
+#include "mc/client/renderer/actor/ItemRenderer.h"
+#include "mc/client/gui/controls/renderers/InventoryItemRenderer.h"
+#include "mc/world/item/HumanoidArmorItem.h"
+#include "mc/world/item/ResolvedItemIconInfo.h"
 #include "mc/client/renderer/game/LevelRendererPlayer.h"
 #include "mc/deps/renderer/Camera.h"
 #include "mc/legacy/ActorRuntimeID.h"
@@ -627,6 +631,18 @@ struct Pass {
     profiles::Values partLine{profiles::identity};
 };
 thread_local Pass* current{};
+
+// A batched player can submit the original rocket directly, with no
+// renderItem hand flag. Only claim the exact stack after our mesh drew.
+bool replacedRocket(Actor const* actor,ItemStack const& item,bool offhandKnown=false) {
+    if (!current || !current->offBank || !current->offAttachmentDrawn || current->handoff ||
+        actor!=current->player || third::first!=1 || third::ui || item.isNull() ||
+        item.getId()!=current->offId || item.getAuxValue()!=current->offAux) return false;
+    auto id=item.getTypeName();
+    return (id=="minecraft:firework_rocket" || id=="minecraft:fireworks") &&
+        (offhandKnown || current->mainId!=item.getId()) &&
+        third::equipped(current->player->getOffhandSlot(),item);
+}
 
 // Let Physics Pro's normal-priority hook shape the strip before pinning
 // the hand end. No nested draw and no stored entity or renderer pointers.
@@ -2121,7 +2137,41 @@ LL_TYPE_INSTANCE_HOOK(FirstPerson, ll::memory::HookPriority::Normal, ItemInHandR
             if (special.dual && other.isNull()) {
                 offArm = offTravel * special.support.arm;
                 pass.offTravel = offTravel * special.support.item;
-                pass.sleeve = travelSleeve(wristMatrix(right)*pass.travel,wristMatrix(left,true)*offArm);
+            }
+            if (special.action==SpecialPlayback::Action::Bow && ranged.fallback && ranged.model) {
+                auto t=std::clamp((special.time-.5f)/.9f,0.f,1.f);
+                auto draw=t*t*(3.f-2.f*t)*special.weight;
+                // Punchy 3.2d holds the drawn bow below the reticle. Compensate
+                // for Bedrock's projection around the hand, preserving the grip.
+                pass.motion.x-=.055f*draw;
+                pass.motion.y+=.045f*draw;
+                pass.motion.z-=.08f*draw;
+                auto palm=glm::vec3(pass.travel*glm::vec4(palmPosition(armModelFrame()),1.f));
+                auto pivot=glm::translate(glm::mat4{1},palm);
+                pivot=glm::rotate(pivot,-.115f*draw,{0,0,1});
+                pass.itemTravel=glm::translate(pivot,-palm)*pass.itemTravel;
+                auto arm=glm::rotate(pivot,.36f*draw,{0,1,0});
+                arm=glm::rotate(arm,-.31f*draw,{1,0,0});
+                pass.travel=glm::translate(arm,-palm)*pass.travel;
+                if (special.dual && other.isNull() && special.meshStarted) {
+                    // The legacy bow pack puts its nock on the fourth corner
+                    // of the upward arrow face. Follow the actual draw stage.
+                    for (auto const& layer:*ranged.model) {
+                        if (!layer.texture.ends_with("/arrow") || layer.quads.size()!=6) continue;
+                        auto const& v=layer.quads[4][3];
+                        auto arrow=wristMatrix(pass.motion)*pass.itemTravel*bowSocket()*glm::vec4(v.x,v.y,v.z,1.f);
+                        auto hand=wristMatrix(pass.other,true)*offArm*armFrame(true)*glm::vec4(1,8,0,1);
+                        auto amount=glm::smoothstep(.5f,.85f,special.time)*special.weight;
+                        auto move=(glm::vec3(arrow-hand)+glm::vec3{.02f,-.085f,.01f})*amount;
+                        pass.other.x-=move.x;
+                        pass.other.y+=move.y;
+                        pass.other.z-=move.z;
+                        break;
+                    }
+                }
+            }
+            if (special.dual && other.isNull()) {
+                pass.sleeve = travelSleeve(wristMatrix(pass.motion)*pass.travel,wristMatrix(pass.other,true)*offArm);
                 // SpecialPlayback::fade already blends the full support transform.
                 // A fractional brace would fade its yaw a second time in Molang.
                 pass.brace = brace = 1.f;
@@ -2663,6 +2713,7 @@ LL_TYPE_INSTANCE_HOOK(ArmModel, ll::memory::HookPriority::Normal, DataDrivenMode
         third::bow::GlintScope scope(data.mActor);
         return draw();
     }
+    if (!data.mIsInUI && data.mItemStack && replacedRocket(data.mActor,*data.mItemStack)) return;
     if (!current || data.mIsInUI || current->applied) return draw();
     bool isItem = bool(data.mItemStack);
     if (isItem) {
@@ -2797,12 +2848,75 @@ bool drawSupportProp(BaseActorRenderContext& ctx,int tick,std::string_view id,bo
     return gem != bank.end() && models::draw(ctx,gem->second,tick);
 }
 
+// Preserve Bedrock's own inventory batching, glint and durability overlay.
+// Only change the icon lookup in the UI, never the dropped or worn item.
+thread_local bool resolvingUIItem{};
+struct IconScope {
+    bool old=std::exchange(resolvingUIItem,true);
+    ~IconScope(){resolvingUIItem=old;}
+};
+LL_TYPE_INSTANCE_HOOK(InventoryWings,ll::memory::HookPriority::Normal,InventoryItemRenderer,
+    &InventoryItemRenderer::_update,bool,::InventoryItemRenderer::UpdateData const& data) {
+    IconScope scope;
+    return origin(data);
+}
+void selectWingIcon(ResolvedItemIconInfo& icon,ItemStackBase const& item,bool pane) {
+    if (!enabled || (!pane && !resolvingUIItem) || item.isNull() || item.getTypeName()!="minecraft:elytra")return;
+    auto cfg=settings::read();
+    auto bank=meshes.load();
+    if (cfg->enableMod && cfg->items3D && !cfg->blocked("minecraft:elytra")
+        && bank && bank->contains("minecraft:elytra#gui")) {
+        icon.mIconName.get()="fabs_punchy_folded_wings";
+        icon.mIconFrame=0;
+        icon.mIconType=ItemIconInfoType::Icon;
+    }
+}
+LL_TYPE_INSTANCE_HOOK(WingsBatch,ll::memory::HookPriority::Normal,HumanoidArmorItem,
+    &HumanoidArmorItem::$getIconInfo,::ResolvedItemIconInfo,::ItemStackBase const& item,int frame,bool pane) {
+    auto icon=origin(item,frame,pane);
+    selectWingIcon(icon,item,pane);
+    return icon;
+}
+LL_TYPE_INSTANCE_HOOK(ItemWingIcon,ll::memory::HookPriority::Normal,Item,
+    &Item::$getIconInfo,::ResolvedItemIconInfo,::ItemStackBase const& item,int frame,bool pane) {
+    auto icon=origin(item,frame,pane);
+    selectWingIcon(icon,item,pane);
+    return icon;
+}
+LL_TYPE_INSTANCE_HOOK(OffSprite,ll::memory::HookPriority::Normal,ItemInHandRenderer,
+    &ItemInHandRenderer::renderObject,void,::BaseActorRenderContext& ctx,::ItemRenderCall const& call,
+    ::dragon::RenderMetadata const& metadata,::ItemContextFlags flags) {
+    // Bedrock submits the left sprite outside renderItem, sometimes before
+    // drawing the arm. A cached draw can be a copy of the renderer entry.
+    if(current && current->renderer==this && current->offBank && !current->applied &&
+       !current->handoff && current->offAttachment && !current->hideOff &&
+       third::first==1 && !third::ui && !third::item && current->context==&ctx &&
+       (unsigned(flags)&unsigned(ItemContextFlags::FirstPersonPass)) &&
+       !(unsigned(flags)&(unsigned(ItemContextFlags::UIPass)|unsigned(ItemContextFlags::WorldPass)))) {
+        auto const& item=*current->offAttachment;
+        if(!item.isNull() && third::equipped(current->player->getOffhandSlot(),item)) {
+            auto const& right=current->player->getCarriedItem();
+            bool direct=third::directOffhand(unsigned(flags)==(unsigned(ItemContextFlags::FirstPersonPass)|unsigned(ItemContextFlags::InHand)),
+                                              current->changingOff,current->mainId!=current->offId,
+                                              item.getTypeName());
+            bool match=&getRenderCallAtFrame(ctx,item,0)==&call;
+            if(!match && direct && !right.isNull() && &getRenderCallAtFrame(ctx,right,0)==&call)
+                direct=false;
+            if ((match || direct) && (current->offAttachmentDrawn || drawAttachment(*current,true))) return;
+        }
+    }
+    origin(ctx,call,metadata,flags);
+}
+
 LL_TYPE_INSTANCE_HOOK(HeldItem, ll::memory::HookPriority::Normal, ItemInHandRenderer,
     &ItemInHandRenderer::renderItem, void, ::BaseActorRenderContext& ctx, ::Actor& actor,
     ::ItemStack const& incoming, bool json, ::ItemContextFlags flags, bool asIs, bool main) {
     third::Scope itemScope(third::item);
-    if (!current && (!asIs || (json && main && !incoming.isNull() && third::spear(incoming.getTypeName()))) &&
-        drawThird(ctx,actor,incoming,flags,main,itemScope.outer)) return;
+    if (current && !(unsigned(flags)&unsigned(ItemContextFlags::UIPass)) &&
+        replacedRocket(&actor,incoming,!main))return;
+    // A world hand can also submit the equipped stack as-is. drawThird
+    // validates the render pass, actor, slot, item and pose before replacing it.
+    if (!current && drawThird(ctx,actor,incoming,flags,main,itemScope.outer)) return;
     bool glint=unsigned(flags)&unsigned(ItemContextFlags::Glint);
     auto attached=current ? (main ? current->attachment : current->offAttachment) : nullptr;
     if (attached && (itemScope.outer || glint) && current->useArmFrame &&
@@ -2896,7 +3010,11 @@ LL_TYPE_INSTANCE_HOOK(HeldItem, ll::memory::HookPriority::Normal, ItemInHandRend
         if (model!=bank.end()) {
             auto camera = current->armCamera();
             if (drawDisplay(ctx,actor,item,bank,model,id,false,current->offUseTicks,
-                            camera*current->offModel,current->offCompleted)) return;
+                            camera*current->offModel,current->offCompleted)) {
+                current->offAttachmentDrawn=true;
+                maskOffhand(*current);
+                return;
+            }
         }
     }
     if (main && !item.isNull() && item.getId() == current->mainId) {
@@ -2976,6 +3094,8 @@ LL_TYPE_INSTANCE_HOOK(HeldItem, ll::memory::HookPriority::Normal, ItemInHandRend
             } else {
                 frame = heldFrame(motion, current->palm, current->mount,
                                   current->mount==Mount::Handle && !current->binding && reverseToolFace(item.getTypeName()));
+                if (!current->binding && current->useArmFrame && nativeHead(item.getTypeName()))
+                    frame = headFrame(motion,current->palm,item.getTypeName()=="minecraft:dragon_head");
                 if (current->useArmFrame && current->mount == Mount::Flat && json && asIs && item.mItem) {
                     auto transform = item.mItem->getItemTransform(ItemTransformType::FirstPersonRightHand,1.f);
                     frame = componentFrame(motion, *transform._m, frame);
@@ -3007,7 +3127,7 @@ LL_TYPE_INSTANCE_HOOK(HeldItem, ll::memory::HookPriority::Normal, ItemInHandRend
 class Mod {
     uses::Hooks useHooks;
     bool mapPhoto{},mapMesh{},mountView{};
-    bool swing{}, arm{}, held{}, first{}, environment{},worldBow{},worldItems{},rodLine{};
+    bool swing{}, arm{}, held{}, inventoryWing{}, wingBatch{}, itemWing{}, spriteHook{}, first{}, environment{},worldBow{},worldItems{},rodLine{};
 public:
     static Mod& instance() {
         static Mod mod;
@@ -3109,6 +3229,10 @@ public:
             (environment = environment || ObserveEnvironment::hook() >= 0) &&
             (arm = arm || ArmModel::hook() >= 0) &&
             (held = held || HeldItem::hook() >= 0) &&
+            (inventoryWing = inventoryWing || InventoryWings::hook() >= 0) &&
+            (wingBatch = wingBatch || WingsBatch::hook() >= 0) &&
+            (itemWing = itemWing || ItemWingIcon::hook() >= 0) &&
+            (spriteHook = spriteHook || OffSprite::hook() >= 0) &&
             (first = first || FirstPerson::hook() >= 0)) {
             motion_stream::start(recordSpear);
             keyboard = ll::event::EventBus::getInstance().emplaceListener<ll::event::KeyInputEvent>(onKey,ll::event::EventPriority::Low);
@@ -3147,6 +3271,10 @@ public:
         if (worldBow && WorldBow::unhook()) worldBow=false;
         if (worldItems && WorldItems::unhook()) worldItems=false;
         if (held && HeldItem::unhook()) held = false;
+        if (wingBatch && WingsBatch::unhook()) wingBatch=false;
+        if (itemWing && ItemWingIcon::unhook()) itemWing=false;
+        if (inventoryWing && InventoryWings::unhook()) inventoryWing=false;
+        if (spriteHook && OffSprite::unhook()) spriteHook=false;
         if (arm && ArmModel::unhook()) arm = false;
         if (environment && ObserveEnvironment::unhook()) environment = false;
         if (swing && ObserveSwing::unhook()) swing = false;
@@ -3157,7 +3285,7 @@ public:
         effects::states = {};
         for (auto& prop : props) prop.clear();
         bool editorStopped = editor::stop();
-        return streamStopped && settings::stop() && fireStopped && boatStopped && usesStopped && editorStopped && !keyboard && !first && !held && !arm && !swing && !environment && !mountView && !worldBow && !worldItems && !rodLine && !mapPhoto && !mapMesh;
+        return streamStopped && settings::stop() && fireStopped && boatStopped && usesStopped && editorStopped && !keyboard && !first && !held && !inventoryWing && !wingBatch && !itemWing && !spriteHook && !arm && !swing && !environment && !mountView && !worldBow && !worldItems && !rodLine && !mapPhoto && !mapMesh;
     }
 };
 } // namespace client

@@ -1,7 +1,9 @@
 """Geometry and UV checks independent of local resource packs."""
+import json
 from pathlib import Path
 import os
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
@@ -9,6 +11,28 @@ from held_models import FACES, corners, mesh, rotate, uv
 
 
 class HeldGeometry(unittest.TestCase):
+    def test_inventory_depth_and_rgb(self):
+        import io, struct, zipfile, zlib
+        from held_models import project_icon
+        from j3ds_animation import _MAGIC, _chunk, _rgba_rows, _size
+        def face(z):
+            return b"".join(struct.pack("<5f",x,y,z,.5,.5)
+                            for x,y in ((-4,-4),(4,-4),(4,4),(-4,4)))
+        def solid(rgb):
+            header=struct.pack(">IIBBBBB",1,1,8,2,0,0,0)
+            return _MAGIC+_chunk(b"IHDR",header)+_chunk(b"IDAT",zlib.compress(b"\0"+rgb))+_chunk(b"IEND",b"")
+        with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(io.BytesIO(),"w") as pack:
+            out=Path(tmp)/"icon.png"
+            pack.writestr("near",solid(b"\xff\0\0"))
+            pack.writestr("far",solid(b"\0\0\xff"))
+            project_icon({("near",False):face(2),("far",False):face(-2)},pack,out)
+            raw=out.read_bytes()
+            rows=list(_rgba_rows(raw,*_size(raw)))
+            self.assertFalse(any(rows[0]))
+            self.assertGreater(rows[64][256],128)
+            self.assertEqual(rows[64][257:260],b"\0\0\xff")
+            self.assertEqual(sum(row[3::4].count(255) for row in rows),64*64)
+
     def test_normals_and_inside_out_outlines(self):
         for reverse in (False, True):
             low, high = ([1]*3, [0]*3) if reverse else ([0]*3, [1]*3)
@@ -88,6 +112,27 @@ class HeldGeometry(unittest.TestCase):
         model["display"]["thirdperson_lefthand"]={"rotation":[90,0,0],"scale":[1,0,1]}
         with self.assertRaises(ValueError):
             offhand_correction(model,"minecraft:axolotl_bucket")
+
+    def test_flat_items_face_the_offhand(self):
+        # Every item with its own main-hand view needs the matching
+        # correction in the exported offhand data, or it is held edge-on.
+        import held_models as h
+        from types import SimpleNamespace
+        from unittest import mock
+        items = ("creeper_banner_pattern","painting","name_tag","item_frame","oak_hanging_sign","iron_chain","stick")
+        model = json.dumps({"display":{"thirdperson_righthand":{"rotation":[0,90,0]}}})
+        rules = SimpleNamespace(java_ids={"minecraft:"+i:"minecraft:"+i for i in items},
+            variants={"minecraft:"+i:["minecraft:item/"+i] for i in items},
+            models={"minecraft:"+i:"minecraft:item/"+i for i in items})
+        base = SimpleNamespace(read=lambda path: model)
+        with tempfile.TemporaryDirectory() as folder, mock.patch("j3ds_rules.inspect_items",return_value=rules), \
+                mock.patch.object(h,"profiles",return_value={}):
+            root = Path(folder)
+            (root/"config").mkdir()
+            h.offhand_profiles(base,None,root)
+            data = (root/"config/held_offhand.bin").read_bytes().split(b"LDC1")[1]
+        for item in items:
+            self.assertEqual(h.string("minecraft:"+item) in data, item != "stick", item)
 
     def test_third_hand_display(self):
         from held_models import third_transform

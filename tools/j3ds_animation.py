@@ -96,11 +96,12 @@ def pack_frames(z: ZipFile, name: str) -> bytes:
     return animation(z, name).pack()
 
 
-def _rgba_rows(raw, w, h):
+def _rgba_rows(raw, w, h, *, rgb=False):
     # A small bounded RGBA8 reader for interpolated strips. All other PNGs
     # pass through byte for byte. No dependency on an external image codec.
-    size = h * (4*w + 1)
-    if raw[24:29] != b"\x08\x06\0\0\0" or size > _MAX_BYTES:
+    channels = 3 if rgb else 4
+    size = h * (channels*w + 1)
+    if raw[24:29] != bytes((8,2 if rgb else 6,0,0,0)) or size > _MAX_BYTES:
         raise ValueError("Interpolation requires a bounded, noninterlaced RGBA8 sheet")
     src = bytearray()
     pos = 8
@@ -118,20 +119,26 @@ def _rgba_rows(raw, w, h):
     decoded = stream.decompress(src, size + 1)
     if not stream.eof or len(decoded) != size:
         raise ValueError("Invalid PNG scanline length")
-    stride = w*4 + 1
+    stride = w*channels + 1
     prior = bytes(stride-1)
     for i in range(0, size, stride):
         mode = _integer(decoded[i], 0, 4)
         row = bytearray(decoded[i+1:i+stride])
         for j, value in enumerate(row):
-            a, b, c = (row[j-4] if j >= 4 else 0), prior[j], (prior[j-4] if j >= 4 else 0)
+            a, b, c = (row[j-channels] if j >= channels else 0), prior[j], (prior[j-channels] if j >= channels else 0)
             if mode == 4:
                 p = a+b-c
                 predictor = min((a,b,c), key=lambda x: abs(p-x))
             else:
                 predictor = (0, a, b, (a+b)//2)[mode]
             row[j] = (value + predictor) & 255
-        yield bytes(row)
+        if rgb:
+            rgba = bytearray(b"\xff" * (w*4))
+            for channel in range(3):
+                rgba[channel::4] = row[channel::3]
+            yield bytes(rgba)
+        else:
+            yield bytes(row)
         prior = row
 
 

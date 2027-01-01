@@ -161,5 +161,6 @@ bool drawWorldBow(ItemStack const& item,AttachableSlotIndex slot,RenderParams& p
 LL_TYPE_INSTANCE_HOOK(WorldBow,ll::memory::HookPriority::Normal,DataDrivenModel,
     &DataDrivenModel::renderAttachableNoChecks,void,::ItemStack const& item,
     ::AttachableSlotIndex const& slot,::RenderParams& params,::Actor& actor) {
+    if(slot==AttachableSlotIndex::OffhandItem && replacedRocket(&actor,item,true))return;
     if(!drawWorldBow(item,slot,params,actor))origin(item,slot,params,actor);
 }

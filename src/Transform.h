@@ -116,6 +116,21 @@ inline glm::mat4 heldFrame(glm::mat4 const& motion, glm::vec3 palm, Mount mount,
     return glm::translate(frame,-nativeContact(mount)) * bind;
 }
 
+constexpr bool nativeHead(std::string_view id) {
+    return id=="minecraft:skull" || id=="minecraft:skeleton_skull" || id=="minecraft:wither_skeleton_skull" ||
+           id=="minecraft:zombie_head" || id=="minecraft:player_head" || id=="minecraft:creeper_head" ||
+           id=="minecraft:dragon_head" || id=="minecraft:piglin_head";
+}
+
+inline glm::mat4 headFrame(glm::mat4 const& motion,glm::vec3 palm,bool dragon) {
+    // The renderer uses a block-local origin, with the base of the
+    // skull centred at (.5,0,.5). Pin that point before turning the face.
+    auto contact=glm::translate(motion,palm+glm::vec3{0,dragon?.033f:.075f,dragon?.085f:.032f});
+    auto model=glm::scale(glm::rotate(contact,glm::radians(26.f),{0,1,0}),
+                          glm::vec3{dragon?.232f:.328f});
+    return glm::translate(model,{-.5f,0,-.5f});
+}
+
 inline glm::mat4 wristMatrix(Pose const& p, bool left = false) {
     // The first-person matrix is mirrored along X and looks along positive Z.
     // Convert the complete local pose, including the wrist pivot, together.

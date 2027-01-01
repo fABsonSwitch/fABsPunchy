@@ -1,0 +1,9 @@
+{
+  "resource_pack_name": "fabs_punchy",
+  "texture_name": "atlas.items",
+  "texture_data": {
+    "fabs_punchy_folded_wings": {
+      "textures": "textures/punchy/folded_wings"
+    }
+  }
+}

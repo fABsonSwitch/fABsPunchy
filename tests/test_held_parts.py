@@ -35,6 +35,23 @@ class ModelParts(unittest.TestCase):
         with self.assertRaises(ValueError):
             list(quads(cube, cube["pivot"], 16, 32))
 
+    def test_pattern_pole_stays_on_static_grip(self):
+        from held_models import idle_model, transform, third_transform
+        item = "minecraft:creeper_banner_pattern"
+        for hand in ("right", "left"):
+            view = idle_model({}, item, hand)
+            profile = {"scale": .68}
+            mat = display({}, profile, hand, item)
+            for pole in ((8,9.25,8.5),(3,7.75,7),(13,10.75,10)):
+                actual = [mat[12+j]+sum(mat[4*i+j]*pole[i] for i in range(3)) for j in range(3)]
+                if hand == "left":
+                    x,y,z = third_transform(view,hand)(pole)
+                    expected = (-x,y,z)
+                else:
+                    expected = transform(view,profile)(pole)
+                for a,b in zip(actual,expected):
+                    self.assertAlmostEqual(a,b)
+
     def test_hand_display(self):
         src = {"display": {"firstperson_righthand": {"translation": [8., 16., -4.]}}}
         left = display(src, {"scale": 2.}, "left")

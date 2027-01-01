@@ -7,6 +7,24 @@
 using namespace punchy;
 using namespace punchy::third;
 int main() {
+    static_assert(directOffhand(true,false,true,"minecraft:firework_rocket"));
+    static_assert(directOffhand(true,false,true,"minecraft:fireworks"));
+    static_assert(!directOffhand(true,true,true,"minecraft:firework_rocket"));
+    static_assert(!directOffhand(true,false,false,"minecraft:firework_rocket"));
+    static_assert(!directOffhand(false,false,true,"minecraft:firework_rocket"));
+    static_assert(!directOffhand(true,false,true,"minecraft:arrow"));
+    for (bool left : {false,true}) for(int angle=-180;angle<=180;angle+=3) {
+        auto root=glm::rotate(glm::mat4{1},.4f,{0,0,1});
+        auto socket=glm::scale(glm::rotate(root,glm::radians(float(angle)),{1,0,0}),glm::vec3{1.f/16});
+        auto lamp=hangingLantern(socket,root,left,true);
+        assert(glm::length(lamp*glm::vec4(lanternLoop(left),1)-socket*glm::vec4(0,-2,2,1))<1.e-5f);
+        auto axis=glm::mat3(lamp)*glm::vec3{left?.07854f:-.07854f,-2.00262f,-5.65538f};
+        assert(glm::dot(glm::normalize(axis),glm::vec3(root[1]))>.98f);
+        assert(std::abs(glm::length(axis)-.375f)<.0001f);
+        auto still=hangingLantern(socket,root,left,false);
+        auto straight=glm::mat3(still)*glm::vec3{left?.07854f:-.07854f,-2.00262f,-5.65538f};
+        assert(glm::dot(glm::normalize(straight),glm::vec3(root[1]))>.99999f);
+    }
     {
         for (bool left:{false,true}) for (unsigned count:{17u,22u,26u,75u}) {
             auto root=glm::rotate(glm::mat4{1.f},.6f,{0,1,0});

@@ -127,6 +127,15 @@ def package(root, local_clips=None, local_models=None, local_lanterns=None, loca
         if data[:4] not in (b"PHM1", b"PHM2", b"PHM3") or not unpack_from("<I",data,4)[0]:
             raise ValueError("Invalid held item cache")
         files["config/held.bin"] = data
+        if b"minecraft:elytra#gui" in data:
+            atlas = "resource_packs/Punchy/textures/item_texture.json"
+            image = "resource_packs/Punchy/textures/punchy/folded_wings.png"
+            files[atlas] = (root / atlas).read_bytes()
+            files[image] = (folder / image).read_bytes()
+            if (json.loads(files[atlas])["texture_data"]["fabs_punchy_folded_wings"]["textures"]
+                    != "textures/punchy/folded_wings" or files[image][:8] != b"\x89PNG\r\n\x1a\n"
+                    or unpack_from(">II",files[image],16) != (128,128)):
+                raise ValueError("Missing or inconsistent Elytra projection")
         hands = ["config/held_third_right.bin", "config/held_third_left.bin"]
         if any((folder / name).exists() for name in hands):
             for name in hands:

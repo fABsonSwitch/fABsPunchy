@@ -17,6 +17,8 @@ REPO = "github.com/fABsonSwitch/" + MOD
 DEST = "mods/" + MOD + "/"
 PACK = "resource_packs/Punchy/"
 TEXTURES = PACK + "textures/punchy/items/"
+WING_ATLAS = PACK + "textures/item_texture.json"
+WING_ICON = PACK + "textures/punchy/folded_wings.png"
 SOUND_DEFS = PACK + "sounds/sound_definitions.json"
 SOUND_ROOT = "sounds/fabs_punchy/inspect/"
 EFFECTS = {"diamond", "firstspinv2", "hitrockv2", "lastspinv2", "move1",
@@ -273,6 +275,16 @@ def models(files):
     # Minimum from the complete held-item export, including the variant keys.
     require(len(held) >= 851 and required <= held, "incomplete held models")
     optional = set()
+    if "minecraft:elytra#gui" in held:
+        require("minecraft:elytra" in held and WING_ATLAS in files and WING_ICON in files,
+                "incomplete folded Elytra")
+        require(json.loads(files[WING_ATLAS]) == {
+            "resource_pack_name": "fabs_punchy", "texture_name": "atlas.items",
+            "texture_data": {"fabs_punchy_folded_wings": {"textures": "textures/punchy/folded_wings"}}
+        }, "unexpected item atlas override")
+        require(files[WING_ICON].startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + struct.pack(">II",128,128)),
+                "invalid folded Elytra icon")
+        optional.update((WING_ATLAS,WING_ICON))
     require(("config/held.pose" in files)==("config/held_third_left.pose" in files),
             "incomplete display poses")
     for base in ("config/held","config/held_third_left"):
@@ -343,7 +355,7 @@ def read_zip(path, version, previous=False):
                 raw = entry.filename
                 require(raw == entry.orig_filename and raw.startswith(MOD + "/"), "invalid installation root")
                 name = raw[len(MOD)+1:]
-                require(name in FILES or name in SOUNDS or name in PARTS or name in ("Playback-MIT.txt", "config/held_glow.json", "config/held.pose", "config/held_third_left.pose") or
+                require(name in FILES or name in SOUNDS or name in PARTS or name in (WING_ATLAS, WING_ICON, "Playback-MIT.txt", "config/held_glow.json", "config/held.pose", "config/held_third_left.pose") or
                         re.fullmatch(TEXTURES + r"[a-f0-9]{24}\.png", name),
                         "unexpected or unsafe path " + repr(raw))
                 require(name.casefold() not in seen, "duplicate Windows path")

@@ -25,7 +25,7 @@ Further multiplayer testing required.
 | **P** | Open the Hand Editor in first person |
 | **F8** | Open ModMenuBE, if installed |
 
-To change one grip, equip the item and press **P**. Pick **Main** or **Off**, select **Item** and keep the second row on **Item**. Drag a slider to preview the change. Right-click the slider to reset it. **Save** keeps the placement and **Done** closes the editor. **Discard** drops unsaved changes.
+To change one grip, equip the item and press **P**. Pick **Main** or **Off**, select **Item** and keep the second row on **Item**. Drag a slider to preview the change. Right-click the slider to reset it. **Done** saves and closes the editor. **Save** keeps the editor open. **Discard** drops unsaved changes.
 
 Use **Shortcuts** in ModMenuBE to remap these controls. Under **General**, turn **3D Items** off for ordinary item models while keeping your saved grips. Better Lanterns works in either mode. The [settings guide](docs/Settings.md) covers movement, arm effects, item exclusions and shortcuts. You can also [mix first-person animation packs](docs/ANIMATION_PACKS.md).
 

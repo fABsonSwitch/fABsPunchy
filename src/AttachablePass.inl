@@ -98,6 +98,11 @@ void maskOffhand(Pass& pass) {
     pass.offCache.mask(cached,pass.offAttachment,pass.player->getOffhandSlot());
 }
 
+glm::mat4 const& bowSocket() {
+    static auto const socket=glm::translate(inspection::socket(false),glm::vec3{.50f,-.45f,0.f});
+    return socket;
+}
+
 bool drawAttachment(Pass& pass,bool left) {
     if (left ? pass.offAttachmentNative : pass.rangedNative) return false;
     auto item=left ? pass.offAttachment : pass.attachment;
@@ -125,6 +130,10 @@ bool drawAttachment(Pass& pass,bool left) {
     auto motion=left ? wristMatrix(pass.other,true)*pass.offTravel : wristMatrix(pass.motion)*pass.itemTravel;
     auto local=inspection::socket(left);
     auto const id=item->getTypeName();
+    if (!left && id=="minecraft:bow" && pass.attachmentFallback) {
+        // Seat the narrow archery grip inside the palm at every draw stage.
+        local=bowSocket();
+    }
     if (id=="minecraft:shield")
         local=attachable::shield(left,pass.companion,SpecialRoute::guardWeight(pass.special,left));
     else if (id=="minecraft:trident")

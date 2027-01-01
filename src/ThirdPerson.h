@@ -19,6 +19,11 @@ inline thread_local unsigned first{}, ui{}, item{};
 
 enum class Hand { None, Main, Off };
 
+constexpr bool directOffhand(bool plainInHand,bool changing,bool distinct,std::string_view id) {
+    return plainInHand && !changing && distinct &&
+        (id=="minecraft:firework_rocket" || id=="minecraft:fireworks");
+}
+
 constexpr Hand select(bool main, bool matchesMain, bool matchesOff) noexcept {
     return main ? (matchesMain ? Hand::Main : Hand::None)
                 : (matchesOff ? Hand::Off : Hand::None);
@@ -88,6 +93,36 @@ inline bool finite(glm::mat4 const& m) {
     for (int col=0; col!=4; ++col) for (int row=0; row!=4; ++row)
         if (!std::isfinite(m[col][row])) return false;
     return true;
+}
+
+// Better Lanterns 1.4.1 places the centre of the upper chain at
+// (8,10.5,8) before its handed third-person display transform.
+inline glm::vec3 lanternLoop(bool left) {
+    return {left?-.024543f:.024543f,-1.124182f,.517307f};
+}
+
+inline glm::mat4 hangingLantern(glm::mat4 const& socket,glm::mat4 const& root,bool left,bool swing) {
+    auto loop=lanternLoop(left);
+    auto rest=glm::vec3{left?.01309f:-.01309f,-.33377f,-.94256f};
+    auto down=glm::vec3(root[1]);
+    auto axis=glm::mat3(socket)*rest;
+    auto right=glm::vec3(root[0]);
+    if (!(glm::dot(down,down)>1.e-8f && glm::dot(axis,axis)>1.e-8f)) return socket;
+    // Follow the character's swing without letting an upraised wrist
+    // turn the hanging lamp sideways. Keep the loop at the fist even
+    // when an item clip for a flat sprite moves its origin.
+    down=glm::normalize(down);
+    if (swing) down=glm::normalize(down+.18f*glm::normalize(axis));
+    auto depth=glm::cross(right,down);
+    if (!(glm::dot(depth,depth)>1.e-8f)) return socket;
+    depth=glm::normalize(depth);
+    right=glm::cross(down,depth);
+    auto x=glm::normalize(glm::cross(rest,glm::vec3{0,1,0}));
+    auto y=glm::normalize(rest);
+    auto rot=glm::mat3{-right,down,-depth}*glm::transpose(glm::mat3{x,y,glm::cross(x,y)});
+    auto result=glm::mat4(rot*glm::length(glm::vec3(socket[0])));
+    result[3]=socket*glm::vec4{0,-2,2,1}-result*glm::vec4(loop,0);
+    return finite(result)?result:socket;
 }
 
 inline bool applyDelta(glm::mat4& pose,float const* data,bool left,bool rod) {

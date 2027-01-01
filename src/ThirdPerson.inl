@@ -149,6 +149,11 @@ std::optional<glm::mat4> thirdFrame(Actor& actor, MatrixStack& stack, third::Han
         auto const& rest = arm->mDefaultTransform->mData[0].get();
         auto candidate = third::socketFrame(root,top,*itemBone->mMatrix->_m,hand,block,
             *arm->mMatrix->_m,*body->mMatrix->_m,{rest.x,rest.y,rest.z},bones.size(),id);
+        // A hand animation may replace the item's local rotation. The
+        // shoulder and wrist still define a socket on a recognised player rig.
+        if (!candidate && parent==arm-bones.data())
+            candidate=third::remoteSocket(root,*arm->mMatrix->_m,*body->mMatrix->_m,!main,
+                                          {rest.x,rest.y,rest.z},unsigned(bones.size()));
         if (!candidate) continue;
         if (frame) return {};
         frame = candidate;
@@ -362,7 +367,7 @@ std::optional<glm::mat4> replicatedGrip(glm::mat4 const& root,unsigned slot,Acto
             }
         }
         if (!pose) pose=socket(bones,hierarchy,false);
-        if (pose && (result&256u) &&
+        if (pose && (result&256u) && !third::lantern(held.getTypeName()) &&
             !third::applyDelta(*pose,delta,left,held.getTypeName()=="minecraft:fishing_rod")) return {};
         return pose;
     }
@@ -443,6 +448,9 @@ bool drawThird(BaseActorRenderContext& ctx, Actor& actor, ItemStack const& item,
     }
     if (!pose) pose=thirdFrame(actor,stack,hand,item.mBlock!=nullptr,id,owner);
     if (!pose) return false;
-    if (&actor==viewer) applyMovesItem(*pose,slot,actor,actual,!main,ctx.mFrameAlpha);
+    if (third::lantern(id) && stack.stack->size()>=2) {
+        auto const& frames=*stack.stack;
+        *pose=third::hangingLantern(*pose,*frames[frames.size()-2]._m,!main,!cfg->disableNativeItemPhysics);
+    } else if (&actor==viewer) applyMovesItem(*pose,slot,actor,actual,!main,ctx.mFrameAlpha);
     return drawDisplay(ctx,actor,actual,bank,model,id,main,useTicks,*pose,false,true);
 }

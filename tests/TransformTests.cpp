@@ -66,6 +66,15 @@ int main() {
         }
     }
     check(attached,"handle, block and flat item share palm contact through a full rotation");
+    for (bool dragon : {false,true}) {
+        for (int i=-180;i<=180;i+=3) {
+            auto arm=wristMatrix({.03f,.12f,-.05f,15.f,float(i)*.7f,float(i)});
+            auto local=glm::inverse(arm)*headFrame(arm,palmAnchor,dragon);
+            auto offset=glm::vec3(local*glm::vec4(.5f,0,.5f,1))-palmAnchor;
+            check(glm::length(offset-glm::vec3{0,dragon?.033f:.075f,dragon?.085f:.032f})<1.e-5f && local[2].z>0,
+                  "head stays on the palm and faces the viewer through wrist motion");
+        }
+    }
     auto hand = palmPosition(armModelFrame());
     bool rotatingContact = true;
     for (int i=-180; i<=180; ++i) {

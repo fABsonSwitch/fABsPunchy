@@ -14,6 +14,7 @@
 #include "HandHistory.h"
 #include "SliderText.h"
 #include <cstdio>
+#include <deque>
 
 namespace punchy::editor {
 using profiles::Target;
@@ -49,6 +50,7 @@ struct Panel {
     Target target{Target::Item};
     Scope scope{Scope::Item};
     bool off{},close{},error{},pressed{};
+    std::uint64_t savedUntil{};
     int first{},drag{-1},selected{},rows{};
     float dragStart{},clickPitch{};
     History history;
@@ -56,7 +58,7 @@ struct Panel {
     ValueClick lastValue;
     SliderText typed;
     size_t tag{};
-    float x{},y{},scale{1},pixel{1},width{},originX{},releaseX{-1.f};
+    float x{},y{},scale{1},width{},originX{};
     std::string_view key() const {
         auto const& h=held[off];
         if(scope==Scope::Tag) return h.tags.empty()?std::string_view{}:h.tags[tag%h.tags.size()];
@@ -124,19 +126,27 @@ struct Panel {
     void save(){
         if(drag>=0)finish();
         error=!profiles::save();
-        if(!error)history.clear();
+        if(!error){
+            history.clear();
+            savedUntil=History::now()+1400;
+        }
     }
     void draw(UIRenderContext& ui,IClientInstance& client,float w,float h,bool click,bool right) {
         static constexpr char const* labels[]{"Offset X","Offset Y","Offset Z","Rotation X","Rotation Y","Rotation Z","Scale","Pivot X","Pivot Y","Pivot Z"};
         mce::Color border(.055f,.055f,.06f,1.f),bg(.245f,.245f,.255f,1.f),light(.84f,.84f,.86f,1.f),white(1.f,1.f,1.f,1.f),gold(1.f,.73f,.08f,1.f);
-        // Leave the hand being edited visible. Pointer events are in screen
-        // coordinates, including drag releases between UI frames.
-        if(click || right || (typed.closing && History::now()>=typed.closing))typed.close();
+        // Leave the hand being edited visible.
+        if(typed.closing && History::now()>=typed.closing)typed.close();
         if(right)lastValue={};
         width=std::min(236.f,w*.48f);
         originX=off ? w-width-4 : 0;
         auto a=width;
         auto hover=[&](float l,float t,float b,float d){return x>=originX+l && x<originX+l+b && y>=t && y<t+d;};
+        float footer=(a-17)/3;
+        bool pending=typed.field>=0;
+        if(click && pending && (hover(9,h-21,footer,14) || hover(11+2*footer,h-21,footer,14))) {
+            commitValue();
+            if(typed.invalid || typed.closing)click=false;
+        } else if(click || right) typed.close();
         auto box=[&](float l,float t,float b,float d,mce::Color c){
             l+=originX;
             RectangleArea area{l*scale,(l+b)*scale,t*scale,(t+d)*scale};
@@ -209,11 +219,7 @@ struct Panel {
                 history.begin(target,scope,key(),off,i);
                 dragStart=values[i];
                 selected=drag=i;
-                // A short drag can start and end between two UI frames.
-                float downX=x;
-                if(!pressed&&releaseX>=0)x=releaseX;
                 slide();
-                x=downX;
                 if(!pressed)finish();
             }
             if(hot&&right)reset(i);
@@ -230,15 +236,21 @@ struct Panel {
         }
         if(button(9,h-55,19,"<"))scroll(-rows);
         if(button(a-25,h-55,19,">"))scroll(rows);
-        text(31,h-52,a-59,error?"Save failed":std::to_string(first+1)+" - "+std::to_string(std::min(first+rows,count()))+" / "+std::to_string(count()),error?gold:white,true);
+        bool saved=!profiles::dirty() && savedUntil>History::now();
+        text(31,h-52,a-59,error?"Save failed":saved?"Saved":std::to_string(first+1)+" - "+std::to_string(std::min(first+rows,count()))+" / "+std::to_string(count()),error?gold:white,true);
         if(button(9,h-38,50,"Reset"))reset();
         if(button(60,h-38,a-66,"Mirror to other hand")){
             history.begin(target,scope,key(),!off);
             profiles::mirror(target,scope,key(),off);
             history.commit();
         }
-        if(button(9,h-21,(a-16)/2,"Save",false,profiles::dirty()))save();
-        if(button(10+(a-16)/2,h-21,(a-16)/2,profiles::dirty()?"Discard":"Done"))close=true;
+        bool dirty=profiles::dirty() || pending;
+        if(button(9,h-21,footer,"Save",false,dirty))save();
+        if(button(10+footer,h-21,footer,"Discard",false,dirty))close=true;
+        if(button(11+2*footer,h-21,footer,"Done")){
+            save();
+            close=!error;
+        }
         ui.flushText(0.f,std::nullopt);
     }
 };
@@ -247,7 +259,27 @@ inline std::atomic<AbstractScene*> dialog{};
 inline std::atomic_bool requested{},closing{};
 inline std::mutex lock;
 inline Panel panel;
-inline bool click{},right{};
+// Mouse input can arrive between two UI draws. Retain both endpoints of
+// short drags and the original target of a click, including at high DPI.
+struct Pointer {
+    int button;
+    float x{-1.f},y{-1.f};
+};
+inline std::deque<Pointer> pointers;
+inline Pointer samplePointer(int button){
+    Pointer result{button};
+    HWND window=GetForegroundWindow();
+    DWORD pid{};
+    GetWindowThreadProcessId(window,&pid);
+    POINT point{};
+    RECT rc{};
+    if(pid==GetCurrentProcessId() && GetCursorPos(&point) && ScreenToClient(window,&point) &&
+        GetClientRect(window,&rc) && rc.right>0 && rc.bottom>0 && PtInRect(&rc,point)){
+        result.x=float(point.x)/rc.right;
+        result.y=float(point.y)/rc.bottom;
+    }
+    return result;
+}
 inline ll::event::ListenerPtr uiListener,mouseListener;
 inline bool available{},tickHook{},behindHook{},exitHook{};
 inline auto stack(IClientInstance& c){
@@ -266,8 +298,8 @@ inline void suspendInput(){
     std::lock_guard guard(lock);
     panel.keys={};
     panel.lastValue={};
-    panel.pressed=click=right=false;
-    panel.releaseX=-1;
+    panel.pressed=false;
+    pointers.clear();
     if(panel.drag>=0){
         panel.drag=-1;
         panel.history.commit();
@@ -300,7 +332,7 @@ LL_TYPE_INSTANCE_HOOK(Tick,ll::memory::HookPriority::Normal,LocalPlayer,&LocalPl
         panel.held[0]=describe(getCarriedItem());
         panel.held[1]=describe(getOffhandSlot());
         if(getCarriedItem().isNull())panel.target=Target::Arm;
-        click=right=false;
+        pointers.clear();
     }
     closing=false;
     dialog=page.get();
@@ -340,23 +372,13 @@ inline bool key(int code,bool down,int shortcut){
 inline void mouse(ll::event::MouseInputEvent& e){
     if(!dialog.load())return;
     auto action=e.actionButtonId();
-    if(action==0||action==7 || e.isCancelled() || !ownsInput())return;
+    if(action==0||action==7 || !ownsInput())return;
     std::lock_guard guard(lock);
     auto data=e.buttonData();
     if(action==4&&data)panel.scroll(data>0?-1:1);
-    if(action==1){
-        panel.pressed=data!=0;
-        panel.releaseX=panel.pressed?-1.f:e.x()*panel.pixel;
-        if(!panel.pressed && panel.drag>=0){
-            panel.x=panel.releaseX;
-            panel.slide();
-            panel.finish();
-        }
-    }
-    if((action==1||action==2)&&data){
-        panel.x=e.x()*panel.pixel;
-        panel.y=e.y()*panel.pixel;
-        click=action==1;right=action==2;
+    if(action==1 || (action==2 && data)){
+        if(pointers.size()>=32)pointers.clear();
+        pointers.push_back(samplePointer(data?action:0));
     }
     e.cancel();
 }
@@ -377,14 +399,18 @@ inline void render(ll::event::BeforeUIRenderEvent& e){
         if(size.x<100||size.y<80)close=true;
         else {
             panel.scale=std::min({size.x/400.f,size.y/244.f,1.25f});
-            panel.pixel=ui.mClient.getGuiData()->mInvGuiScale/panel.scale;
-            if(!click&&!right){
-                auto point=view.mPointerLocationPrevious.get();
-                panel.x=point.x/panel.scale;panel.y=point.y/panel.scale;
+            auto point=view.mPointerLocationPrevious.get();
+            Pointer input{-1};
+            if(!pointers.empty()){
+                input=pointers.front();
+                pointers.pop_front();
+                if(input.button!=2)panel.pressed=input.button==1;
             }
+            panel.x=(input.x>=0?input.x*size.x:point.x)/panel.scale;
+            panel.y=(input.y>=0?input.y*size.y:point.y)/panel.scale;
             panel.slide();
-            panel.draw(ui,ui.mClient,size.x/panel.scale,size.y/panel.scale,click,right);
-            click=right=false;
+            if(!panel.pressed && panel.drag>=0)panel.finish();
+            panel.draw(ui,ui.mClient,size.x/panel.scale,size.y/panel.scale,input.button==1,input.button==2);
             close=panel.close;
             pitch=panel.clickPitch;
             panel.clickPitch=0;
@@ -406,7 +432,7 @@ inline bool start(std::filesystem::path const& dir){
     if(!(behindHook&&exitHook&&tickHook))return false;
     auto& bus=ll::event::EventBus::getInstance();
     uiListener=bus.emplaceListener<ll::event::BeforeUIRenderEvent>(render);
-    mouseListener=bus.emplaceListener<ll::event::MouseInputEvent>(mouse);
+    mouseListener=bus.emplaceListener<ll::event::MouseInputEvent>(mouse,ll::event::EventPriority::Highest);
     return uiListener&&mouseListener;
 }
 inline bool stop(){
