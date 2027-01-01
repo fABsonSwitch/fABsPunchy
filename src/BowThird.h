@@ -34,14 +34,15 @@ bool cachedEpic(Owner owner,Range const& joints,Name name) {
     }
     return mask==15;
 }
-// A remote player's mode is independent of the viewer. Only ignore a
-// second 75-joint hierarchy when it has the paired Epic tools and all
-// six stock-facing world matrices are still the exact identity cache.
-// The caller must also find exactly one usable stock socket.
+// The Epic Fight player controller requires q.is_local_player. A remote
+// hierarchy can retain a pose even though only the stock player is drawn.
+// Require the back equipment signature for that case. Local or unidentified
+// players still require the untouched cache. Callers require one stock socket.
 template<class Range,class Name,class Matrix>
-bool dormantEpic(Range const& joints,Name name,Matrix matrix) {
+bool dormantEpic(Range const& joints,Name name,Matrix matrix,bool remoteEpic=false) {
     if (joints.size()!=75) return false;
     unsigned seen{};
+    bool posed=false;
     for (auto const& joint:joints) {
         std::string_view key=name(joint);
         unsigned bit{};
@@ -55,11 +56,19 @@ bool dormantEpic(Range const& joints,Name name,Matrix matrix) {
         else if (key=="leftforearm" || key=="leftForearm") bit=128;
         else if (key=="efbow" || key=="efBow") bit=256;
         else if (key=="efcrossbow" || key=="efCrossbow") bit=512;
+        else if (remoteEpic && (key=="efbowback" || key=="efBowBack")) bit=1024;
+        else if (remoteEpic && (key=="efcrossbowback" || key=="efCrossbowBack")) bit=2048;
+        else if (remoteEpic && (key=="efblade_swordback" || key=="efBlade_swordBack")) bit=4096;
+        else if (remoteEpic && (key=="efsheathback" || key=="efSheathBack")) bit=8192;
         else continue;
-        if ((seen&bit) || (bit<=32 && matrix(joint)!=glm::mat4{1.f})) return false;
+        if (seen&bit) return false;
+        if (bit<=32 && matrix(joint)!=glm::mat4{1.f}) {
+            if (!remoteEpic || !finite(matrix(joint))) return false;
+            posed=true;
+        }
         seen|=bit;
     }
-    return seen==1023;
+    return posed ? seen==16383u : (seen&1023u)==1023u;
 }
 // A world attachment may be followed by an ordinary item and glint
 // pass. The direct renderer wraps one actor. V2 batches several actors

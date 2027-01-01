@@ -35,8 +35,8 @@ int main(int argc,char** argv) try {
         std::array names{"root","body","rightArm","leftarm","rightitem","leftItem",
                          "rightForearm","leftforearm","efbow","efcrossbow"};
         for (size_t i=0;i<names.size();++i) rig[i].label=names[i];
-        auto inactive=[](auto const& joints) {
-            return bow::dormantEpic(joints,[](auto const& j){return j.label;},[](auto const& j){return j.pose;});
+        auto inactive=[](auto const& joints,bool remote=false) {
+            return bow::dormantEpic(joints,[](auto const& j){return j.label;},[](auto const& j){return j.pose;},remote);
         };
         CHECK(inactive(rig));
         // Player geometries spell these names in mixed case. Retained
@@ -46,6 +46,24 @@ int main(int argc,char** argv) try {
         CHECK(inactive(source));
         source[2].pose[1][0]=.01f;
         CHECK(!inactive(source));
+        CHECK(!inactive(source,true));
+        source[10].label="efBowBack";source[11].label="efCrossbowBack";
+        source[12].label="efBlade_swordBack";source[13].label="efSheathBack";
+        CHECK(inactive(source,true));
+        CHECK(!inactive(source));
+        for (size_t i=0;i<14;++i) {
+            auto partial=source;
+            partial[i].label="unknown";
+            CHECK(!inactive(partial,true));
+            partial.back().label=source[i].label;
+            partial[i].label=source[i].label;
+            CHECK(!inactive(partial,true));
+        }
+        source[10].label="efbowback";source[11].label="efcrossbowback";
+        source[12].label="efblade_swordback";source[13].label="efsheathback";
+        CHECK(inactive(source,true));
+        source[3].pose[0][0]=std::numeric_limits<float>::quiet_NaN();
+        CHECK(!inactive(source,true));
         source=rig;source.back().label="efBow";
         CHECK(!inactive(source));
         for (size_t i=0;i<names.size();++i) {

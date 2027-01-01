@@ -108,10 +108,11 @@ void loadThird(ll::mod::NativeMod& mod) {
     }
 }
 
-template<class Bones> bool dormantPlayerRig(Bones const& bones) {
+template<class Bones> bool dormantPlayerRig(Bones const& bones,bool remote) {
     return third::bow::dormantEpic(bones,
         [](auto const& b)->std::string_view {return b.mName->getString();},
-        [](auto const& b)->glm::mat4 const& {return *b.mMatrix->_m;});
+        [](auto const& b)->glm::mat4 const& {return *b.mMatrix->_m;},
+        remote && GetModuleHandleW(L"fABsEpicFight.dll")!=nullptr);
 }
 
 std::optional<glm::mat4> thirdFrame(Actor& actor, MatrixStack& stack, third::Hand hand, bool block,
@@ -126,7 +127,8 @@ std::optional<glm::mat4> thirdFrame(Actor& actor, MatrixStack& stack, third::Han
     for (auto const& [index,bones] : *actor.mAnimationComponent.get()->mBoneOrientations) {
         // Epic can release the camera when its first-person arms are
         // disabled while still posing an active world player.
-        if (bones.size()==75 && (!actor.isLocalPlayer() || owner==Owner::Idle) && !dormantPlayerRig(bones)) return {};
+        if (bones.size()==75 && (!actor.isLocalPlayer() || owner==Owner::Idle) &&
+            !dormantPlayerRig(bones,!actor.isLocalPlayer())) return {};
         if (bones.size()!=17 && bones.size()!=22 && bones.size()!=26) continue;
         BoneOrientation const *itemBone{}, *arm{}, *body{};
         bool duplicate=false;

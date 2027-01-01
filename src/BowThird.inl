@@ -6,7 +6,7 @@ std::optional<glm::mat4> bowArm(Actor& actor,glm::mat4 const& root,bool left,
     std::optional<glm::mat4> result;
     for (auto const& [index,bones]:*actor.mAnimationComponent.get()->mBoneOrientations) {
         if (bones.size()==75 && actor.isPlayer() && (!actor.isLocalPlayer() || owner==Owner::Idle)) {
-            if (!dormantPlayerRig(bones)) return {};
+            if (!dormantPlayerRig(bones,!actor.isLocalPlayer())) return {};
             continue;
         }
         if (third::bow::cachedEpic(owner,bones,[](auto const& b)->std::string_view {
