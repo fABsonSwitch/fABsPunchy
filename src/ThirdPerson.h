@@ -19,6 +19,16 @@ inline thread_local unsigned first{}, ui{}, item{};
 
 enum class Hand { None, Main, Off };
 
+constexpr bool toolAttachment(std::string_view id) {
+    if(!id.starts_with("minecraft:"))return false;
+    id.remove_prefix(10);
+    auto split=id.find('_');
+    if(split==id.npos)return false;
+    auto tier=id.substr(0,split), kind=id.substr(split+1);
+    return (tier=="wooden" || tier=="stone" || tier=="copper" || tier=="iron" ||
+            tier=="golden" || tier=="diamond" || tier=="netherite") &&
+           (kind=="sword" || kind=="pickaxe" || kind=="axe" || kind=="shovel" || kind=="hoe");
+}
 constexpr bool directOffhand(bool plainInHand,bool changing,bool distinct,std::string_view id) {
     return plainInHand && !changing && distinct &&
         (id=="minecraft:firework_rocket" || id=="minecraft:fireworks");

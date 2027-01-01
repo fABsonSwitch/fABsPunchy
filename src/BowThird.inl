@@ -44,12 +44,13 @@ std::optional<glm::mat4> bowArm(Actor& actor,glm::mat4 const& root,bool left,
     return result;
 }
 
-bool drawWorldBow(ItemStack const& item,AttachableSlotIndex slot,RenderParams& params,Actor& actor) {
+bool drawWorldAttachable(ItemStack const& item,AttachableSlotIndex slot,RenderParams& params,Actor& actor) {
     if (!enabled || current || third::first || third::ui || third::item ||
         (slot!=AttachableSlotIndex::CarriedItem && slot!=AttachableSlotIndex::OffhandItem) ||
         item.isNull() || !item.mItem)return false;
     auto const& id=item.getTypeName();
-    if(!attachable::ranged(id))return false;
+    bool tool=third::toolAttachment(id) && actor.isPlayer();
+    if(!tool && !attachable::ranged(id))return false;
     bool crossbow=id=="minecraft:crossbow";
     auto* data=params.mActorRenderData;
     auto* context=params.mBaseActorRenderContext;
@@ -63,15 +64,14 @@ bool drawWorldBow(ItemStack const& item,AttachableSlotIndex slot,RenderParams& p
         actor.isSleeping() || actor.isSpectator() || actor.isBaby() || actor.getStatusFlag(ActorFlags::IsInUi))return false;
     auto cfg=settings::read();
     auto banks=thirdMeshes.load();
-    if(!cfg->enableMod || !cfg->items3D || !banks || !third::bow::complete(*banks,crossbow))return false;
+    if(!cfg->enableMod || !cfg->items3D || !banks || (!tool && !third::bow::complete(*banks,crossbow)))return false;
     auto& ctx=*context;
     auto& screen=ctx.mScreenContext;
     auto client=unsigned(screen.subClientId);
     auto* viewer=ctx.mClientInstance.getLocalPlayer();
     if(client>=slots.size() || !third::worldScreen(screen) || !viewer || viewer->mRemoved || !viewer->mLevel ||
        viewer->mLevel!=actor.mLevel || viewer->getDimensionId()!=actor.getDimensionId() ||
-       (actor.isLocalPlayer() && &actor!=viewer) ||
-       (&actor==viewer && ctx.mClientInstance.getOptions().getPlayerViewPerspective()==0))return false;
+       (actor.isLocalPlayer() && &actor!=viewer))return false;
     bool left=slot==AttachableSlotIndex::OffhandItem;
     auto const& held=left?actor.getOffhandSlot():actor.getCarriedItem();
     auto const& other=left?actor.getCarriedItem():actor.getOffhandSlot();
@@ -85,7 +85,11 @@ bool drawWorldBow(ItemStack const& item,AttachableSlotIndex slot,RenderParams& p
                               Owner::Standalone;
     auto opposite=other.isNull()?std::string{}:other.getTypeName();
     if(!third::bow::enabled(owner,cfg->blockedHand(id,opposite),bool(items::lookup(id))))return false;
+    // A pack may submit a tool as both a player attachable and a held item.
+    // Whichever path draws first owns just that hand for this render pass.
+    if(tool && !third::bow::GlintScope::accepts(&actor,context))return false;
     int frame=charged?charged:-1;
+    if(tool)frame=0;
     third::mob::Layout layout;
     if(actor.isPlayer()) {
         auto& player=static_cast<Player&>(actor);
@@ -148,6 +152,12 @@ bool drawWorldBow(ItemStack const& item,AttachableSlotIndex slot,RenderParams& p
     }
     if(frame<0)return false;
     auto const& bank=left?banks->left:banks->right;
+    if(tool) {
+        auto model=bank.find(id);
+        if(model==bank.end())return false;
+        if (&actor==viewer) applyMovesItem(*pose,client,actor,held,left,ctx.mFrameAlpha);
+        return drawDisplay(ctx,actor,held,bank,model,id,!left,0,*pose,false,true);
+    }
     auto model=bank.find(attachable::rangedFrames[frame].key);
     if(model==bank.end())return false;
     if (&actor==viewer) applyMovesItem(*pose,client,actor,held,left,ctx.mFrameAlpha);
@@ -162,5 +172,5 @@ LL_TYPE_INSTANCE_HOOK(WorldBow,ll::memory::HookPriority::Normal,DataDrivenModel,
     &DataDrivenModel::renderAttachableNoChecks,void,::ItemStack const& item,
     ::AttachableSlotIndex const& slot,::RenderParams& params,::Actor& actor) {
     if(slot==AttachableSlotIndex::OffhandItem && replacedRocket(&actor,item,true))return;
-    if(!drawWorldBow(item,slot,params,actor))origin(item,slot,params,actor);
+    if(!drawWorldAttachable(item,slot,params,actor))origin(item,slot,params,actor);
 }

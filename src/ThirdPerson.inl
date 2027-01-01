@@ -222,7 +222,8 @@ bool drawDisplay(BaseActorRenderContext& ctx,Actor& actor,ItemStack const& item,
     }
     if (!world) recordBreakPose(actor,item,main,model->second,frame);
     if (!world && !main) drawItemLight(ctx,actor,id,true,frame);
-    if (enchanted) third::bow::GlintScope::claim(&actor,&ctx,!main,item.getId(),item.getAuxValue());
+    if (enchanted || (world && actor.isPlayer() && third::toolAttachment(id)))
+        third::bow::GlintScope::claim(&actor,&ctx,!main,item.getId(),item.getAuxValue());
     if (id=="minecraft:mace" && item.isEnchanted()) {
         auto layer=[&](char const* key) {
             auto entry=bank.find(key);
@@ -406,7 +407,7 @@ bool drawThird(BaseActorRenderContext& ctx, Actor& actor, ItemStack const& item,
     // Only a successful replacement owns a later vanilla pass. Reject stale
     // charge changes, mismatched slots and different draws of the same actor.
     bool ranged=attachable::ranged(item.getTypeName());
-    if (glint || ranged || item.isEnchanted()) {
+    if (glint || ranged || item.isEnchanted() || third::toolAttachment(item.getTypeName())) {
         auto const& actual=main ? actor.getCarriedItem() : actor.getOffhandSlot();
         if (!third::equipped(actual,item) || actual.isEnchanted()!=item.isEnchanted()) return false;
         int charge=item.getTypeName()=="minecraft:crossbow" ? third::bow::chargedFrame(actual,item) : 0;

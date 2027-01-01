@@ -78,11 +78,11 @@ class GlintScope {
     size_t begin{submitted.size()};
     void const* actor;
     void const* frame;
+public:
     static bool accepts(void const* who,void const* view) {
         return who && view && current &&
                (current->actor ? current->actor==who : current->frame==view);
     }
-public:
     explicit GlintScope(void const* who,void const* context=nullptr):actor(who),frame(context) {current=this;}
     ~GlintScope(){submitted.resize(begin);current=previous;}
     GlintScope(GlintScope const&)=delete;

@@ -7,6 +7,12 @@
 using namespace punchy;
 using namespace punchy::third;
 int main() {
+    for(auto tier:{"wooden","stone","copper","iron","golden","diamond","netherite"})
+        for(auto kind:{"sword","axe","pickaxe","shovel","hoe"})
+            assert(toolAttachment(std::string("minecraft:")+tier+"_"+kind));
+    static_assert(!toolAttachment("other:diamond_sword"));
+    static_assert(!toolAttachment("minecraft:iron_spear"));
+    static_assert(!toolAttachment("minecraft:diamond_pickaxe_extra"));
     static_assert(directOffhand(true,false,true,"minecraft:firework_rocket"));
     static_assert(directOffhand(true,false,true,"minecraft:fireworks"));
     static_assert(!directOffhand(true,true,true,"minecraft:firework_rocket"));
